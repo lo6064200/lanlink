@@ -23,6 +23,29 @@ if (E2E_TRACE_FILE) {
 }
 let mainWindow = null;
 let pendingError = '';
+let aiHostManager = null;
+
+function broadcastAiHosts(list) {
+  for (const w of BrowserWindow.getAllWindows()) {
+    try {
+      if (typeof w.isDestroyed === 'function' && w.isDestroyed()) continue;
+      if (w.webContents && typeof w.webContents.send === 'function') w.webContents.send('lanlink:ai-host-status', list || []);
+    } catch {}
+  }
+}
+
+// Loaded lazily so normal startup has no cost when the user has no AI worker hosts.
+async function ensureAiHostManager() {
+  if (aiHostManager) return aiHostManager;
+  const { AiHostManager } = await import('../shared/ai-host.mjs');
+  aiHostManager = new AiHostManager({
+    filePath: path.join(app.getPath('userData'), 'ai-hosts.json'),
+    dataDir: path.join(app.getPath('userData'), 'ai-host'),
+    onChange: (list) => broadcastAiHosts(list),
+  });
+  aiHostManager.startAll();
+  return aiHostManager;
+}
 
 function settingsPath() { return path.join(app.getPath('userData'), 'lanlink-desktop.json'); }
 function readSettings() {
@@ -189,6 +212,12 @@ function registerIpc() {
   ipcMain.handle('lanlink:connect', (_e, input) => connectToServer(input));
   ipcMain.handle('lanlink:open-connect', () => { loadConnectPage(''); return true; });
   ipcMain.handle('lanlink:open-external', (_e, url) => { try { const u = new URL(url); if (u.protocol === 'http:' || u.protocol === 'https:') shell.openExternal(u.toString()); } catch {} return true; });
+  ipcMain.handle('lanlink:ai-hosts-list', async () => (await ensureAiHostManager()).list());
+  ipcMain.handle('lanlink:ai-host-add', async (_e, input) => (await ensureAiHostManager()).add(input || {}));
+  ipcMain.handle('lanlink:ai-host-remove', async (_e, id) => (await ensureAiHostManager()).remove(String(id || '')));
+  ipcMain.handle('lanlink:ai-host-set-enabled', async (_e, id, enabled) => (await ensureAiHostManager()).setEnabled(String(id || ''), !!enabled));
+  ipcMain.handle('lanlink:ai-host-set-runtime', async (_e, id, input) => (await ensureAiHostManager()).setRuntime(String(id || ''), input || {}));
+  ipcMain.handle('lanlink:ai-host-resume', async (_e, hostId) => (await ensureAiHostManager()).resume(hostId ? String(hostId) : ''));
 }
 
 function createWindow() {
@@ -237,6 +266,7 @@ if (!gotLock) { app.quit(); } else {
     traceE2E('menu and ipc registered');
     createWindow();
     traceE2E('createWindow returned');
+    try { await ensureAiHostManager(); } catch (e) { console.error('[LANLink AI host] init failed:', e && e.message); }
     const saved = readSettings().serverUrl;
     if (saved) {
       const probe = await probeServer(saved);
@@ -251,3 +281,4 @@ if (!gotLock) { app.quit(); } else {
   });
 }
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('before-quit', () => { try { aiHostManager && aiHostManager.stopAll(); } catch {} });

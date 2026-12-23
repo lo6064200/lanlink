@@ -73,6 +73,32 @@ async function api(pathname, method = "GET", body, token) {
   if (!res.ok) throw new Error("API " + method + " " + pathname + " -> " + res.status + " " + JSON.stringify(data));
   return data;
 }
+let aiHostSocket = null;
+function connectAiHost(hostToken) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(BASE.replace(/^http/, "ws") + "/api/ai/hosts/ws?token=" + encodeURIComponent(hostToken));
+    aiHostSocket = ws;
+    const inbox = []; const waiters = [];
+    ws.addEventListener("message", (ev) => {
+      let msg; try { msg = JSON.parse(String(ev.data)); } catch { return; }
+      const i = waiters.findIndex((w) => w.pred(msg));
+      if (i >= 0) { const w = waiters.splice(i, 1)[0]; clearTimeout(w.timer); w.resolve(msg); } else inbox.push(msg);
+    });
+    const client = {
+      ws,
+      next(pred, timeout = 5000, label = "host message") {
+        const fn = typeof pred === "string" ? (m) => m.type === pred : pred;
+        const i = inbox.findIndex(fn);
+        if (i >= 0) return Promise.resolve(inbox.splice(i, 1)[0]);
+        return new Promise((res, rej) => { const w = { pred: fn, resolve: res }; w.timer = setTimeout(() => { const j = waiters.indexOf(w); if (j >= 0) waiters.splice(j, 1); rej(new Error("TIMEOUT waiting for " + label)); }, timeout); waiters.push(w); });
+      },
+      send(obj) { ws.send(JSON.stringify(obj)); },
+    };
+    let opened = false; ws.addEventListener("open", () => { opened = true; resolve(client); });
+    ws.addEventListener("error", () => { if (!opened) reject(new Error("AI host websocket failed to connect")); });
+    setTimeout(() => { if (!opened) reject(new Error("AI host websocket connect timeout")); }, 5000);
+  });
+}
 
 try {
   for (const key of ["window", "document", "location", "history", "localStorage", "sessionStorage", "HTMLElement", "Element", "Node", "Event", "CustomEvent", "MouseEvent", "KeyboardEvent", "InputEvent", "DragEvent", "ClipboardEvent", "File", "FileReader", "Blob", "DOMException", "MutationObserver", "ResizeObserver", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "matchMedia"]) {
@@ -290,6 +316,103 @@ try {
     assert(state.config.mode === "community" && state.config.allowRegistration === true, "community registration remains enabled");
   });
 
+
+  await step("11. Admin configures AI settings, encrypted company key and persona agent", async () => {
+    click(doc.querySelector('[aria-label="退出登录"]'));
+    await waitFor(() => state.me === null && !!doc.querySelector("#login-username"), 5000, "logout charlie");
+    await loginAs("admin", "Admin#456", "UI Smoke Admin AI");
+    ss.selectTab("admin");
+    await waitFor(() => state.admin.loaded === true && !!doc.querySelector(".admin-view"), 5000, "admin view after AI step");
+    click([...doc.querySelectorAll(".admin-nav-item")].find((b) => b.textContent.includes("AI 助手")));
+    await waitFor(() => !!doc.querySelector(".ai-admin-section") && state.admin.ai.loaded === true, 6000, "AI admin panel loaded");
+    assert(!!doc.querySelector("#ai-company-key"), "company API key input renders");
+    const prevAiSettings = state.admin.ai.settings;
+    submitForm(doc.querySelector(".ai-admin-section form.ai-admin-card"));
+    await waitFor(() => state.admin.ai.settings !== prevAiSettings, 4000, "AI settings saved");
+    assert(state.admin.ai.settings.enabled === true && state.admin.ai.settings.allowPersonalKeys === true, "AI engine and personal keys are enabled");
+    setValue(doc.querySelector("#ai-company-key"), "sk-company-smoke-1234567890");
+    await waitFor(() => !doc.querySelector(".ai-company-key-form button[type=submit]").disabled, 2000, "company key save enabled");
+    submitForm(doc.querySelector(".ai-company-key-form"));
+    await waitFor(() => state.admin.ai.companyKey.set === true, 5000, "company key stored");
+    assert(state.admin.ai.companyKey.hint.endsWith("7890"), "company key hint shows only suffix");
+    assert(!doc.body.innerHTML.includes("sk-company-smoke-1234567890"), "full company key is never echoed in the DOM");
+    await waitFor(() => state.ai.status && state.ai.status.hasCompanyKey === true, 5000, "AI status shows company key");
+    click(buttonByText("新建 AI 助手"));
+    await waitFor(() => !!doc.querySelector("#ai-agent-name"), 2000, "agent editor opens");
+    setValue(doc.querySelector("#ai-agent-name"), "文案助手");
+    setValue(doc.querySelector("#ai-agent-description"), "负责文案与品牌表达");
+    setValue(doc.querySelector("#ai-agent-persona"), "你是一位资深文案，回答简洁、具体，始终使用中文。");
+    setValue(doc.querySelector("#ai-agent-greeting"), "你好，我是文案助手。");
+    submitForm(doc.querySelector(".ai-agent-editor form"));
+    await waitFor(() => state.admin.ai.agents.length === 1 && state.admin.ai.agents[0].enabled === true, 5000, "agent created");
+    const agent = state.admin.ai.agents[0];
+    assert(agent.name === "文案助手" && agent.persona.includes("资深文案"), "agent stores display name and persona prompt");
+    await waitFor(() => !doc.querySelector("#ai-agent-name") && !!doc.querySelector(".ai-admin-agent-row"), 3000, "agent row rendered, editor closed");
+    assert(doc.querySelector(".ai-admin-agent-row").textContent.includes("文案助手"), "admin agent list shows persona agent");
+    await waitFor(() => (state.ai.status?.agents || []).some((a) => a.id === agent.id), 5000, "agent exposed to members through status");
+  });
+
+  await step("12. Alice saves BYOK, chooses a device host and chats with the persona agent", async () => {
+    click(doc.querySelector('[aria-label="退出登录"]'));
+    await waitFor(() => state.me === null && !!doc.querySelector("#login-username"), 5000, "logout admin after AI setup");
+    await loginAs("alice", "Alice#456", "UI Smoke Alice AI");
+    const registeredHost = await api("/api/ai/hosts", "POST", { name: "Alice 的测试工位", platform: "win32", version: "1.1.0" }, state.token);
+    const hostToken = registeredHost.token; const hostId = registeredHost.host.id;
+    ss.selectTab("ai");
+    await waitFor(() => !!doc.querySelector(".ai-view") && state.ai.status, 5000, "AI workbench mounted");
+    await waitFor(() => doc.querySelectorAll(".ai-agent-card").length === 1, 4000, "AI agent card rendered");
+    assert(doc.querySelector(".ai-agent-card").textContent.includes("文案助手"), "member sees admin-created agent card");
+    setValue(doc.querySelector("#ai-personal-key"), "sk-personal-smoke-0987654321");
+    submitForm(doc.querySelector(".ai-key-form"));
+    await waitFor(() => state.ai.status && state.ai.status.personalKey.set === true, 6000, "personal key saved (BYOK)");
+    assert(!doc.body.innerHTML.includes("sk-personal-smoke-0987654321"), "full personal key is never echoed in the DOM");
+    selectOption(doc.querySelector("#ai-key-prefer"), "personal");
+    await waitFor(() => state.ai.status.prefer === "personal", 4000, "personal key preference saved");
+    assert((await api("/api/ai/status", "GET", undefined, state.token)).prefer === "personal", "server stores key preference");
+    await waitFor(() => state.ai.status.hosts.some((h) => h.id === hostId), 4000, "registered host appears in AI status");
+    const hostClient = await connectAiHost(hostToken);
+    await hostClient.next("host:welcome");
+    await waitFor(() => state.ai.status.hosts.some((h) => h.id === hostId && h.online === true), 5000, "device host is online");
+    selectOption(doc.querySelector("#ai-host-pref"), hostId);
+    await waitFor(() => state.ai.status.selectedHostId === hostId, 4000, "device host selected");
+    assert(!!doc.querySelector(".ai-host-row .ai-selected-tag"), "selected host badge is rendered");
+    click(doc.querySelector(".ai-agent-start"));
+    await waitFor(() => state.activeDetail && state.activeDetail.peer && state.activeDetail.peer.isAgent && !state.loadingConversation, 6000, "agent chat opened");
+    await waitFor(() => !!doc.querySelector(".ai-chat-banner"), 3000, "AI chat banner rendered");
+    assert(doc.querySelector(".ai-chat-banner").textContent.includes("负责文案与品牌表达"), "AI banner uses persona description");
+    assert(!!doc.querySelector(".ai-header-chip"), "agent header chip rendered");
+    assert(!doc.querySelector('[aria-label="语音通话"]') && !doc.querySelector('[aria-label="视频通话"]'), "audio/video call buttons are hidden for an agent peer");
+    setValue(doc.querySelector(".composer-textarea"), "请帮我写一句新品发布会开场白");
+    await waitFor(() => !doc.querySelector(".send-btn").disabled, 2000, "send enabled for agent chat");
+    click(doc.querySelector(".send-btn"));
+    await waitFor(() => state.messages.some((m) => m.content === "请帮我写一句新品发布会开场白" && m.senderId === state.me.id), 5000, "prompt message sent");
+    const jobMsg = await hostClient.next("host:run", 6000, "device host receives AI job");
+    assert(jobMsg.job.prompt === "请帮我写一句新品发布会开场白", "host job carries the chat prompt");
+    assert(jobMsg.job.persona.includes("资深文案"), "host job carries persona prompt");
+    assert(jobMsg.job.apiKey === "sk-personal-smoke-0987654321" && jobMsg.job.apiKeySource === "personal", "host job uses the user's chosen personal key");
+    hostClient.send({ type: "host:result", runId: jobMsg.runId, ok: true, result: { finalResponse: "预见未来，从现在开始。", finishReason: "completed", dshSessionId: "dsh-ui-smoke-1" } });
+    await waitFor(() => state.messages.some((m) => m.senderId === state.activeDetail.peer.id && m.content.includes("预见未来")), 6000, "agent reply rendered after host result");
+    await waitFor(() => state.ai.runs[state.activeId]?.status === "done", 3000, "AI run marked complete");
+    assert(doc.body.textContent.includes("预见未来，从现在开始。"), "AI response visible in the chat DOM");
+  });
+
+  await step("13. Relogin on another device and resume the server-persisted AI history", async () => {
+    click(doc.querySelector('[aria-label="退出登录"]'));
+    await waitFor(() => state.me === null && !!doc.querySelector("#login-username"), 5000, "logout Alice after AI chat");
+    await loginAs("alice", "Alice#456", "UI Smoke Alice 第二设备");
+    await waitFor(() => state.conversations.some((c) => c.type === "direct" && c.peer && c.peer.isAgent), 5000, "agent conversation appears after relogin");
+    const agentConvIndex = state.conversations.findIndex((c) => c.type === "direct" && c.peer && c.peer.isAgent);
+    const agentConv = state.conversations[agentConvIndex];
+    click(doc.querySelectorAll(".conv-item")[agentConvIndex]);
+    await waitFor(() => state.activeDetail && state.activeDetail.peer && state.activeDetail.peer.isAgent && !state.loadingConversation, 6000, "agent conversation reopens on second device");
+    await waitFor(() => state.messages.some((m) => m.content.includes("预见未来")), 5000, "AI history restored after relogin");
+    assert(state.messages.some((m) => m.content === "请帮我写一句新品发布会开场白"), "user prompt restored from server history");
+    assert(doc.body.textContent.includes("预见未来，从现在开始。"), "AI reply visible on the second device");
+    const latestStatus = await api("/api/ai/status", "GET", undefined, state.token);
+    assert(latestStatus.personalKey.set === true, "personal key stays on the account for other devices");
+    await waitFor(() => !!doc.querySelector(".ai-chat-banner"), 3000, "AI banner shows again on second device");
+    assert(state.activeId === agentConv.id, "same server conversation id is restored across devices");
+  });
   assert(errors.length === 0, "no Vue/app console.error calls during UI flow (got " + errors.length + ")");
   console.log("\nUI SMOKE PASSED: " + results.length + " steps");
   for (const s of results) console.log("  ✓ " + s);
@@ -298,6 +421,7 @@ try {
   console.error("State:", JSON.stringify({ me: state && state.me && state.me.username, tab: state && state.tab, activeId: state && state.activeId, detail: state && state.activeDetail && state.activeDetail.type, loading: state && state.loadingConversation, toasts: state && state.toasts.map((t) => t.message), convs: state && state.conversations.map((c) => ({ id: c.id, type: c.type, name: c.name, peer: c.peer && c.peer.username })) }));
   process.exitCode = 1;
 } finally {
+  try { aiHostSocket?.close(); } catch {}
   try { await server.stop(); } catch {}
   try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
   await sleep(100);

@@ -1,6 +1,6 @@
 # HTTP 与 WebSocket API
 
-本文件描述邻语 LANLink v1.0.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+本文件描述邻语 LANLink v1.1.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)。
 
 ## 约定
 
@@ -38,7 +38,7 @@ Invoke-RestMethod -Method Post -Uri "$base/api/auth/logout" -Headers $h
 
 ~~~text
 User = { id, username, nickname, signature, avatar, role, departmentId, departmentName,
-         title, banned, online, createdAt, lastSeenAt }
+         title, banned, online, isAgent, createdAt, lastSeenAt }
 AdminUser = User + { banReason }                        // 仅管理员目录/管理接口
 Self = User + { notifySound, notifyDesktop, mustChangePassword }
 
@@ -47,14 +47,14 @@ File = { id, name, mime, size, duration, uploaderId, createdAt }
 
 Member = { id, role, joinedAt, mutedUntil, lastReadId, pinned, muted,
            username, nickname, avatar, signature, title, departmentId, departmentName,
-           globalRole, banned, online, lastSeenAt }    // role = owner|admin|member
+           globalRole, banned, online, isAgent, lastSeenAt }    // role = owner|admin|member
 Conversation = { id, type, name, ownerId, announcement, mutedAll, createdAt, updatedAt,
                  myRole, pinned, muted, lastReadId, unread, lastMessage, peer,
                  memberCount, onlineCount, lastActivityAt }  // type = direct|group
 
 Message = { id, conversationId, senderId, sender, type, content, fileId, file,
             replyToId, replyTo, mentions, filtered, createdAt, revokedAt, revokedBy, readCount }
-Message.sender = { id, nickname, username, avatar, role } | null    // 系统消息为 null
+Message.sender = { id, nickname, username, avatar, role, isAgent } | null    // 系统消息为 null
 Message.replyTo = { id, type, content, revokedAt, senderName } | null
 Message.type = text | image | voice | video | file | system
 Message.mentions = [userId, ...]              // 最多 50，不含发送者
@@ -66,13 +66,14 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 - `revokedAt` 非空表示已撤回；内容、附件、@ 列表被清空，`fileId`/`file` 为 `null`。
 - `filtered` 表示发送时命中敏感词并被星号替换。
 - `avatar` 是空字符串或 `data:image/(png|jpeg|webp|gif);base64,...`（长度受限，约 400 KB 原图）。
+- `isAgent=true` 的用户是 AI 虚拟用户（v1.1.0）：不会出现在通讯录、好友列表或普通登录中，只能作为私聊 `peer`/消息发送者出现。其 `username` 以 `ai_` 开头，`role` 为 `member`。
 
 ## 公开接口
 
 | 方法与路径 | 请求 | 响应 |
 | --- | --- | --- |
 | GET /api/health | — | `{ ok, name: "LANLink", version, time }`；探测服务器时校验 `name` |
-| GET /api/public/config | — | `{ siteName, mode, allowRegistration, allowUserCreateGroup, friendOnlyGroupMembers, maxUploadMb, version }`（不含 `sensitiveWords`） |
+| GET /api/public/config | — | `{ siteName, mode, allowRegistration, allowUserCreateGroup, friendOnlyGroupMembers, maxUploadMb, version, ai: { enabled, allowPersonalKeys, model } }`（不含 `sensitiveWords` 或密钥） |
 | POST /api/auth/login | `{ username, password, deviceName? }` | `{ token, user: Self }`；错误 401 `BAD_CREDENTIALS`、403 `BANNED` |
 | POST /api/auth/register | `{ username, password, nickname?, deviceName? }` | `{ token, user: Self }`；需 `allowRegistration`，否则 403 `REGISTRATION_CLOSED`；重名 409 `USERNAME_TAKEN` |
 
@@ -102,8 +103,9 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 | GET /api/org | — | `{ departments: Department[], users: User[] }` |
 | GET /api/users | — | `{ users: User[] }` |
 | GET /api/admin/groups（管理员） | — | `{ groups: (Conversation + { members: Member[], ownerName })[] }`；管理员查看全部群聊 |
+| GET /api/admin/ai | — | `{ settings: AISettings, agents: AIAgent[], companyKey: KeyStatus }`；管理员 AI 完整配置（含 agent 的 `persona`） |
 
-通讯录默认不返回被封禁账号；管理员请求 `/api/org` / `/api/users` 时能看到封禁账号的 `banReason`。用户列表会带 `departmentName`、`online`。
+通讯录默认不返回被封禁账号；管理员请求 `/api/org` / `/api/users` 时能看到封禁账号的 `banReason`。用户列表会带 `departmentName`、`online`。AI 虚拟用户由 AI 工作台/状态接口提供，不进入通讯录或好友候选。
 
 ## 管理后台（均需全局管理员）
 
@@ -122,6 +124,56 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 | DELETE /api/admin/departments/:id | — | `{ ok: true }`；用户的 `departmentId` 置空、子部门 `parentId` 置空 |
 
 成功修改用户/部门后会广播 `directory:update` 和/或 `user:update`。
+
+### 管理后台 AI 配置（v1.1.0）
+
+| 方法与路径 | 请求 body | 响应 |
+| --- | --- | --- |
+| PUT /api/admin/ai/settings | `{ enabled?, allowPersonalKeys?, model?, provider?, baseUrl?, dshCommand?, dshEntry?, dshProfile? }` 任意子集 | `{ settings: AISettings }`；广播 `ai:update`；`model`/`provider` 格式受限，`baseUrl` 为 http/https 或空，DSH 命令非空 |
+| PUT /api/admin/ai/company-key | `{ apiKey }` | `{ companyKey: { set, hint, updatedAt } }`；公司 Key 加密保存、只返回尾号 hint；广播 `ai:update` |
+| DELETE /api/admin/ai/company-key | — | `{ companyKey }` 清空公司 Key |
+| POST /api/admin/ai/agents | `{ name, persona, description?, greeting?, enabled? }` | `{ agent: AIAgent }`（含 persona）；创建隐藏的 AI 虚拟用户及其私聊账号 |
+| PUT /api/admin/ai/agents/:id | 上述字段任意子集 | `{ agent: AIAgent }`；切换 `enabled` 可停用/启用助手 |
+| DELETE /api/admin/ai/agents/:id | — | `{ ok: true, agent }`；软停用（`enabled=false`），不删除历史会话 |
+
+~~~text
+AISettings = { enabled, allowPersonalKeys, model, provider, baseUrl, dshCommand, dshEntry, dshProfile }
+AIAgent = { id, userId, name, username, avatar, description, greeting, enabled, createdAt, updatedAt }
+AIAgent(admin) = AIAgent + { persona }
+KeyStatus = { set, hint, updatedAt }        // hint 形如 "••••1234"，绝不返回完整 Key
+~~~
+
+`persona` 是管理员编写的系统人格（≤8000 字符），`description` 与 `greeting` 各 ≤1000，`name` 1–40。`AISettings` 的默认值为：开启、允许个人 Key、模型 `deepseek-v4-flash`、provider `deepseek-official`、空 `baseUrl`、`dshCommand: "dsh"`、空 `dshEntry`、`dshProfile: "sdk-minimal"`。API Key 要求 8–512 个非空白字符。
+
+## AI 助手（普通登录用户，v1.1.0）
+
+| 方法与路径 | 请求 / 说明 | 响应 |
+| --- | --- | --- |
+| GET /api/ai/status | — | `AIStatus`（下方说明） |
+| PUT /api/ai/me/key | `{ apiKey }`；管理员关闭 `allowPersonalKeys` 时 403 `PERSONAL_KEY_DISABLED` | `{ personalKey: KeyStatus }` |
+| DELETE /api/ai/me/key | — | `{ personalKey: KeyStatus }` 清空个人 Key |
+| PUT /api/ai/me/preferences | `{ prefer?: "company"|"personal", hostId?: ""|"server"|<本人 hostId> }` | `AIStatus`；空 hostId 表示自动选择，`"server"` 表示服务器内置主机；不能使用别人的主机（400 `BAD_HOST`） |
+| GET /api/ai/hosts | — | `{ hosts: AIHost[] }`（本人登记的 Electron 设备主机，`online` 为当前连接状态） |
+| POST /api/ai/hosts | `{ name?, platform?, version? }`；每人最多 20 台 | `{ host: AIHost, token }`；**host token 只返回这一次**，用于设备主机 WebSocket |
+| DELETE /api/ai/hosts/:id | — | `{ ok: true }`；吊销该主机令牌并断开它 |
+
+~~~text
+AIStatus = { enabled, allowPersonalKeys, model, provider, hasCompanyKey,
+             companyKey: KeyStatus, personalKey: KeyStatus, prefer, selectedHostId,
+             hosts: AIHost[], serverHost: { id:"server", name, online, platform, version },
+             agents: AIAgent[] }
+AIHost = { id, name, platform, version, online, createdAt, lastSeenAt }
+AIRun = { id, conversationId, agentId, userId, promptMessageId, status, detail, error,
+          hostId, createdAt, startedAt, finishedAt, updatedAt }
+             // status = queued | running | done | failed
+~~~
+
+`AIStatus.companyKey` / `personalKey` 为 `{ set, hint, updatedAt }`；`prefer` 是公司 Key / 个人 Key 的首选（实际没有时回退到另一种）。`selectedHostId` 是任务的偏好主机（空串为自动）；`hosts` 不包含内置的 `serverHost`。`agents` 只列出启用中的助手。
+
+- 获取（或复用已存在的）与 AI 助手的私聊仍用 `POST /api/conversations/direct`，`userId` 为助手的 `AIAgent.userId`；`Conversation.type="direct"`，`peer.isAgent=true`。
+- 向包含 AI 助手的私聊 `POST /api/conversations/:id/messages` 发送**文字**消息后，服务端会创建一条 AI 运行并排队。只需按普通消息方式读取后续：助手回复是 `senderId = 助手 userId` 的普通 `text` 消息（`message:new`），运行状态从 `ai:run` 事件与 `GET /api/conversations/:id` 的 `aiRun` 获取。非文字消息、未配置 Key 或 AI 被停用时，服务端会插入一条系统提示说明原因；不会创建模型回答。
+- `GET /api/conversations/:id` 的响应为 `{ conversation, members, myRole, aiRun }`，`aiRun` 是 `AIRun | null`（该会话最近一次运行）。
+- AI 会话及历史消息和其他会话一样持久化在 SQLite；任何设备使用同账号登录都可以从 `GET /api/conversations`、`GET /api/conversations/:id/messages` 取回。
 
 ## 好友
 
@@ -164,7 +216,7 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 | GET /api/conversations | — | `{ conversations: Conversation[] }`（置顶优先，其后按最后活动时间倒序） |
 | POST /api/conversations/direct | `{ userId }` | `{ conversation }`；同一对用户幂等复用同一条私聊；不能与自己私聊 400 `SELF_ACTION`；目标不存在/封禁 404 |
 | POST /api/conversations/group | `{ name, memberIds: [], announcement? }` | `{ conversation }`；`name` 1–40，`announcement` ≤1000；`memberIds` 不含自己，自动去重、忽略封禁账号，至少还要 1 位其他成员；普通成员建群受 `allowUserCreateGroup` 限制，否则 403 `GROUP_CREATE_DISABLED` |
-| GET /api/conversations/:id | — | `{ conversation, members: Member[], myRole }`；不在会话中 403 `FORBIDDEN`（总管理员可读，`myRole` 为 `null`） |
+| GET /api/conversations/:id | — | `{ conversation, members: Member[], myRole, aiRun }`；`aiRun` 为 `AIRun|null`；不在会话中 403 `FORBIDDEN`（总管理员可读，`myRole` 为 `null`） |
 | PUT /api/conversations/:id | `{ name?, announcement?, mutedAll? }` | `{ conversation }`；仅群聊；群主/群管理员/总管理员可修改；公告变动会插入系统消息 |
 | DELETE /api/conversations/:id | — | `{ ok: true }`；解散群聊（仅群主或总管理员，私聊不能解散）；删除成员关系和消息 |
 
@@ -250,6 +302,8 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 | `session:revoked` | 当前设备的会话被撤销（退出、登出其他设备、改密、封禁等） |
 | `call:unavailable` | 对方不在线或不可接听 |
 | `call:invite` / `call:ringing` / `call:accepted` / `call:declined` / `call:ended` | 通话邀请、振铃、接听、拒绝、结束；发给参与者的定向信令 |
+| `ai:update` | AI 设置、Agent、凭据状态或工作主机上线变化（广播给已登录用户）；客户端会重新拉取 `/api/ai/status` |
+| `ai:run` | 该会话的 AI 运行状态：`{ run: AIRun }`，发给会话成员；状态 status transition 时更新 |
 
 WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会重连并重新同步。`session:revoked` 和关闭连接由服务端在登出/改密/封禁时触发。
 
@@ -272,8 +326,22 @@ WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会
 - 同一账号的其他设备会收到 `call:ended`（reason answered_elsewhere 等）；连接断开也会结束相关通话。通话记录不持久化，服务端重启即清除。
 - 服务端不接触或存储媒体流；无 STUN/TURN。仅支持一对一。
 
+### 设备 AI 工作主机 WebSocket（v1.1.0）
+
+连接 `ws://<host>:3210/api/ai/hosts/ws?token=<hostToken>`。此 token 是 `POST /api/ai/hosts` 返回的**设备主机令牌**，不是用户登录 token；一个令牌同时只保留一条连接。服务端 → 主机：
+
+| type | 说明 |
+| --- | --- |
+| `host:welcome` | `{ hostId, serverTime }`；设备上线，广播 `ai:update` |
+| `host:pong` | 回应 `{ type: "host:ping" }`；回带 `time` |
+| `host:run` | `{ runId, job }`：派发一次运行。`job` 包含 `runId, conversationId, agentId, prompt, history, resume, dshSessionId, newSessionId, persona, description, agentName, runtime:{command,entry,profile}, provider, model, apiBaseUrl, timeoutMs, apiKey, apiKeySource` 等 |
+
+主机 → 服务端：`{ type: "host:result", runId, ok: true, result: { finalResponse, finishReason, dshSessionId, resumed } }` 或 `{ type: "host:result", runId, ok: false, error: { message } }`。只有当前被派发任务的同一连接能回传结果。每台主机同一时刻只运行一个任务；同一会话一次只运行一项任务。连接会收到 `4001`（主机被吊销）、`4002`（登录失效/封禁/重置密码，任务暂停）或 `1001`（服务端停止）。主机调用 DSH 成功的回复由服务端作为普通文本消息广播；失败时写入系统提示并将 `ai:run.error` 置为错误。
+
+主机连接、任务派发与主机注册的细节见 [AI.md](AI.md)；API Key 随任务下发给受信任的设备主机，只在明文 ws:// 局域网链路上传输。
+
 ## 限制与版本
 
-- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version` 和两个 exe 的文件版本中。当前为 `1.0.0`；API 尚无独立版本前缀。
+- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version` 和两个 exe 的文件版本中。当前为 `1.1.0`；API 尚无独立版本前缀。
 - 服务端为单进程本地服务，无外部数据库、无 Redis。所有状态以本机 SQLite 与 uploads 文件为准；通话表是内存态。
 - 文件下载鉴权、无 HTTPS/TLS、无速率限制等已知边界请见 [ARCHITECTURE.md](ARCHITECTURE.md) 与根目录 [README.md](../README.md) 的“安全边界与已知限制”。

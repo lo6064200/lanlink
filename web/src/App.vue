@@ -8,6 +8,7 @@ import ChatView from "./components/ChatView.vue";
 import DirectoryView from "./components/DirectoryView.vue";
 import FriendsView from "./components/FriendsView.vue";
 import AdminView from "./components/AdminView.vue";
+import AiView from "./components/AiView.vue";
 import ProfileDialog from "./components/ProfileDialog.vue";
 import NewChatDialog from "./components/NewChatDialog.vue";
 import UserCardDialog from "./components/UserCardDialog.vue";
@@ -68,6 +69,7 @@ onBeforeUnmount(() => { window.removeEventListener("keydown", onKey); document.b
       <ChatView v-if="state.tab === 'chats'" />
       <DirectoryView v-else-if="state.tab === 'directory'" />
       <FriendsView v-else-if="state.tab === 'friends'" />
+      <AiView v-else-if="state.tab === 'ai'" />
       <AdminView v-else-if="state.tab === 'admin'" />
     </main>
     <ProfileDialog v-if="state.ui.profileOpen" />

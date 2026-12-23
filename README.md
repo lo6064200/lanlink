@@ -3,11 +3,11 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-0e8a73.svg)](LICENSE)
 ![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-142a24.svg)
 
-**在局域网里，把即时通讯握在自己手里。**
+**在局域网里，把即时通讯和 AI 同事一起握在自己手里。**
 
-邻语 LANLink 是一套**局域网内自托管**的即时通讯工具：一台电脑运行服务端的“母 exe”，同事用“子 exe”桌面客户端或浏览器连上来，就能单聊、群聊、发文件、语音/视频通话。不需要公网，不需要云账号，不需要另装数据库或第三方 IM SDK。账号、消息和上传文件全部保存在服务端自己的 `lanlink-data` 目录中。
+邻语 LANLink 是一套**局域网内自托管**的即时通讯工具：一台电脑运行服务端的“母 exe”，同事用“子 exe”桌面客户端或浏览器连上来，就能单聊、群聊、发文件、语音/视频通话。**v1.1.0 起还内置可管理人格的 AI 助手**：管理员创建不同职责的 Agent，公司统一下发 API Key，或让成员使用自己的 Key；对话保存在服务器，换设备登录仍可继续。不需要公网，不需要云账号，不需要另装数据库或第三方 IM SDK。账号、消息和上传文件全部保存在服务端自己的 `lanlink-data` 目录中。
 
-> **English:** LANLink is a self-hosted LAN instant messenger for Windows x64. Run one portable server executable, connect with a portable Electron client or a responsive browser UI, and chat without cloud accounts. Built with Bun, SQLite, Vue 3 and Electron.
+> **English:** LANLink is a self-hosted LAN instant messenger for Windows x64 — chat, files, WebRTC calls, and now DeepSeek Harness powered AI agents with admin-managed personas, company or bring-your-own API keys, server-persisted agent conversations and device-hosted execution. Built with Bun, SQLite, Vue 3 and Electron.
 
 ## 下载与启动
 
@@ -63,6 +63,17 @@ New-NetFirewallRule -DisplayName "LANLink Server" -Direction Inbound -Protocol T
 
 直接打开服务端控制台打印的 `http://<服务器局域网 IP>:3210` 即可使用同一套响应式 Web 界面，无需安装客户端。注意：普通局域网 HTTP 地址不是安全上下文，浏览器会限制录音、摄像头和系统通知；需要这些功能时请使用桌面客户端，或把服务端放到 HTTPS 反向代理之后。
 
+### 4. 启用 AI 助手（可选）
+
+AI 助手由 **DeepSeek Harness（DSH）** SDK 运行时驱动，运行时**不随 exe 捆绑**，需要管理员在服务端或工作主机上单独安装：
+
+1. 安装 **Node.js 26.13.1+ 或 24.22.3+**，再执行 `npm install -g @deepseek-ai/dsh@0.3.0-rc.4`，确认 `dsh --version` 可用（已在 Node 26.13.1 验证 DSH 0.3.0-rc.4）。
+2. 管理员登录 → **管理后台 → AI 助手**：启用功能，填写公司 API Key（加密保存），再点“新建 AI 助手”为不同同事创建不同人格（名称、职责说明、系统人格、开场白）。
+3. 成员在左侧 **AI 工作台** 中填写个人 API Key（需管理员允许）、选择使用公司 Key 或个人 Key，并选择 **任务调度主机**：服务器内置主机，或已在“AI 工作台”登记的 Electron 设备主机。
+4. 在 AI 工作台点击某位助手即可开始私聊。AI 回复作为普通文本消息存入当前会话；切换设备登录可看到完整记录。
+
+详细安装、密钥优先级、设备主机与安全注意见 [docs/AI.md](docs/AI.md)。没有配置 API Key 或运行时也不会影响普通 IM 功能。
+
 ## 功能一览
 
 | 模块 | 已实现的能力 |
@@ -78,6 +89,7 @@ New-NetFirewallRule -DisplayName "LANLink Server" -Direction Inbound -Protocol T
 | 管理后台 | 站点名称；企业/社区模式；开放注册；允许普通成员建群；“仅同群成员可加好友”；上传大小；敏感词（按行或逗号分隔）；部门增删改；员工创建/编辑/角色/封禁/重置密码；群聊总览与成员查看 |
 | 内容安全 | 敏感词发送时自动掩码（默认词表：傻瓜、笨蛋、赌博、诈骗、色情、暴力；后台可改）；被过滤消息带标记；权限校验在服务端执行 |
 | 多端界面 | Windows Electron 桌面客户端；桌面/手机浏览器响应式 H5 界面；同账号多设备实时同步（WebSocket） |
+| AI 助手（v1.1.0） | 管理员创建多个 AI Agent 并分别配置名称、职责说明、系统人格与开场白；公司 API Key 加密下发或成员自带个人 Key；普通私聊界面内直接对话；聊天记录保存在服务器，换设备登录可继续；可选“服务器内置”或已登记且在线的 Electron 设备作工作主机，同一主机上的 DSH 会话可恢复；AI 运行状态和多端同步 |
 
 ## 架构
 
@@ -93,7 +105,8 @@ flowchart LR
 - 服务端基于 **Bun**（编译为单文件 exe），使用内置 **`bun:sqlite`**，没有外部服务依赖；
 - 所有业务接口在 `/api/*`，实时同步和通话信令走 `/ws?token=…`，详细契约见 [docs/API.md](docs/API.md)；
 - Web 前端是 **Vue 3 + lucide 图标**，经 `bun build` 打包后嵌入服务端 exe；在浏览器和 Electron 中运行的是同一套界面；
-- 媒体文件保存在上传目录，数据库只存元数据；默认 50 MB 上限可在管理后台调整。
+- 媒体文件保存在上传目录，数据库只存元数据；默认 50 MB 上限可在管理后台调整；
+- AI 助手是带 `isAgent` 标记的虚拟用户，以普通私聊会话呈现；AI 工作主机通过 `/api/ai/hosts/ws` WebSocket 领取任务并回传结果。服务端持久化会话、运行记录与加密的 API Key，详细流程见 [docs/AI.md](docs/AI.md)。
 
 更完整的数据表、权限模型与消息流程见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
@@ -104,6 +117,7 @@ flowchart LR
 - **系统设置**：站点名称、企业/社区模式、开放注册、普通成员建群、仅同群可加好友、上传大小、敏感词。
 - **部门架构**：新增/重命名/删除部门、设置上级部门；新增员工（用户名、初始密码、昵称、角色、部门、职位）；修改员工；封禁；重置密码。新员工首次登录会被要求改密。
 - **群聊管理**：查看所有群聊、群主和成员列表。
+- **AI 助手**（v1.1.0）：启用/停用 AI、允许或禁止个人 API Key、模型与 DSH 运行时参数、公司 API Key、创建/编辑/停用多个 AI Agent 及其人格。
 - 管理员不能封禁自己，也不能移除最后一名可用管理员。
 
 ## 服务端参数与环境变量
@@ -123,12 +137,14 @@ flowchart LR
 | `LANLINK_ADMIN_PASSWORD` | 首次初始化数据库时 admin 的初始密码；默认 `admin123` |
 | `LANLINK_PORT` / `LANLINK_HOST` / `LANLINK_DATA_DIR` / `LANLINK_WEB_DIR` | 分别对应同名命令行参数 |
 | `LANLINK_NO_OPEN=1` | 不自动打开浏览器 |
+| `LANLINK_AI_SECRET` | AI 凭据加密主密钥（任意高熵字符串，经 SHA-256 派生）；不设置则自动生成 `lanlink-data/ai-master.key`。备份与恢复时必须保留同一主密钥 |
 
 ### 数据目录与备份
 
 - `lanlink-data/lanlink.db`：SQLite 数据库（用户、会话、消息、设置、好友、群组等）。
 - `lanlink-data/uploads/`：上传的图片、语音、视频与文件。
-- 备份：先 `Ctrl+C` 停止服务端，再复制整个 `lanlink-data` 目录；恢复时放回原位。
+- `lanlink-data/ai-master.key`：未设置 `LANLINK_AI_SECRET` 时自动生成的 AI 密钥加密主密钥；`lanlink-data/ai/`：DSH 本地会话（`homes/`、`workspaces/`）；`lanlink-data/lanlink.db` 中还存有 `ai_agents`、`ai_credentials`、`ai_sessions`、`ai_runs`、`ai_hosts` 等表。
+- 备份：先 `Ctrl+C` 停止服务端，再复制整个 `lanlink-data` 目录（必须包含 `ai-master.key`）；恢复时放回原位。主密钥丢失后需重新录入 AI API Key。
 - 清空数据：停止服务端后删除 `lanlink-data`，再次启动会重新生成数据库和初始管理员（**不可恢复，请先备份**）。
 - 请勿把 `lanlink-data`、数据库或 `.env` 提交进 Git。
 
@@ -140,11 +156,12 @@ flowchart LR
 - **移动端**：没有生成 Android/iOS 原生包或微信小程序包，手机通过响应式 H5 使用；未接入 UniPush / APNs / FCM 等推送，应用或浏览器关闭后不会收到推送。
 - **发布包仅 Windows x64**：exe 未签名，SmartScreen 可能提示；请用 Release 中的 `SHA256SUMS.txt` 核对。
 - 图片/视频/音频预览依赖浏览器支持的格式，没有转码服务；不支持预览的格式请下载后查看。
-- **验证边界**：v1.0.0 在本机受限执行环境完成 API/WebSocket 集成测试、happy-dom UI 冒烟测试、Electron 主进程逻辑 mock 检查与打包；未做真实 Chromium 像素级 UI E2E，也未在真机多台设备上实测摄像头/麦克风/WebRTC 通话。详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+- **AI 助手边界**：AI 仅支持与单个 Agent 的私聊，不支持群聊 @AI、图片/语音/文件输入或群组通话；不做流式输出，不支持在运行中取消；不会调用浏览器或外部工具（DSH 的 shell、文件与终端工具已显式停用）。本版没有逐用户 token 配额/计费统计。DSH 是可选外部运行时，不是项目依赖；设备主机代跑时 API Key 会经明文 WebSocket 下发给该设备，详见 [docs/AI.md](docs/AI.md)。
+- **验证边界**：v1.1.0 在本机受限执行环境完成 API/WebSocket 集成测试、happy-dom UI 冒烟测试、AI 主机协议测试、Electron 主进程逻辑 mock 检查与打包；没有用真实外部 LLM Key 做端到端模型质量测试，也未做真实 Chromium 像素级 UI E2E 或真机多台设备摄像头/麦克风/WebRTC 通话测试。详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
 
 ## 开发、测试与构建
 
-环境要求：Windows x64、**Bun 1.5.x**、**Node.js 22+**（实测 26.13.1，仅构建与打包用）。运行时不需要安装 Node。
+环境要求：Windows x64、**Bun 1.5.x**、**Node.js 22+**（实测 26.13.1，仅构建与打包用）。普通 IM 运行时不需要安装 Node；**启用 AI 助手**还需要 Node.js 26.13.1+/24.22.3+ 和可选外部运行时 `@deepseek-ai/dsh@0.3.0-rc.4`（见 [docs/AI.md](docs/AI.md)，不是 npm 项目依赖）。
 
 ```powershell
 bun install
@@ -165,26 +182,30 @@ bun test tests         # 服务端 API + WebSocket 集成测试
 bun run test:ui        # happy-dom UI 冒烟：真实 HTTP/WS 服务端 + 生产 bundle
 bun run test:client    # Electron 主进程安全来源/连接逻辑的 Node mock 检查
 bun run test:all       # 前两项
+bun run test:ai-host   # 只跑 AI 工作主机（Electron 侧）管理逻辑测试
 ```
 
-当前测试基线：`bun test tests` 13 个测试、154 个断言通过；`bun run test:ui` 10 步真实业务流（登录→改密→管理设置→通讯录→单聊/敏感词→建群/@→群管理→退出/注册）通过，0 个控制台错误。发布产物由维护者在 Windows 本地构建并上传到 GitHub Releases。
+当前测试基线：`bun test tests` 共 20 个测试、311 个断言通过（13 个 API/WS、4 个 AI、3 个 AI 主机）；`bun run test:ui` 13 步真实业务流（登录→改密→管理设置→通讯录→单聊/敏感词→建群/@→群管理→退出/注册→AI 管理与创建人格→个人 Key/设备主机/AI 对话→换设备恢复历史）通过，0 个控制台错误。发布产物由维护者在 Windows 本地构建并上传到 GitHub Releases。
 
 ### 仓库结构
 
 ```text
-server/src/            app.mjs（API/WS）、db.mjs（SQLite schema）、index.mjs（CLI）、security.mjs
-web/src/               Vue 3 源码：components/、store/、utils/、styles.css
+server/src/            app.mjs（API/WS）、db.mjs（SQLite schema）、index.mjs（CLI）、security.mjs、
+                       ai-service.mjs（Agent/密钥/运行队列）、ai-vault.mjs（API Key 加密）
+shared/                dsh-proc.mjs（DSH JSON-RPC 进程适配）、ai-host.mjs（设备 AI 主机）
+web/src/               Vue 3 源码：components/（含 AiView、AdminAiPanel）、store/、utils/、styles.css、ai.css
 client/                Electron main.cjs、preload.cjs、connect.html
 scripts/               构建 Web、嵌入资源、打包 exe、生成图标、验证客户端逻辑
-tests/                 api.test.mjs（API/WS）、ui-smoke.mjs（happy-dom UI）
+tests/                 api.test.mjs（API/WS）、ai.test.mjs（AI）、ai-host.test.mjs（设备主机）、ui-smoke.mjs（happy-dom UI）
 assets/                icon.ico、icon.png
-docs/                  架构、API、开发、验证、安全等文档
+docs/                  架构、API、AI 指南、开发、验证、安全等文档
 ```
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
+| [docs/AI.md](docs/AI.md) | AI 助手：管理员人格配置、Key 策略、DSH 安装、设备主机、跨设备续作与安全注意事项 |
 | [docs/FEATURES.md](docs/FEATURES.md) | 完整功能清单与明确未交付/未验证的能力 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构图、模块、数据表、权限、实时通道与打包流水线 |
 | [docs/API.md](docs/API.md) | REST API、DTO、WebSocket 事件与通话信令 |
@@ -193,6 +214,7 @@ docs/                  架构、API、开发、验证、安全等文档
 | [SECURITY.md](SECURITY.md) | 漏洞报告方式、信任模型与加固清单 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 参与开发与提交 PR 的约定 |
 | [docs/README.md](docs/README.md) | 文档阅读路线与索引 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本更新记录、兼容性与升级说明 |
 
 ## 发布
 

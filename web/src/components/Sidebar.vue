@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed } from "vue";
 import { state, selectTab, openConversation, openNewChat, openProfile, logout } from "../store/index.js";
-import { MessageSquare, Building2, UserRound, ShieldCheck, Plus, Search, LogOut, Settings, Pin, BellOff, Wifi, WifiOff, Users } from "lucide-vue-next";
+import { MessageSquare, Building2, UserRound, ShieldCheck, Plus, Search, LogOut, Settings, Pin, BellOff, Wifi, WifiOff, Users, Bot } from "lucide-vue-next";
 import UserAvatar from "./UserAvatar.vue";
 import { fmtListTime, conversationPreview, avatarBackground } from "../utils/format.js";
 
@@ -20,6 +20,7 @@ const navItems = computed(() => {
     { key: "chats", label: "消息", icon: MessageSquare },
     { key: "directory", label: "通讯录", icon: Building2 },
     { key: "friends", label: "好友", icon: UserRound, badge: incomingCount.value },
+    { key: "ai", label: "AI 助手", icon: Bot },
   ];
   if (state.me && state.me.role === "admin") items.push({ key: "admin", label: "管理", icon: ShieldCheck });
   return items;
@@ -100,7 +101,7 @@ async function doLogout() {
     </template>
     <div v-else class="sidebar-fill">
       <div class="sidebar-fill-icon"><component :is="navItems.find((n) => n.key === state.tab)?.icon || MessageSquare" :size="24" /></div>
-      <p>{{ state.tab === "directory" ? "按部门浏览公司通讯录" : state.tab === "friends" ? "管理你的好友关系" : "LANLink 管理后台" }}</p>
+      <p>{{ state.tab === "directory" ? "按部门浏览公司通讯录" : state.tab === "friends" ? "管理你的好友关系" : state.tab === "ai" ? "配置 AI 助手与你的工作主机" : "LANLink 管理后台" }}</p>
     </div>
 
     <div class="sidebar-user">

@@ -1,4 +1,48 @@
-# 邻语 LANLink v1.0.0 — 验证记录
+# 邻语 LANLink 验证记录
+
+## v1.1.0 — 当前版本（2026-12-24）
+
+验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、happy-dom 21.0.4。
+
+### 结论
+
+- `bun run test:all` 退出码 0：**20 通过、0 失败、311 条断言**（`tests/api.test.mjs` 13 + `tests/ai.test.mjs` 4 + `tests/ai-host.test.mjs` 3）；随后 **13 个 UI 冒烟流程全部通过**，0 条 console.error。
+- `bun run test:ai-host`：3 通过、0 失败、49 条断言。`bun run test:client`：首次连接 LAN 地址后保存并重启、重启后带安全来源开关直接加载这两个分支均 PASS。
+- v1.1.0 exe 已构建，并通过版本、哈希、内嵌前端、asar 内容和编译后服务端 HTTP 验证（见下）。
+- **仍未验证**：真实 Chromium/Electron 窗口、真实麦克风/摄像头、WebRTC/通知、真实双机网络、真实模型调用成功。AI 的端到端 UI 测试使用真实 API/WS 和模拟设备主机结果；DSH 适配用**无效测试 key**只验证到 `initialize`，没有发出成功的模型调用。详见下文“边界”。
+
+### AI 自动化覆盖
+
+- `tests/ai.test.mjs`（4 个用例）：管理员 AI 设置、加密公司 Key、个人 BYOK；创建人格代理且为隐藏影子用户；设备主机带人格/用户 Key 执行任务、会话恢复与离线队列；吊销主机、清除个人 Key 和停用代理。
+- `tests/ai-host.test.mjs`（3 个用例）：令牌仅保存磁盘不回传列表、连接/串行任务/单设备运行时路径覆盖；失败脱敏、登出暂停、恢复与移除吊销；加载持久化主机、拒绝畸形 URL/token。
+- `tests/ui-smoke.mjs` 新增第 11–13 步：管理员配置 AI 设置、公司 Key 尾号不回显、创建人格代理；Alice 保存个人 Key、选用设备主机、发送文字并看到模拟主机返回的回复；退出后在第二设备登录恢复同一会话、提示与 AI 回复。UI 冒烟的第 12 步使用脚本控制的测试主机通过真实 `/api/ai/hosts/ws` 接收 `host:run` 并回发 `host:result`，**未启动真实 DSH 或真实模型**。
+- DSH 适配探针：用真实 Node.js + `@deepseek-ai/dsh@0.3.0-rc.4`（外部测试依赖，不在锁文件）和无效测试 Key 成功完成 `initialize`；对 `sdk-minimal` 使用生成的 `--patch` 后，shell/terminal/文件工具与日志上传行被禁用（`initialize` 仍成功）。这不能证明真实提供商返回、多轮模型质量或长会话。
+- DSH 成功路径、错误脱敏和主机管理只由注入的假 `runJob`/测试主机验证；自动重启与安全来源白名单仅由 Electron 主进程 mock 验证。
+
+### v1.1.0 构建与产物
+
+最终构建：`bun run web:build` → `bun run web:embed` → `bun run build:server` → `bun run build:client`。前端：`web/dist/assets/app.js` 466381 字节（SHA-256 `261853A0B6F5388E4B15AC9DA322066BF6D0C2E46440F302DB8A79149D6DBD2C`）、`web/dist/assets/app.css` 102723 字节（`9F3461FFCD72F4362BB9EC46788C0D65505E50DCD3A5924A89330EC08B3FE316`）、index.html 519 字节；嵌入 3 个文件、569623 字节。
+
+| 产物 | 字节数 | SHA-256 | FileVersion |
+| --- | ---: | --- | --- |
+| `release\LANLink-Server.exe` | 163,185,152 | `B8493D850B4E8C5AF238259D99AA9C47EA76C23257C5B8B3C009CCEDA1C59CB4` | 1.1.0.0 |
+| `release\LANLink-Client.exe` | 110,636,972 | `C3A894FD948DE91AD9C7D3BB110AF97F425203CC03D9EFFA58433151C38A6FDB` | 1.1.0 |
+| `release\SHA256SUMS.txt` | 170 | 与上面两个 exe 哈希一致 | — |
+
+- `release\LANLink-Server.exe --version` 输出 `LANLink Server 1.1.0`。以它临时运行在 `127.0.0.1:3227`（随机临时的隔离数据目录）时，`/api/health` 返回 `{ok:true,name:"LANLink",version:"1.1.0"}`；`/api/public/config` 的 `version` 为 `1.1.0` 且包含 `ai:{enabled:true,allowPersonalKeys:true,model:"deepseek-v4-flash"}`；服务端实际返回的 `/assets/app.js` 与 dist/嵌入资源的 SHA-256 一致（466381 字节）。
+- `build-out\win-unpacked\resources\app.asar` 含 `client/main.cjs`、`preload.cjs`、`connect.html`、`shared/ai-host.mjs`、`shared/dsh-proc.mjs`、`package.json`；内嵌 package version 为 1.1.0、main 为 client/main.cjs。解包检查的 main.cjs 含 `ensureAiHostManager` 与 `ai-host-status`，preload 含 `aiHostsList`，ai-host.mjs 12115 字节。`node --check client/main.cjs` 通过。两个 exe 均未签名。
+- 验证临时服务端已停止，3227 端口已关闭；临时数据目录位于忽略的 `.tools`。
+
+### 边界
+
+- 本版本的 DSH 运行时**不是** npm 锁文件或 exe 内置依赖；管理员需安装兼容的 Node 与官方 `@deepseek-ai/dsh`（README/docs/AI.md 提供步骤）。AI 只接受文字消息、仅单聊；不支持群 AI、文件/图片理解、流式、取消、逐用户配额或真实搜索。DSH 工具在生成的 patch 中被禁用（只做对话型人格），不是多租户 OS 级沙箱；选择设备主机时该次解密的 Key 会随明文 ws 发送给该设备（可信设备约束见 SECURITY.md）。
+- 真实 Chromium/Electron 窗口仍未在本沙箱启动成功，因此没有像素截图、真实点击、浏览器兼容性或真实设备主机 Electron UI 的验证。Vue 结论仅来自 happy-dom + 生产构建。
+- 真实模型 API Key 成功调用、长对话、供应商错误、设备主机实际运行 DSH 子进程与模型成功回复、真实自动重启/系统通知/音视频均未端到端验证。
+- 未做双机局域网、防火墙实机、长时间稳定性或签名验证。v1.0.0 的所有历史边界仍适用（见下）。
+
+---
+
+## v1.0.0 — 历史验证记录（2026-12-23）
 
 验证日期：2026-12-23（UTC+8）
 验证目录：`E:\dsh model\lanlink`

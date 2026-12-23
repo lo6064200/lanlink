@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
-import { state, closeMobileChat, loadOlderMessages, loadLatestMessages, loadAround, searchMessages, setNearBottom, setConversationSettings, openUserCard, openNewChat, beginCall, toast } from "../store/index.js";
-import { ArrowLeft, Phone, Video, Search, X, Pin, Bell, BellOff, Users, Megaphone, Loader2, ArrowDown, MessageSquare, Plus } from "lucide-vue-next";
+import { state, closeMobileChat, loadOlderMessages, loadLatestMessages, loadAround, searchMessages, setNearBottom, setConversationSettings, openUserCard, openNewChat, beginCall, selectTab, toast } from "../store/index.js";
+import { ArrowLeft, Phone, Video, Search, X, Pin, Bell, BellOff, Users, Megaphone, Loader2, ArrowDown, MessageSquare, Plus, Bot, Cpu } from "lucide-vue-next";
 import UserAvatar from "./UserAvatar.vue";
 import MessageItem from "./MessageItem.vue";
 import Composer from "./Composer.vue";
@@ -20,11 +20,17 @@ let highlightTimer = null;
 let searchSeq = 0;
 const conv = computed(() => state.activeDetail);
 const isGroup = computed(() => conv.value?.type === "group");
-const peerOnline = computed(() => { const p = conv.value?.peer; if (!p) return false; return !!state.online[p.id] || !!p.online; });
+const peerOnline = computed(() => { const p = conv.value?.peer; if (!p) return false; if (p.isAgent) return true; return !!state.online[p.id] || !!p.online; });
+const peerIsAgent = computed(() => !!conv.value?.peer?.isAgent);
+const agentInfo = computed(() => (state.ai?.status?.agents || []).find((a) => a.userId === conv.value?.peer?.id) || null);
+const aiRun = computed(() => (state.ai?.runs || {})[state.activeId] || null);
+const aiRunActive = computed(() => aiRun.value?.status === "queued" || aiRun.value?.status === "running");
+const aiOffline = computed(() => peerIsAgent.value && state.ai?.status?.enabled === false);
 const headerStatus = computed(() => {
   if (!conv.value) return "";
   if (isGroup.value) { const online = state.members.filter((m) => m.online || state.online[m.id]).length; return (conv.value.memberCount || state.members.length) + " 位成员 · " + online + " 人在线"; }
   if (!conv.value.peer) return "";
+  if (peerIsAgent.value) return "AI 助手 · DeepSeek Harness 驱动";
   return peerOnline.value ? "在线" : fmtLastSeen(conv.value.peer.lastSeenAt);
 });
 const onlineMembers = computed(() => state.members.filter((m) => m.online || state.online[m.id]).length);
@@ -68,7 +74,8 @@ function openPeer() {
   if (isGroup.value) { state.ui.groupInfoOpen = !state.ui.groupInfoOpen; return; }
   if (conv.value.peer) openUserCard(state.users.find((u) => u.id === conv.value.peer.id) || conv.value.peer);
 }
-async function callPeer(mode) { if (!conv.value?.peer) return; await beginCall(conv.value.peer.id, mode); }
+async function callPeer(mode) { if (!conv.value?.peer || conv.value.peer.isAgent) return; await beginCall(conv.value.peer.id, mode); }
+function openAiSettings() { selectTab("ai"); }
 async function togglePin() { if (!conv.value) return; try { const res = await setConversationSettings(conv.value.id, { pinned: !conv.value.pinned }); if (state.activeDetail) state.activeDetail.pinned = res.pinned; toast(res.pinned ? "已置顶会话" : "已取消置顶", "success"); } catch (err) { toast(err.message || "操作失败", "error"); } }
 async function toggleMute() { if (!conv.value) return; try { const res = await setConversationSettings(conv.value.id, { muted: !conv.value.muted }); if (state.activeDetail) state.activeDetail.muted = res.muted; toast(res.muted ? "已开启消息免打扰" : "已关闭消息免打扰", "success"); } catch (err) { toast(err.message || "操作失败", "error"); } }
 function toggleSearch() { searchOpen.value = !searchOpen.value; if (searchOpen.value) nextTick(() => searchInput.value?.focus()); else clearSearch(); }
@@ -115,12 +122,12 @@ onBeforeUnmount(() => { if (highlightTimer) clearTimeout(highlightTimer); });
           <UserAvatar v-if="!isGroup && conv.peer" :user="conv.peer" :size="40" show-status :online="peerOnline" />
           <div v-else class="group-avatar chat-group-avatar" :style="{ background: avatarBackground(conv.name || '群聊') }"><Users :size="19" /></div>
           <div class="chat-peer-text">
-            <div class="chat-peer-name">{{ conv.name }}</div>
+            <div class="chat-peer-name">{{ conv.name }}<span v-if="peerIsAgent" class="ai-header-chip"><Bot :size="12" /> AI</span></div>
             <div class="chat-peer-status" :class="{ online: !isGroup && peerOnline }">{{ headerStatus }}</div>
           </div>
         </button>
         <div class="chat-actions">
-          <template v-if="!isGroup && conv.peer">
+          <template v-if="!isGroup && conv.peer && !peerIsAgent">
             <button class="icon-btn" title="语音通话" aria-label="语音通话" @click="callPeer('audio')"><Phone :size="18" /></button>
             <button class="icon-btn" title="视频通话" aria-label="视频通话" @click="callPeer('video')"><Video :size="18" /></button>
           </template>
@@ -134,6 +141,19 @@ onBeforeUnmount(() => { if (highlightTimer) clearTimeout(highlightTimer); });
       <div class="chat-main">
         <div v-if="isGroup && conv.announcement" class="announcement-bar"><Megaphone :size="16" /><div><strong>群公告</strong><p>{{ conv.announcement }}</p></div></div>
         <div v-if="!conv.myRole" class="admin-readonly-bar"><ShieldAlert v-if="false" :size="14" /><span>你正在以管理员身份查看该群，不是群成员，仅可浏览。</span></div>
+
+        <div v-if="peerIsAgent" class="ai-chat-banner" :class="{ thinking: aiRunActive, warning: aiOffline }">
+          <span class="ai-chat-banner-icon"><Bot :size="18" /></span>
+          <div class="ai-chat-banner-copy">
+            <strong>{{ aiOffline ? "AI 助手当前未启用" : (agentInfo?.description || "AI 助手已就绪") }}<span v-if="!aiOffline" class="ai-chat-model">{{ state.ai?.status?.model || "DSH" }}</span></strong>
+            <p>{{ aiOffline ? "请联系管理员在后台启用 AI 助手。" : (agentInfo?.greeting || "由 DeepSeek Harness 驱动，对话保存在服务器端，登录任意设备均可继续。") }}</p>
+          </div>
+          <div class="ai-chat-banner-side">
+            <span v-if="aiRunActive" class="ai-run-chip" :class="aiRun.status"><Loader2 :size="13" class="spin" />{{ aiRun.status === "queued" ? "等待 AI 工作主机…" : "AI 正在思考…" }}</span>
+            <span v-else-if="aiRun?.status === 'failed'" class="ai-run-chip failed" :title="aiRun.error">上次运行失败</span>
+            <button v-if="aiRunActive || aiRun?.status === 'failed'" class="btn btn-ghost btn-sm" type="button" @click="openAiSettings"><Cpu :size="14" /> AI 主机</button>
+          </div>
+        </div>
 
         <div v-if="searchOpen" class="chat-search-panel">
           <form class="chat-search-form" @submit.prevent="runSearch">

@@ -1,6 +1,7 @@
 import { createApp } from "vue/dist/vue.esm-bundler.js";
 import App from "./App.vue";
 import "./styles.css";
+import "./ai.css";
 import { boot } from "./store/index.js";
 
 const app = createApp(App);

@@ -1,6 +1,6 @@
 {
   "name": "lanlink",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "邻语 LANLink — 零配置局域网即时通讯（单文件服务端 + Electron 客户端）",
   "license": "MIT",
   "author": "LANLink contributors",
@@ -16,6 +16,7 @@
     "test:ui": "bun run tests/ui-smoke.mjs",
     "test:all": "bun test tests && bun run tests/ui-smoke.mjs",
     "test:client": "node scripts/verify-client-main.cjs first && node scripts/verify-client-main.cjs saved",
+    "test:ai-host": "bun test tests/ai-host.test.mjs",
     "build:server": "bun run scripts/build-server.mjs",
     "build:client": "bun run scripts/build-client.mjs",
     "build": "bun run web:build && bun run web:embed && bun run build:server && bun run build:client"
@@ -37,6 +38,7 @@
     },
     "files": [
       "client/**/*",
+      "shared/**/*",
       "package.json"
     ],
     "asar": true,

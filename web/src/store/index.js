@@ -27,7 +27,8 @@ export const state = reactive({
   tab: "chats",
   online: {},
   wsStatus: "offline",
-  admin: { loaded: false, sub: "overview", settings: null, groups: [], loading: false },
+  ai: { loaded: false, loading: false, status: null, error: "", desktopHosts: [], runs: {} },
+  admin: { loaded: false, sub: "overview", settings: null, groups: [], loading: false, ai: { loaded: false, loading: false, settings: null, agents: [], companyKey: null } },
   ui: { profileOpen: false, profileTab: "profile", newChatOpen: false, newChatMode: "direct", userCard: null, groupInfoOpen: false, mobileChat: false, lightbox: null, filePreview: null, highlightId: null, replyTo: null },
   toasts: [],
   isNearBottom: true,
@@ -133,6 +134,7 @@ export async function openConversation(id) {
     ]);
     if (seq !== activeSeq) return;
     state.activeDetail = detail.conversation;
+    if (detail.aiRun) state.ai.runs[id] = detail.aiRun; else delete state.ai.runs[id];
     state.members = detail.members;
     state.messages = msgs.messages;
     state.hasMoreBefore = !!msgs.hasMoreBefore;
@@ -162,6 +164,7 @@ export async function refreshConversation(convId) {
     upsertConversation(detail.conversation);
     if (state.activeId === convId) {
       state.activeDetail = detail.conversation;
+      if (detail.aiRun) state.ai.runs[convId] = detail.aiRun;
       state.members = detail.members;
       recomputeReadCounts();
     }
@@ -400,7 +403,7 @@ export async function register(form) {
 async function afterLogin() {
   helloCount = 0; reconnectAttempts = 0;
   state.tab = "chats"; state.ui.mobileChat = false;
-  await Promise.all([loadConversations(), loadDirectory(), loadFriends()]);
+  await Promise.all([loadConversations(), loadDirectory(), loadFriends(), loadAiStatus()]);
   connectWS();
 }
 export function clearSessionState() {
@@ -408,7 +411,8 @@ export function clearSessionState() {
   state.me = null; state.conversations = []; state.activeId = null; state.activeDetail = null; state.messages = []; state.members = [];
   state.hasMoreBefore = false; state.hasMoreAfter = false; state.loadingConversation = false; state.loadingOlder = false;
   state.users = []; state.departments = []; state.friends = { friends: [], incoming: [], outgoing: [] };
-  state.tab = "chats"; state.online = {}; state.admin = { loaded: false, sub: "overview", settings: null, groups: [], loading: false };
+  state.tab = "chats"; state.online = {}; state.admin = { loaded: false, sub: "overview", settings: null, groups: [], loading: false, ai: { loaded: false, loading: false, settings: null, agents: [], companyKey: null } };
+  state.ai = { loaded: false, loading: false, status: null, error: "", desktopHosts: [], runs: {} };
   state.ui.profileOpen = false; state.ui.newChatOpen = false; state.ui.userCard = null; state.ui.groupInfoOpen = false; state.ui.mobileChat = false;
   state.isNearBottom = true; state.wsStatus = "offline";
   helloCount = 0; activeSeq++;
@@ -485,7 +489,7 @@ async function resyncAfterReconnect() {
     await loadConversations();
     if (state.activeId) {
       const detail = await api("/api/conversations/" + state.activeId);
-      if (state.activeId === detail.conversation.id) { state.activeDetail = detail.conversation; state.members = detail.members; upsertConversation(detail.conversation); recomputeReadCounts(); }
+      if (state.activeId === detail.conversation.id) { state.activeDetail = detail.conversation; state.members = detail.members; upsertConversation(detail.conversation); recomputeReadCounts(); if (detail.aiRun) state.ai.runs[state.activeId] = detail.aiRun; }
       const msgs = await api("/api/conversations/" + state.activeId + "/messages?limit=50");
       state.messages = msgs.messages; state.hasMoreBefore = !!msgs.hasMoreBefore; state.hasMoreAfter = false;
     }
@@ -540,6 +544,12 @@ function handleWsMessage(msg) {
     }
     case "user:update": applyUserUpdate(msg.user); break;
     case "settings:update": applyPublicSettings(msg.settings); if (state.admin.settings) Object.assign(state.admin.settings, msg.settings); break;
+    case "ai:update": {
+      loadAiStatus().catch(() => {});
+      if (state.me && state.me.role === "admin" && state.admin.ai.loaded) loadAdminAi().catch(() => {});
+      break;
+    }
+    case "ai:run": if (msg.run) state.ai.runs[msg.run.conversationId] = msg.run; break;
     case "session:revoked": {
       const text = msg.reason === "banned" ? "账号已被封禁，请联系管理员" : "登录状态已失效，请重新登录";
       handleForceLogout(text); break;
@@ -732,4 +742,111 @@ if (typeof document !== "undefined") {
       if (conv && conv.unread > 0) markRead(state.activeId);
     }
   });
+}
+
+// ---------- AI agents / credentials / device worker hosts ----------
+function desktopBridge() { return (typeof window !== "undefined" && window.lanlinkDesktop) ? window.lanlinkDesktop : null; }
+function localDeviceLabel() { try { return localStorage.getItem("lanlink.device") || "LANLink 桌面端"; } catch { return "LANLink 桌面端"; } }
+export async function loadDesktopAiHosts() {
+  const bridge = desktopBridge();
+  if (!bridge || typeof bridge.aiHostsList !== "function") { state.ai.desktopHosts = []; return []; }
+  try { const list = await bridge.aiHostsList(); state.ai.desktopHosts = Array.isArray(list) ? list : []; }
+  catch { state.ai.desktopHosts = []; }
+  return state.ai.desktopHosts;
+}
+export async function loadAiStatus() {
+  state.ai.loading = true;
+  try {
+    state.ai.status = await api("/api/ai/status");
+    state.ai.loaded = true; state.ai.error = "";
+    await loadDesktopAiHosts();
+  } catch (err) { state.ai.error = err.message || "无法加载 AI 助手配置"; }
+  finally { state.ai.loading = false; }
+  return state.ai.status;
+}
+export async function saveAiPersonalKey(apiKey) {
+  try {
+    const res = await api("/api/ai/me/key", { method: apiKey ? "PUT" : "DELETE", json: apiKey ? { apiKey } : undefined });
+    toast(apiKey ? "个人 API Key 已加密保存" : "个人 API Key 已清除", "success");
+    await loadAiStatus(); return res;
+  } catch (err) { toast(err.message || "保存 API Key 失败", "error"); throw err; }
+}
+export async function saveAiPreferences(patch) {
+  try { const res = await api("/api/ai/me/preferences", { method: "PUT", json: patch }); state.ai.status = res; return res; }
+  catch (err) { toast(err.message || "保存 AI 偏好失败", "error"); throw err; }
+}
+export async function registerThisDeviceAsAiHost() {
+  const bridge = desktopBridge();
+  if (!bridge || typeof bridge.aiHostAdd !== "function") throw new Error("只有 LANLink 桌面客户端可以登记为 AI 工作主机");
+  const res = await api("/api/ai/hosts", { method: "POST", json: { name: localDeviceLabel(), platform: bridge.platform || "", version: state.config.version || "" } });
+  try { await bridge.aiHostAdd({ id: res.host.id, token: res.token, name: res.host.name, serverUrl: location.origin }); }
+  catch (err) { try { await api("/api/ai/hosts/" + res.host.id, { method: "DELETE" }); } catch {} throw err; }
+  await loadAiStatus(); await loadDesktopAiHosts();
+  toast("此设备已登记为 AI 工作主机", "success");
+  return res.host;
+}
+export async function revokeAiHost(id) {
+  try {
+    await api("/api/ai/hosts/" + encodeURIComponent(id), { method: "DELETE" });
+    const bridge = desktopBridge(); if (bridge && typeof bridge.aiHostRemove === "function") { try { await bridge.aiHostRemove(id); } catch {} }
+    await loadAiStatus(); toast("AI 工作主机已移除", "success");
+  } catch (err) { toast(err.message || "移除 AI 工作主机失败", "error"); throw err; }
+}
+export async function setDesktopAiHostEnabled(id, enabled) {
+  const bridge = desktopBridge(); if (!bridge || typeof bridge.aiHostSetEnabled !== "function") throw new Error("仅桌面客户端可控制本机 AI 工作主机");
+  try { await bridge.aiHostSetEnabled(id, !!enabled); await loadDesktopAiHosts(); }
+  catch (err) { toast(err.message || "切换工作主机失败", "error"); throw err; }
+}
+export async function setDesktopAiHostRuntime(id, runtime) {
+  const bridge = desktopBridge(); if (!bridge || typeof bridge.aiHostSetRuntime !== "function") throw new Error("仅桌面客户端可设置本机运行时");
+  try { await bridge.aiHostSetRuntime(id, runtime); await loadDesktopAiHosts(); }
+  catch (err) { toast(err.message || "保存本机运行时失败", "error"); throw err; }
+}
+export async function resumeDesktopAiHosts() {
+  const bridge = desktopBridge(); if (!bridge || typeof bridge.aiHostResume !== "function") return;
+  try { await bridge.aiHostResume(""); await loadDesktopAiHosts(); } catch {}
+}
+export async function loadAdminAi() {
+  if (!state.me || state.me.role !== "admin") return null;
+  state.admin.ai.loading = true;
+  try {
+    const res = await api("/api/admin/ai");
+    state.admin.ai.settings = res.settings; state.admin.ai.agents = res.agents || []; state.admin.ai.companyKey = res.companyKey || { set: false, hint: "", updatedAt: null };
+    state.admin.ai.loaded = true; return res;
+  } catch (err) { toast(err.message || "加载 AI 管理设置失败", "error"); return null; }
+  finally { state.admin.ai.loading = false; }
+}
+export async function saveAdminAiSettings(patch) {
+  try { const res = await api("/api/admin/ai/settings", { method: "PUT", json: patch }); state.admin.ai.settings = res.settings; toast("AI 设置已保存", "success"); loadAiStatus().catch(() => {}); return res.settings; }
+  catch (err) { toast(err.message || "保存 AI 设置失败", "error"); throw err; }
+}
+export async function saveAdminAiCompanyKey(apiKey) {
+  try {
+    const res = await api("/api/admin/ai/company-key", { method: apiKey ? "PUT" : "DELETE", json: apiKey ? { apiKey } : undefined });
+    state.admin.ai.companyKey = res.companyKey; toast(apiKey ? "公司 API Key 已加密保存" : "公司 API Key 已清除", "success");
+    loadAiStatus().catch(() => {}); return res.companyKey;
+  } catch (err) { toast(err.message || "保存公司 API Key 失败", "error"); throw err; }
+}
+export async function createAiAgent(payload) {
+  try { const res = await api("/api/admin/ai/agents", { method: "POST", json: payload }); state.admin.ai.agents.push(res.agent); toast("AI 助手已创建", "success"); loadAiStatus().catch(() => {}); return res.agent; }
+  catch (err) { toast(err.message || "创建 AI 助手失败", "error"); throw err; }
+}
+export async function updateAiAgent(id, patch) {
+  try {
+    const res = await api("/api/admin/ai/agents/" + id, { method: "PUT", json: patch });
+    const i = state.admin.ai.agents.findIndex((a) => a.id === id); if (i >= 0) state.admin.ai.agents[i] = res.agent;
+    toast("AI 助手已更新", "success"); loadAiStatus().catch(() => {}); return res.agent;
+  } catch (err) { toast(err.message || "更新 AI 助手失败", "error"); throw err; }
+}
+export async function disableAiAgent(id) {
+  try {
+    const res = await api("/api/admin/ai/agents/" + id, { method: "DELETE" });
+    const i = state.admin.ai.agents.findIndex((a) => a.id === id); if (i >= 0) state.admin.ai.agents[i] = res.agent;
+    toast("AI 助手已停用", "success"); loadAiStatus().catch(() => {}); return res.agent;
+  } catch (err) { toast(err.message || "停用 AI 助手失败", "error"); throw err; }
+}
+
+if (typeof window !== "undefined" && window.lanlinkDesktop && typeof window.lanlinkDesktop.onAiHostStatus === "function" && !window.__lanlinkAiHostBound) {
+  window.__lanlinkAiHostBound = true;
+  try { window.lanlinkDesktop.onAiHostStatus((list) => { state.ai.desktopHosts = Array.isArray(list) ? list : []; }); } catch {}
 }

@@ -11,9 +11,11 @@ const icon = path.join(root, 'assets', 'icon.ico');
 if (!fs.existsSync(embedded)) { console.error('embedded-web.mjs missing — run npm run web:embed first'); process.exit(1); }
 fs.mkdirSync(outDir, { recursive: true });
 
+const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const winVersion = String(pkg.version).replace(/[^0-9.].*$/, '') + '.0';
 const args = [process.execPath, 'build', path.join(root, 'server', 'src', 'index.mjs'), '--compile', '--minify', '--outfile', outFile];
 if (fs.existsSync(icon)) args.push('--windows-icon=' + icon);
-args.push('--windows-title=LANLink Server', '--windows-publisher=LANLink', '--windows-version=1.0.0.0', '--windows-description=LANLink local area network IM server');
+args.push('--windows-title=LANLink Server', '--windows-publisher=LANLink', '--windows-version=' + winVersion, '--windows-description=LANLink local area network IM server');
 console.log('Building ' + path.relative(root, outFile) + ' …');
 const proc = Bun.spawnSync(args, { cwd: root, stdout: 'inherit', stderr: 'inherit' });
 if (proc.exitCode !== 0) { console.error('Server build failed with exit code ' + proc.exitCode); process.exit(proc.exitCode || 1); }

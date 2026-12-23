@@ -7,8 +7,10 @@ import {
   sanitizeFileName, isValidAvatar,
 } from "./util.mjs";
 import { hashPassword, verifyPassword, newToken, hashToken, newId } from "./security.mjs";
+import { AiService } from "./ai-service.mjs";
+import { AiVault } from "./ai-vault.mjs";
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -108,6 +110,7 @@ export async function createLanLinkServer(options = {}) {
       avatar: row.avatar || "", role: row.role, departmentId: row.department_id ?? null,
       departmentName: row.department_name || null, title: row.title || "", banned: !!row.banned,
       online: onlineSet().has(row.id), createdAt: row.created_at, lastSeenAt: row.last_seen_at || null,
+      isAgent: !!row.is_agent,
     };
     if (opts.admin) dto.banReason = row.ban_reason || "";
     return dto;
@@ -130,7 +133,7 @@ export async function createLanLinkServer(options = {}) {
     return db.query("SELECT * FROM conversation_members WHERE conversation_id = ? AND user_id = ?").get(convId, userId);
   }
   function getMemberRows(convId) {
-    return db.query("SELECT cm.*, u.username, u.nickname, u.avatar, u.signature, u.title, u.department_id, u.banned, u.last_seen_at, u.role AS global_role, d.name AS department_name FROM conversation_members cm JOIN users u ON u.id = cm.user_id LEFT JOIN departments d ON d.id = u.department_id WHERE cm.conversation_id = ? ORDER BY CASE cm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, cm.joined_at ASC, cm.user_id ASC").all(convId);
+    return db.query("SELECT cm.*, u.username, u.nickname, u.avatar, u.signature, u.title, u.department_id, u.banned, u.last_seen_at, u.role AS global_role, u.is_agent, d.name AS department_name FROM conversation_members cm JOIN users u ON u.id = cm.user_id LEFT JOIN departments d ON d.id = u.department_id WHERE cm.conversation_id = ? ORDER BY CASE cm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, cm.joined_at ASC, cm.user_id ASC").all(convId);
   }
   function memberDto(row) {
     return {
@@ -140,6 +143,7 @@ export async function createLanLinkServer(options = {}) {
       signature: row.signature || "", title: row.title || "", departmentId: row.department_id ?? null,
       departmentName: row.department_name || null, globalRole: row.global_role,
       banned: !!row.banned, online: onlineSet().has(row.user_id), lastSeenAt: row.last_seen_at || null,
+      isAgent: !!row.is_agent,
     };
   }
 
@@ -147,7 +151,7 @@ export async function createLanLinkServer(options = {}) {
     let sender = null;
     if (row.sender_id) {
       const s = getUserRow(row.sender_id);
-      if (s) sender = { id: s.id, nickname: s.nickname, username: s.username, avatar: s.avatar || "", role: s.role };
+      if (s) sender = { id: s.id, nickname: s.nickname, username: s.username, avatar: s.avatar || "", role: s.role, isAgent: !!s.is_agent };
     }
     let file = null;
     if (row.file_id && !row.revoked_at) {
@@ -221,15 +225,29 @@ export async function createLanLinkServer(options = {}) {
     sendToConversation(convId, { type: "message:new", message: msg });
     return msg;
   }
+  function insertAssistantMessage(convId, senderId, content) {
+    const ts = now();
+    const res = db.query("INSERT INTO messages (conversation_id, sender_id, type, content, created_at) VALUES (?, ?, 'text', ?, ?)").run(convId, senderId, content, ts);
+    db.query("UPDATE conversations SET updated_at = ? WHERE id = ?").run(ts, convId);
+    const row = db.query("SELECT * FROM messages WHERE id = ?").get(Number(res.lastInsertRowid));
+    const msg = hydrateMessage(row, senderId, getMemberRows(convId).map(memberDto));
+    sendToConversation(convId, { type: "message:new", message: msg });
+    return msg;
+  }
+  const aiService = new AiService({
+    db, dataDir, vault: new AiVault(dataDir),
+    sendToUser, broadcast, sendToConversation,
+    insertMessage: insertAssistantMessage, insertSystemMessage,
+  });
   function isGroupManager(conv, member, user) {
     return user.role === "admin" || (conv.type === "group" && member && (member.role === "owner" || member.role === "admin"));
   }
   function getDirectory(viewer) {
     const includeBanned = viewer.role === "admin";
     const rows = db.query("SELECT u.*, d.name AS department_name FROM users u LEFT JOIN departments d ON d.id = u.department_id ORDER BY u.id").all();
-    return rows.filter((r) => includeBanned || !r.banned).map((r) => userDto(r, { admin: includeBanned }));
+    return rows.filter((r) => !r.is_agent && (includeBanned || !r.banned)).map((r) => userDto(r, { admin: includeBanned }));
   }
-  function adminCount() { return db.query("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND banned = 0").get().n; }
+  function adminCount() { return db.query("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND banned = 0 AND is_agent = 0").get().n; }
   function createSession(userId, deviceName) {
     const token = newToken();
     const ts = now();
@@ -333,7 +351,10 @@ export async function createLanLinkServer(options = {}) {
   function paramsOf(route, match) { const out = {}; route.keys.forEach((k, i) => { out[k] = decodeURIComponent(match[i + 1]); }); return out; }
 
   add("GET", "/api/health", () => json({ ok: true, name: "LANLink", version: VERSION, time: now() }), { auth: false });
-  add("GET", "/api/public/config", () => json({ ...publicSettings(db), version: VERSION }), { auth: false });
+  add("GET", "/api/public/config", () => json({
+    ...publicSettings(db), version: VERSION,
+    ai: (() => { const s = aiService.getSettings(); return { enabled: s.enabled, allowPersonalKeys: s.allowPersonalKeys, model: s.model }; })(),
+  }), { auth: false });
 
   add("POST", "/api/auth/register", ({ body }) => {
     if (!publicSettings(db).allowRegistration) throw new HttpError(403, "当前未开放自由注册，请联系管理员创建账号", "REGISTRATION_CLOSED");
@@ -357,6 +378,7 @@ export async function createLanLinkServer(options = {}) {
   add("POST", "/api/auth/login", ({ body }) => {
     const username = normalizeUsername(body.username);
     const row = getUserByUsername(username);
+    if (row && row.is_agent) throw new HttpError(401, "用户名或密码错误", "BAD_CREDENTIALS");
     if (!row || !verifyPassword(body.password, row.password_hash)) throw new HttpError(401, "用户名或密码错误", "BAD_CREDENTIALS");
     if (row.banned) throw new HttpError(403, "账号已被封禁" + (row.ban_reason ? "：" + row.ban_reason : ""), "BANNED");
     const session = createSession(row.id, body.deviceName);
@@ -371,11 +393,13 @@ export async function createLanLinkServer(options = {}) {
   add("POST", "/api/auth/logout-all", ({ user }) => {
     db.query("DELETE FROM sessions WHERE user_id = ?").run(user.id);
     closeUserSockets(user.id, "logout");
+    aiService.closeHostsForUser(user.id, "logout");
     return json({ ok: true });
   });
   add("POST", "/api/auth/logout-others", ({ user, session }) => {
     db.query("DELETE FROM sessions WHERE user_id = ? AND id <> ?").run(user.id, session.id);
     closeUserSockets(user.id, "logout", session.id);
+    aiService.closeHostsForUser(user.id, "logout");
     return json({ ok: true });
   });
 
@@ -419,6 +443,15 @@ export async function createLanLinkServer(options = {}) {
     return json({ departments, users: getDirectory(user) });
   });
 
+  // ---------- AI assistants ----------
+  add("GET", "/api/ai/status", ({ user }) => json(aiService.statusFor(user.id)));
+  add("PUT", "/api/ai/me/key", ({ user, body }) => json({ personalKey: aiService.setPersonalKey(user.id, body.apiKey ?? "") }));
+  add("DELETE", "/api/ai/me/key", ({ user }) => json({ personalKey: aiService.setPersonalKey(user.id, "") }));
+  add("PUT", "/api/ai/me/preferences", ({ user, body }) => json(aiService.setPreference(user.id, body)));
+  add("GET", "/api/ai/hosts", ({ user }) => json({ hosts: aiService.listHosts(user.id) }));
+  add("POST", "/api/ai/hosts", ({ user, body }) => json(aiService.registerHost(user.id, body)));
+  add("DELETE", "/api/ai/hosts/:id", ({ user, params }) => json(aiService.deleteHost(user.id, String(params.id))));
+
   // ---------- Admin ----------
   add("GET", "/api/admin/settings", ({ user }) => json(adminSettings(db)), { admin: true });
   add("PUT", "/api/admin/settings", ({ user, body }) => {
@@ -447,6 +480,21 @@ export async function createLanLinkServer(options = {}) {
     for (const [key, value] of pairs) db.query("UPDATE settings SET value = ? WHERE key = ?").run(value, key);
     broadcast({ type: "settings:update", settings: publicSettings(db) });
     return json(adminSettings(db));
+  }, { admin: true });
+
+  add("GET", "/api/admin/ai", () => json({
+    settings: aiService.getSettings(), agents: aiService.listAgents(true),
+    companyKey: aiService.companyKeyStatus(),
+  }), { admin: true });
+  add("PUT", "/api/admin/ai/settings", ({ body }) => json({ settings: aiService.setSettings(body) }), { admin: true });
+  add("PUT", "/api/admin/ai/company-key", ({ user, body }) => json({ companyKey: aiService.setCompanyKey(user.id, body.apiKey ?? "") }), { admin: true });
+  add("DELETE", "/api/admin/ai/company-key", ({ user }) => json({ companyKey: aiService.setCompanyKey(user.id, "") }), { admin: true });
+  add("POST", "/api/admin/ai/agents", ({ user, body }) => json({ agent: aiService.createAgent({ ...body, createdBy: user.id }) }), { admin: true });
+  add("PUT", "/api/admin/ai/agents/:id", ({ params, body }) => json({ agent: aiService.updateAgent(parseId(params.id, "AI 助手"), body) }), { admin: true });
+  add("DELETE", "/api/admin/ai/agents/:id", ({ params }) => {
+    const id = parseId(params.id, "AI 助手");
+    const agent = aiService.updateAgent(id, { enabled: false });
+    return json({ ok: true, agent });
   }, { admin: true });
 
   add("POST", "/api/admin/users", ({ user, body }) => {
@@ -499,6 +547,7 @@ export async function createLanLinkServer(options = {}) {
     if (banned) {
       db.query("DELETE FROM sessions WHERE user_id = ?").run(target.id);
       closeUserSockets(target.id, "banned");
+      aiService.closeHostsForUser(target.id, "banned");
     }
     broadcast({ type: "directory:update" });
     return json({ user: userDto(getUserRow(target.id), { admin: true }) });
@@ -511,6 +560,7 @@ export async function createLanLinkServer(options = {}) {
     db.query("UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?").run(hashPassword(password), target.id);
     db.query("DELETE FROM sessions WHERE user_id = ?").run(target.id);
     closeUserSockets(target.id, "logout");
+    aiService.closeHostsForUser(target.id, "logout");
     broadcast({ type: "directory:update" });
     return json({ ok: true });
   }, { admin: true });
@@ -715,7 +765,7 @@ export async function createLanLinkServer(options = {}) {
     const name = String(body.name || "").trim();
     if (!name || name.length > 40) throw new HttpError(400, "群名称需为 1–40 个字符", "BAD_GROUP_NAME");
     let ids = Array.isArray(body.memberIds) ? body.memberIds.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0) : [];
-    ids = [...new Set([user.id, ...ids])].filter((id) => id === user.id || (() => { const u = getUserRow(id); return u && !u.banned; })());
+    ids = [...new Set([user.id, ...ids])].filter((id) => id === user.id || (() => { const u = getUserRow(id); return u && !u.banned && !u.is_agent; })());
     if (ids.length < 2) throw new HttpError(400, "群聊至少需要包含你和另一位成员", "TOO_FEW_MEMBERS");
     const ts = now();
     const announcement = String(body.announcement || "").slice(0, 1000);
@@ -736,7 +786,7 @@ export async function createLanLinkServer(options = {}) {
     const member = getMemberRow(convId, user.id);
     if (!member && user.role !== "admin") throw new HttpError(403, "你不在该会话中", "FORBIDDEN");
     const members = getMemberRows(convId).map(memberDto);
-    return json({ conversation: conversationDto(convId, user.id), members, myRole: member ? member.role : null });
+    return json({ conversation: conversationDto(convId, user.id), members, myRole: member ? member.role : null, aiRun: aiService.latestRun(convId) });
   });
   add("PUT", "/api/conversations/:id", ({ user, params, body }) => {
     const convId = parseId(params.id, "会话");
@@ -965,6 +1015,7 @@ export async function createLanLinkServer(options = {}) {
     const row = db.query("SELECT * FROM messages WHERE id = ?").get(Number(res.lastInsertRowid));
     const msg = hydrateMessage(row, user.id, getMemberRows(convId).map(memberDto));
     sendToConversation(convId, { type: "message:new", message: msg });
+    try { aiService.onUserMessage(convId, msg, user); } catch (err) { if (!options.quiet) console.error("[LANLink AI]", err); }
     return json({ message: msg });
   });
 
@@ -1035,6 +1086,14 @@ export async function createLanLinkServer(options = {}) {
           return new Response("Bad request", { status: 400 });
         }
       }
+      if (url.pathname === "/api/ai/hosts/ws") {
+        const hostToken = url.searchParams.get("token") || "";
+        const host = hostToken ? db.query("SELECT h.id, h.user_id, h.name, u.banned, u.is_agent FROM ai_hosts h JOIN users u ON u.id = h.user_id WHERE h.token_hash = ?").get(hashToken(hostToken)) : null;
+        if (!host || host.banned || host.is_agent) return json({ error: { code: "BAD_HOST_TOKEN", message: "AI 工作主机凭据无效" } }, 401);
+        const ok = srv.upgrade(req, { data: { kind: "aiHost", hostId: host.id, userId: host.user_id } });
+        if (ok) return;
+        return new Response("WebSocket upgrade failed", { status: 400 });
+      }
       let pathname = url.pathname;
       if (pathname.length > 1 && pathname.endsWith("/")) pathname = pathname.slice(0, -1);
       let match = null;
@@ -1068,6 +1127,12 @@ export async function createLanLinkServer(options = {}) {
       open(ws) {
         const meta = ws.data;
         if (!meta || closing) { try { ws.close(1001, "closing"); } catch {} return; }
+        if (meta.kind === "aiHost") {
+          const host = db.query("SELECT * FROM ai_hosts WHERE id = ? AND user_id = ?").get(meta.hostId, meta.userId);
+          if (!host) { try { ws.close(4001, "host removed"); } catch {} return; }
+          aiService.hostConnected(ws, host);
+          return;
+        }
         wsMeta.set(ws, meta);
         let set = socketsByUser.get(meta.userId);
         const wasOnline = !!set && set.size > 0;
@@ -1080,10 +1145,15 @@ export async function createLanLinkServer(options = {}) {
         let msg;
         try { msg = JSON.parse(String(raw)); } catch { return; }
         if (!msg || typeof msg !== "object") return;
+        if (ws.data?.kind === "aiHost") {
+          try { aiService.hostMessage(ws, msg); } catch (err) { if (!options.quiet) console.error("[LANLink AI host]", err); }
+          return;
+        }
         if (msg.type === "ping") { sendJson(ws, { type: "pong", time: now() }); return; }
         if (String(msg.type || "").startsWith("call:")) { try { handleCallSignal(ws, msg); } catch {} }
       },
       close(ws) {
+        if (ws.data?.kind === "aiHost") { aiService.hostDisconnected(ws); return; }
         const meta = wsMeta.get(ws);
         if (!meta) return;
         wsMeta.delete(ws);
@@ -1116,6 +1186,7 @@ export async function createLanLinkServer(options = {}) {
     if (stopped) return;
     stopped = true; closing = true;
     clearInterval(sweep);
+    try { aiService.stop(); } catch {}
     for (const set of socketsByUser.values()) for (const ws of set) { try { ws.close(1001, "server stopping"); } catch {} }
     socketsByUser.clear(); wsMeta.clear(); calls.clear();
     try { await server.stop(true); } catch {}

@@ -8,7 +8,8 @@
 | --- | --- | --- |
 | Windows x64 | Windows 11 / Server 类环境 | 目标运行平台；Electron 与窗口 exe 打包需要 Windows |
 | Bun | 1.5.0 | 服务端、测试、Web 构建、单文件服务端编译 |
-| Node.js | 26.13.1（22+ 可使用） | Electron 打包脚本、client main mock 检查 |
+| Node.js | 26.13.1（22+ 可构建） | Electron 打包脚本、client main mock 检查；**AI 助手 DSH 运行时要求 26.13.1+ 或 24.22.3+** |
+| DeepSeek Harness（可选） | `@deepseek-ai/dsh` 0.3.0-rc.4 | 启用 AI 助手时才需要的外部运行时，不是项目 npm 依赖、不打进 exe；安装见 [AI.md](AI.md) |
 
 ~~~powershell
 git clone https://github.com/你的账号/lanlink.git
@@ -16,7 +17,7 @@ cd lanlink
 bun install
 ~~~
 
-- 依赖写在 `package.json` 的 `devDependencies`：Vue 3、lucide-vue-next、Electron、electron-builder、happy-dom。运行时用户不需要安装 Node 或 Bun。
+- 依赖写在 `package.json`：依赖 Vue 3、lucide-vue-next，`devDependencies` 含 Electron、electron-builder、happy-dom。普通 IM 运行时不需要安装 Node 或 Bun；如需本地真实调用 AI，则按 [AI.md](AI.md) 另行全局安装 DSH。不要把它加入 lockfile（它会带入数百个包且体积很大）。
 - Electron 二进制由安装脚本下载。若 `node_modules/electron/dist/electron.exe` 缺失，运行 `node node_modules/electron/install.js`。
 - 国内网络可在安装前设置 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`；打包脚本另支持 `ELECTRON_BUILDER_BINARIES_MIRROR`。
 
@@ -33,6 +34,7 @@ bun install
 | `bun run test` | 仅服务端 API/WS 自动化测试 |
 | `bun run test:ui` | happy-dom 无浏览器 UI 冒烟（自动启动临时真实服务端） |
 | `bun run test:all` | test + test:ui |
+| `bun run test:ai-host` | 仅运行设备 AI 主机管理器测试（tests/ai-host.test.mjs） |
 | `bun run test:client` | 用 Node mock 检查 Electron 主进程的安全来源与重启逻辑 |
 | `bun run build:server` | 编译 `release/LANLink-Server.exe`（需先 web:embed） |
 | `bun run build:client` | 用 electron-builder 打包 `release/LANLink-Client.exe` |
@@ -55,7 +57,8 @@ bun run server/src/index.mjs --port 3210 --data-dir ./lanlink-data --no-open
 - 没有 Vite/Webpack 开发服务器，也没有热重载。改 `web/src/**` 后运行 `bun run web:build`，刷新浏览器即可；若要刷新已运行的服务端 exe，则还要 `web:embed` → `build:server` 并重启 exe。
 - 入口 `web/src/main.js` 从 `vue/dist/vue.esm-bundler.js` 引入带运行时模板编译器的 Vue，挂载 `App.vue`；所有全局样式在 `web/src/styles.css`。组件不能带 `<style>` 块（`scripts/build-web.mjs` 会报错），样式统一写在 styles.css。
 - `scripts/build-web.mjs` 是自定义的小型 Bun.build 插件：用 `@vue/compiler-sfc` 的 `parse / compileScript / compileTemplate` 编译每个 `.vue`，再把单个入口打包到 `web/dist/assets/app.js` 并生成 `index.html`。不用调整 Vite 配置。
-- `web/src/store/index.js` 是 reactive 状态仓库（没有 Pinia、没有 Vue Router）：维护登录态、会话、消息、成员、好友、管理后台、通话状态，并导出所有动作。页面组件只做展示与调用 store 动作。
+- `web/src/store/index.js` 是 reactive 状态仓库（没有 Pinia、没有 Vue Router）：维护登录态、会话、消息、成员、好友、管理后台、通话状态，以及 v1.1.0 的 `state.ai`（AIStatus、本地主机、`runs` 按会话保存最近 AIRun）、`state.admin.ai`、WS `ai:update`/`ai:run` 处理与 AI 动作。页面组件只做展示与调用 store 动作。
+- `web/src/ai.css` 是 AI 工作台、AI 聊天横幅和管理面板的专用样式（在 `main.js` 中紧跟 `styles.css` 引入）。`AiView.vue`（AI 工作台）和 `AdminAiPanel.vue`（管理后台 AI 区）是 v1.1.0 新增；`App.vue`/`Sidebar.vue`/`ChatView.vue`/`AdminView.vue` 负责接入。
 - `web/src/utils/http.js` 封装 token 存储（localStorage 的 `lanlink.token`）、Bearer 请求、错误 `ApiError`、文件 URL 与 XHR 上传进度。`utils/notify.js` 封装 AudioContext 提示音、浏览器 Notification 权限和桌面通知；`utils/format.js` 为时间、大小、文件类型与预览辅助。
 - `web/src/components/` 主要文件：`Sidebar.vue`（导航、会话列表）、`ChatView.vue`（聊天布局、搜索、滚动、加载更多）、`MessageItem.vue`（各消息类型、回复、撤回）、`Composer.vue`（输入、表情、上传、录制、@）、`GroupInfoPanel.vue`、`ProfileDialog.vue`、`AdminView.vue`、`DirectoryView.vue`、`FriendsView.vue`、`NewChatDialog.vue`、`UserCardDialog.vue`、`CallOverlay.vue`、`VoiceBubble.vue`、`ImageLightbox.vue`、`FilePreviewDialog.vue` 等。
 - 布局是桌面优先 + <860px 响应式侧栏；窄屏由 `App.vue` 的 `mobile-pane-open` 切换会话列表和主面板。修改 UI 时请同时检查 1440px 与手机宽度。
@@ -70,6 +73,10 @@ bun run server/src/index.mjs --port 3210 --data-dir ./lanlink-data --no-open
 | `server/src/db.mjs` | `openDatabase` / `closeDatabase`、schema、默认设置、初始 admin |
 | `server/src/security.mjs` | `hashPassword` / `verifyPassword`（scrypt）、`newToken`、`hashToken`、`newId` |
 | `server/src/util.mjs` | `HttpError`、输入校验、敏感词掩码、公开/管理设置读取 |
+| `server/src/ai-service.mjs` | AiService：AIAgent 虚拟用户、API Key 策略、运行队列、内置/设备主机派发、DSH 会话记录、运行状态 |
+| `server/src/ai-vault.mjs` | API Key 的 AES-256-GCM 加密与解密（主密钥来自 `LANLINK_AI_SECRET` 或 `dataDir/ai-master.key`） |
+| `shared/dsh-proc.mjs` | 用真实 Node 启动 DSH CLI、JSON-RPC initialize/session/resume/session/prompt/session/wait、事件解析、超时与工具锁定 patch |
+| `shared/ai-host.mjs` | Electron 设备 AI 主机：登记信息、连接 `/api/ai/hosts/ws`、串行执行 host:run、上报结果、重连 |
 | `server/src/embedded-web.mjs` | 生成的嵌入资源表（base64 + size + sha256），不要手改 |
 
 测试时 `createLanLinkServer({ port: 0, hostname: "127.0.0.1", dataDir, webDir, quiet: true })` 返回 `{ server, db, port, dataDir, uploadDir, stop, ... }`，用 `server.stop` 停止。HTTP 响应是 Bun 的 `Response`；路由通过 `add(method, pattern, handler, options)` 注册，处理函数拿到 `{ user, session, body, params, url, req }`。
@@ -84,13 +91,17 @@ bun run server/src/index.mjs --port 3210 --data-dir ./lanlink-data --no-open
 ## 测试
 
 ~~~powershell
-bun run test:all          # 13 个 API/WS 用例 + 10 步 UI 冒烟
+bun run test:all          # bun test tests（20 个测试）+ 13 步 UI 冒烟
+bun run test:ai-host      # 只跑 3 个设备 AI 主机测试
 bun run test:client       # first 与 saved 两个 Electron main mock 场景
 bun run build:server      # 验证打包（先确保已经 web:embed）
 ~~~
 
 - `tests/api.test.mjs`：Bun test；每个测试使用临时目录和随机端口，覆盖认证、注册开关、部门、资料、会话、敏感词、群权限、撤回、搜索、文件 Range、好友、封禁、WebSocket、通话信令、群主转让等。新增 API 时优先在这里加一个独立测试。
 - `tests/ui-smoke.mjs`：用 happy-dom 提供 DOM、用真实服务中心和生产 `web/dist/assets/app.js` 跑完整流程。它不是像素级渲染测试；布局 API 与 `confirm` 做了最小 stub。它捕获 `console.error` 并在失败时打印状态简表。修改 UI 后必须重新 `web:build` 再跑。
+- `tests/ai.test.mjs`：4 个后端 AI 用例（管理员 AI 设置/Agent 人格、公司 Key、个人 BYOK、模拟设备主机 WS 的任务派发/结果/历史、换主机续作、运行失败、偏好等）。不连接真实 LLM；主机结果由测试通过 WebSocket 回传。
+- `tests/ai-host.test.mjs`：3 个 Electron 端 AiHostManager 测试（凭据不泄漏、WebSocket 协议与串行任务、运行错误脱敏、4002 暂停/恢复、持久化等），用注入的 FakeWebSocket 与 runJob，不需要 Electron 窗口或真实 DSH。
+- UI 冒烟的步骤 11–13 使用上述真实服务端与设备主机 WS 模拟 AI 对话、公司/个人 Key、管理风格与跨设备历史；所有步骤使用生产 bundle。
 - `scripts/verify-client-main.cjs`：将 `electron` 模块替换成 mock，检查首次连接局域网 HTTP 地址会保存服务器并 `app.relaunch`，再次启动时会带 `unsafely-treat-insecure-origin-as-secure` 并直接加载。它不启动真实 Electron 窗口。
 - 受限的 CI / 沙箱无法启动 Chromium/Electron 时，不要把 happy-dom 结果表述为“真实浏览器测试”。真实窗口启动、录音/摄像头/WebRTC 与双机网络验证仍需在有桌面会话的 Windows 机器手动执行，并把结果补充到 [VERIFICATION.md](VERIFICATION.md)。
 
@@ -102,7 +113,8 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 4. 建三人群、修改群名与公告、全员禁言、单人禁言、设置群管理员、邀请/踢出/退出、查看成员在线状态与 @ 提及。
 5. 验证好友申请/接受/拒绝/删除和“仅同群成员可加好友”；验证管理员封禁与解封。
 6. 用 `LANLink-Client.exe` 连接 LAN IP（第一次自动重启）、发送文字，授予麦克风/摄像头/通知权限后打通一次语音/视频、录一条语音并收到桌面通知。浏览器 H5 仅验证可信 HTTPS 或 localhost 场景。
-7. 在 `docs/VERIFICATION.md` 记录日期、系统、通过的步骤和未通过的项。
+7. AI 助手：按 [AI.md](AI.md) 安装 DSH 并填写真实 API Key，管理后台创建两个不同人格的 Agent；普通成员在 AI 工作台输入问题并收到回复，确认管理员停用/启用、删除个人 Key、切换错的主机等错误路径；在两台设备登录确认对话记录存在；登记设备工作主机后选择它完成一次运行，再换主机测试 fallback。
+8. 在 `docs/VERIFICATION.md` 记录日期、系统、通过的步骤和未通过的项。
 
 ## Electron 客户端
 
@@ -111,13 +123,15 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 - Electron 默认沙箱/上下文隔离开启，不要在前端页面引入 `require`。要调用系统能力，新增最小 IPC 并只在 `preload.cjs` 暴露所需方法。
 - 客户端连接规则：`probeServer` 至少要求 `/api/health` 返回 `ok:true` 且 `name === "LANLink"`；HTTP/HTTPS 都可以，拒绝带用户名密码或非根路径的 URL；保存的是 origin。首次连接非 loopback 的 `http://` 地址会加入 Chromium 安全来源列表并 `app.relaunch` 一次，重启后生效。相关逻辑有 `bun run test:client` 的 Node mock 覆盖。
 - 客户端安装包是 electron-builder 的 portable 目标，构建输出 `build-out`，脚本最后复制到 `release/LANLink-Client.exe`。Windows 未签名会有 SmartScreen 提示；公开前按 [SECURITY.md](../SECURITY.md) 说明签名边界。
+- **AI 设备主机（v1.1.0）**：`main.cjs` 保持一个 `AiHostManager`，配置写入 userData/ai-hosts.json（token 不返回渲染进程），通过 `lanlink:ai-host-*` IPC 与 preload 暴露的 `window.lanlinkDesktop.aiHost*` 方法操作；`package.json` 的 `build.files` 包含 `shared/**/*`，打包后 `app.asar` 内可见 `shared/ai-host.mjs`、`shared/dsh-proc.mjs`。主机在 Electron 后台运行，用户可选择让该设备承担 AI 任务；不要把它与会执行命令的 shell 工具混为一谈——我们的 `makeDshPatch` 已显式禁用所有终端/文件工具。
+- 手工验证真实 DSH 时可用 `node node_modules/@deepseek-ai/dsh/lib/bin.js --profile sdk-minimal --patch <patch>` 做本地试验；本仓库未把 DSH 列为依赖（见环境表）。项目根现有的 DSH 依赖仅是之前本地试验遗留，不进入提交/锁文件。
 
 ## 版本与发布
 
-1. 同步版本号：`package.json` 的 `version`、`server/src/app.mjs` 的 `VERSION`、`scripts/build-server.mjs` 中的 `--windows-version`（四段式如 1.0.1.0）。文档里的版本/哈希按需更新。
+1. 同步版本号：`package.json` 的 `version` 和 `server/src/app.mjs` 的 `VERSION`（当前 1.1.0）；`scripts/build-server.mjs` 会读取 package.json 并自动生成四段式文件版本，无需手改。文档里的版本/哈希按需更新。
 2. 运行 `bun run test:all` 与 `bun run test:client`。
 3. `bun run build`，核对 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 的时间与 SHA-256；`bun run build` 会重新生成 `web/dist` 和 `embedded-web.mjs`。
-4. 提交源码（不要提交生成物和 `lanlink-data`），推送 `main` 和 tag（如 `v1.0.0`）。在 Windows 本地运行 `bun run build` 后，用 GitHub CLI 创建 Release 并上传 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 与 `release/SHA256SUMS.txt`，例如：`gh release create v1.0.0 release/LANLink-Server.exe release/LANLink-Client.exe release/SHA256SUMS.txt --title "邻语 LANLink v1.0.0" --notes-file RELEASE_NOTES.md`。仓库当前不依赖 GitHub Actions，发布由维护者在本地完成。
+4. 提交源码（不要提交生成物和 `lanlink-data`），推送 `main` 和 tag（如 `v1.1.0`）。在 Windows 本地运行 `bun run build` 后，用 GitHub CLI 创建 Release 并上传 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 与 `release/SHA256SUMS.txt`，例如：`gh release create v1.1.0 release/LANLink-Server.exe release/LANLink-Client.exe release/SHA256SUMS.txt --title "邻语 LANLink v1.1.0" --notes-file RELEASE_NOTES.md`。仓库当前不依赖 GitHub Actions，发布由维护者在本地完成。
 5. 把实际验证结果写入 [VERIFICATION.md](VERIFICATION.md)，并在 Release Notes 写明未签名、仅 Windows、无移动原生包等边界。
 
 ## 常见问题
@@ -126,12 +140,15 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 - **Electron 一启动就退出**：确认未设置 `ELECTRON_RUN_AS_NODE`，并在有桌面会话、可创建窗口的环境中启动；受限 CI 可能因 Chromium 沙箱权限失败。
 - **客户端连接地址后一直停在连接页**：先在服务器机访问 `/api/health`；检查服务端控制台监听的 LAN 地址、Windows 防火墙 TCP 3210、同一网段与端口。客户端自动重启一次是正常行为。
 - **测试服务器残留**：测试各自用临时目录和随机端口；如进程异常退出，清理 `tmp` 或临时 lanlink-data 后重跑。不要杀掉占用的端口而不检查它是否是你自己的服务。
+- **AI 提示“尚未配置可用的 AI 密钥”或运行时未找到**：先确认管理后台 AI 已启用且公司/个人 Key 已设置，并检查 DSH 命令/入口（`docs/AI.md` 的安装示例）。设备主机离线会等待或失败，重新上线主机、切换为服务器内置主机或减少并发即可。
+- **API Key 改动不生效**：AI 设置通过 `ai:update` WS 或重新拉取 `/api/ai/status` 同步；偏好缺失时按另一类 Key 回退。主密钥 `LANLINK_AI_SECRET` 只在进程启动时读取，更换主密钥后旧密文无法解密，需要重新录入 API Key。
 - **敏感词/上传大小改了不生效**：设置写数据库，新请求读取 `adminSettings`；确认管理员保存后 UI 刷新。修改默认值在 `server/src/db.mjs`，只影响新数据库。
 - **依赖体积大**：Electron 与打包工具是开发依赖；服务器编译后仅依赖 Bun 的 `--compile` 产物与内嵌 Web。不要把 `node_modules` 提到生产运行。
 
 ## 相关文档
 
 - [README](../README.md)：产品说明、安装与使用。
+- [AI](AI.md)：AI 助手配置、DSH 运行时安装、设备主机与跨设备续作。
 - [FEATURES](FEATURES.md)：功能范围与已知边界。
 - [ARCHITECTURE](ARCHITECTURE.md)：模块、数据表、权限、实时与安全边界。
 - [API](API.md)：HTTP 接口、DTO 与 WebSocket。

@@ -27,6 +27,7 @@
 - **服务端**：Bun 1.5.x 单进程应用，源码在 [server/src](../server/src/app.mjs)。没有 Redis、消息队列或外置数据库。
 - **Web 前端**：Vue 3 单页应用，源码在 [web/src](../web/src)，生产构建输出为 web/dist，然后嵌入服务端。
 - **桌面外壳**：Electron 45 主进程 + 最小化 preload；页面就是同一个服务端 Web UI。
+- **AI 助手（v1.1.0）**：管理员定义的 AI Agent 是隐藏的虚拟 `users` 行，以普通 direct 会话呈现；可选的 DeepSeek Harness（DSH）子进程在服务端内置主机或成员的 Electron 设备主机上运行。运行记录、会话与加密 API Key 都保存在服务端，详见 [AI.md](AI.md)。
 - 部署形态为一个 Windows x64 可执行文件服务端 LANLink-Server.exe，前端资源已内嵌。
 
 ## 服务端组件
@@ -38,13 +39,17 @@
 | server/src/db.mjs | bun:sqlite 打开、PRAGMA、SCHEMA、默认设置、初始 admin 账号 |
 | server/src/security.mjs | scrypt 密码哈希与 timingSafeEqual 校验、随机令牌、SHA-256 token 摘要、UUID |
 | server/src/util.mjs | HttpError、JSON 响应、设置读取、敏感词掩码、输入校验等 |
+| server/src/ai-service.mjs | AiService：AI Agent 虚拟用户、公司/个人 API Key 策略（密文操作委托 vault）、运行队列、服务器内置与设备主机派发、DSH 会话引用 |
+| server/src/ai-vault.mjs | AES-256-GCM 加密公司/个人 API Key（主密钥来自 LANLINK_AI_SECRET 或 ai-master.key），尾号提示 |
+| shared/dsh-proc.mjs | DSH CLI 的 Node 子进程适配：JSON-RPC 初始化、session/prompt、session/wait、事件收集、超时、退出；生成锁定工具的 patch |
+| shared/ai-host.mjs | Electron 主进程的设备 AI 主机管理器：登记凭据、WebSocket 连接/重连、串行执行 host:run、状态上报 |
 | server/src/embedded-web.mjs | 由 scripts/embed-web.mjs 从 web/dist 生成，不提交到 Git |
 
 createLanLinkServer 返回 { server, db, port, hostname, dataDir, uploadDir, bootstrap, stop, version }；测试使用 port: 0 让系统分配空闲端口。编译产物由 scripts/build-server.mjs 调用 Bun 的 --compile 生成。
 
 ### 请求生命周期
 
-1. Bun.serve 的 fetch 处理器解析 URL，先匹配 /ws 升级；其余请求按路由表正则匹配 /api/*。
+1. Bun.serve 的 fetch 处理器解析 URL，先匹配 /ws 登录 WebSocket 与 /api/ai/hosts/ws 设备 AI 主机 WebSocket 升级；其余请求按路由表正则匹配 /api/*。
 2. 除 GET /api/health、GET /api/public/config、POST /api/auth/login、POST /api/auth/register 之外，路由默认要求 Bearer token。普通 JSON 接口会统一读取最多 2 MB 的 JSON body。
 3. authenticate 以 SHA-256(token) 查 sessions 表并连接 users，确认账号未封禁，返回 user / session / token 上下文。
 4. 带 admin: true 的路由会检查全局角色是否为 admin，否则返回 403 ADMIN_ONLY。群相关权限由各处理器检查群成员角色与全局管理员身份。
@@ -69,15 +74,21 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 
 | 表 | 关键字段 / 说明 |
 | --- | --- |
-| settings | key / value 文本，存站点名称、模式、注册与群开关、最大上传、敏感词 |
+| settings | key / value 文本，存站点名称、模式、注册与群开关、最大上传、敏感词，以及 AI 开关、模型/provider/base URL、DSH 命令与 profile 等 |
 | departments | id、name、parent_id、sort_order、created_at |
-| users | id、username UNIQUE NOCASE、password_hash、nickname、signature、avatar、role、banned、ban_reason、department_id、title、notify_sound、notify_desktop、must_change_password、last_seen_at、created_at |
+| users | id、username UNIQUE NOCASE、password_hash、nickname、signature、avatar、role、banned、ban_reason、department_id、title、notify_sound、notify_desktop、must_change_password、last_seen_at、created_at、is_agent（v1.1.0，隐藏的 AI 虚拟用户；禁止登录，不出现在目录/好友/管理员用户接口） |
 | sessions | id、user_id、token_hash UNIQUE、device、last_seen_at、created_at；登录令牌有效直到登出、改密、重置或封禁 |
 | conversations | id、type（direct / group）、name、owner_id、announcement、muted_all、direct_key UNIQUE、created_at、updated_at |
 | conversation_members | 复合主键 (conversation_id, user_id)；role（owner/admin/member）、joined_at、muted_until、last_read_id、pinned、muted |
 | messages | 自增 id、conversation_id、sender_id（NULL 为系统消息）、type（text/image/voice/video/file/system）、content、file_id、reply_to_id、mentions JSON、filtered、created_at、revoked_at、revoked_by；索引 (conversation_id, id) |
 | files | 文本 UUID 主键、name、mime、size、storage_name（uuid.bin）、uploader_id、duration、created_at |
 | friendships | id、requester_id、addressee_id、status（pending / accepted）、created_at、responded_at；要求二者组合唯一 |
+| ai_agents | id 自增主键、user_id UNIQUE、description、persona、greeting、enabled、created_by、created_at、updated_at；每个 AI Agent 对应一个隐藏 users 行 |
+| ai_credentials | user_id 主键、company_key_enc/company_key_hint/company_key_updated_at/company_key_updated_by、personal_key_enc/personal_key_hint/personal_key_updated_at、prefer（company/personal）；服务端只存密文与尾号 |
+| ai_sessions | conversation_id 主键、agent_id、user_id、dsh_session_id、host_id、created_at、updated_at；用于在同一主机恢复 DSH 会话 |
+| ai_runs | id、conversation_id、agent_id、user_id、prompt_message_id、status（queued/running/done/failed）、detail、error、host_id、created_at、started_at、finished_at、updated_at |
+| ai_hosts | 文本 id 主键、user_id、name、token_hash UNIQUE、platform、version、created_at、last_seen_at；host 明文令牌仅登记时返回一次 |
+| ai_user_prefs | user_id 主键、host_id、updated_at；每个用户选择的主机/Key 偏好 |
 
 ### 消息、未读与分页
 
@@ -96,13 +107,23 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 - GET /api/files/:id/content 支持 Bearer 或 ?token=，可带 Range 头返回 206 和 Content-Range；对图片、音频、视频、PDF、text/plain 内联，其余（或 download=1）作为附件下载，并设置 X-Content-Type-Options: nosniff。
 - 注意：内容读取只校验登录状态，不校验当前用户是否为原消息 / 会话成员；安全性依赖不可预测的 UUID。加固时应在该接口增加成员/上传者检查。
 
+## AI 助手与 DSH（v1.1.0）
+
+- **虚拟用户**：管理员创建 Agent 时，ai-service 在 users 建一条 role=member、is_agent=1 的隐藏行（用户名 ai_…），同时写 ai_agents。用户目录、好友候选、群成员邀请和管理员用户列表会过滤 is_agent；认证接口拒绝该隐藏行登录。联系人发起单聊复用普通 direct 会话和 direct_key，由此沿用成员、未读、分页、搜索与多端同步。
+- **API Key**：公司 Key 与个人 Key 由 AiVault 用 AES-256-GCM（12 字节随机 IV，含认证 tag，版本前缀 v1）加密后存入 ai_credentials。主密钥优先来自 LANLINK_AI_SECRET 的 SHA-256，否则从 dataDir/ai-master.key 读取 32 字节随机密钥（首次自动生成，0600）。API、WebSocket 与日志只返回 hint（尾号）；实际解密只发生在运行派发时。
+- **运行队列**：POST /api/conversations/:id/messages 成功且目标 direct 的另一成员是 Agent 时，onUserMessage 校验 AI 总开关、Agent 启用状态、消息类型与 API Key，然后写 ai_runs 并广播 ai:run。队列限制同一会话一次运行、同一主机一次运行；AiService 在启动时把上次未完成的运行标为失败。
+- **主机选择**：偏好 server 时只能选服务器内置主机；偏好某个自有 hostId 时仅当该连接在线；自动时选择最新在线的自有空闲设备，否则用服务器内置主机；都没有则排队等主机。内置主机（dshCommand 非空）由 runDshJob 在服务端局部执行；设备主机通过独立 WS /api/ai/hosts/ws 领取 host:run 并把 host:result 回传。主机令牌存 SHA-256，在退出其他/全部设备、封禁或重置密码时服务端关闭该用户的 host WS（code 4002）并把进行中的运行置失败。
+- **DSH 适配**：子进程为 Node.js 运行 @deepseek-ai/dsh 的 sdk-minimal profile，以 --patch 传入工具锁定项（禁用 terminal-bash/terminal-pwsh/persistent-bash/persistent-pwsh/tool-fs、session-log-deepseek、plugin-package-inventory-deepseek；sandbox-policy 设 workspace-write）。每用户 DSH_HOME 独立（dataDir/ai/homes/<uid>）；每次调用的 API Key 只通过子进程环境变量传入。流程 initialize → 可选 session/resume → session/prompt → session/wait（收 session.event 文本与 turn/end）→ shutdown；超时或失败则终止子进程，并以系统消息提示失败。助手成功回复写为普通 text 消息，保存 ai_sessions.dsh_session_id + host_id；换到另一主机时以最近 24 条文本消息作为回退上下文。
+- 详细规则、限制与运行故障排查见 [AI.md](AI.md)，HTTP 与主机 WS 契约见 [API.md](API.md)。
+
 ## WebSocket 与实时状态
 
 - 连接地址 ws://<server>:3210/ws?token=<token>。升级前同样通过 session token 校验；失败返回 HTTP 400 JSON。
 - socketsByUser: Map<userId, Set<WebSocket>> 支持同一账号多设备；wsMeta 记录每个连接的 userId、sessionId。
 - 首个连接上线时向所有连接广播 presence:update online=true；最后一个连接关闭时写入 last_seen_at 并广播 online=false、lastSeenAt。
 - 每个连接打开时收到 hello { onlineUserIds: [...] }。客户端发送 ping，服务端回 pong。
-- 服务端广播事件包括：message:new、message:update、conversation:new、conversation:update、conversation:read、conversation:deleted、presence:update、directory:update、user:update、settings:update、friend:update、session:revoked。客户端收到事件后局部更新状态，必要时重新拉取。
+- 服务端广播事件包括：message:new、message:update、conversation:new、conversation:update、conversation:read、conversation:deleted、presence:update、directory:update、user:update、settings:update、friend:update、session:revoked，以及 v1.1.0 的 ai:update（AI 设置/凭据/主机状态）与 ai:run（AI 运行状态）。客户端收到事件后局部更新状态，必要时重新拉取。
+- AI 设备主机使用独立的 /api/ai/hosts/ws，使用登记返回的一次性 host token 鉴权，不计入在线用户 presence；主机连接保存在 aiService.hostConnections 中。协议交易为 server→host:run 与 host→server:host:result；详见 [API.md](API.md)。
 - 退出、退出其他设备、密码修改、封禁等会向被撤销的设备发送 session:revoked 并关闭其 WebSocket（封禁 code 4001，登出 code 4002）。WebSocket 不可用或断开时，客户端重连并做增量 / 全量同步。
 
 ## 1:1 通话信令
@@ -115,18 +136,21 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 
 ## Web 前端
 
-- 源码：web/src/main.js、App.vue、components/*.vue、store/index.js、utils/http.js、utils/notify.js、utils/format.js、styles.css。
+- 源码：web/src/main.js、App.vue、components/*.vue、store/index.js、utils/http.js、utils/notify.js、utils/format.js、styles.css、ai.css；v1.1.0 新增 AiView.vue（工作台/个人 Key/主机选择）与 AdminAiPanel.vue（AI 管理）。
 - 用一个 Vue reactive 状态 store（不引入 Vue Router / Pinia）；各组件读取 state 并调用 store 导出的动作。state 中包括会话列表、当前会话与成员、消息、通讯录、好友、管理后台数据、在线表、通知与弹窗 UI 状态。
 - HTTP 封装在 utils/http.js：TOKEN_KEY = lanlink.token，token 存在浏览器 localStorage；附 Bearer 头；文件 URL 携带 ?token= 供图片、音频、视频、下载使用；uploadFile 用 XHR 显示上传进度。
 - 登录后 boot() 拉取设置 / org / conversations / friends 并 connectWS；token 失效处理为清除本地会话回到登录页。
 - 消息渲染：MessageItem 按 type 渲染文本、图片（灯箱）、语音（VoiceBubble）、视频、文件卡片；支持回复引用、@ 高亮、撤回、右键/按钮操作。Composer 负责文本输入、表情面板、图片、文件、语音录制、粘贴截图和拖拽上传。
+- AI 前端：store.ai 保存 AIStatus、hosts、runs（按 conversationId 保存最近运行）与本地桌面主机状态；AdminAI 在 state.admin.ai。WS 的 ai:run 驱动聊天页思考状态横幅，ai:update 触发重新拉取。AiView 暴露个人 Key 表单、优先 Key、任务调度主机、助手卡片；Electron 环境下 window.lanlinkDesktop.aiHost* IPC 可登记/启停本机工作主机并编辑 dsh 命令。
 - 窗口为窄屏时，Sidebar 和主内容之间使用移动端 pane 切换；手机浏览器直接使用同一 H5。
 - Web 构建：scripts/build-web.mjs 用 Bun.build，对每个 .vue 使用 @vue/compiler-sfc 编译 template 与 script，再交由 vue/dist/vue.esm-bundler.js 运行时编译 / 挂载；没有单独 Vite 开发服务器。
 
 ## Electron 桌面外壳
 
 - client/main.cjs：BrowserWindow、菜单、IPC、服务器地址保存、探测与导航；contextIsolation: true、nodeIntegration: false、sandbox: true，并只通过 contextBridge 暴露受限 API。
-- client/preload.cjs：暴露 window.lanlinkDesktop 的 getConnectState、probeServer、connect、openConnect、openExternal 等；不暴露 Node / ipcRenderer 本身。
+- client/preload.cjs：暴露 window.lanlinkDesktop 的 getConnectState、probeServer、connect、openConnect、openExternal，以及 v1.1.0 的 aiHostsList/aiHostAdd/aiHostRemove/aiHostSetEnabled/aiHostSetRuntime/aiHostResume/onAiHostStatus；不暴露 Node / ipcRenderer 本身。
+- Electron 主进程（client/main.cjs）在 userData/ai-hosts.json 保存设备主机 ID/token/服务器/运行时配置（token 不返回渲染进程），启动 shared/ai-host.mjs 的 AiHostManager 连接 /api/ai/hosts/ws 并在后台领取 host:run，调度 shared/dsh-proc.mjs 运行 DSH。主机每次仅运行一个任务，关闭窗口/退出时停止连接。
+- client/package.json 的 build.files 包含 shared/**/*，因此两个打包脚本包含主机运行时。`LANLINK_USER_DATA`/`LANLINK_E2E_*` 仅为 E2E 调试开关；不设置时为正常生产行为。
 - client/connect.html：首次连接页面；输入服务器地址（可省略 http://），调用 /api/health 校验 name=LANLink；
 - 服务器地址保存在 Electron userData 下的 lanlink-desktop.json，不保存 LANLink 密码。支持单实例锁、记住服务器、Ctrl+Shift+S 切换服务器。
 - Chromium 要求 HTTPS 或 localhost 才允许麦克风 / 摄像头 / 通知。对局域网 HTTP 地址，主进程在成功探测后把该 origin 加入 unsafely-treat-insecure-origin-as-secure 并 app.relaunch() / app.exit(0) 一次；重启后按保存的服务器直接打开页面。
@@ -155,4 +179,5 @@ client/ + electronDist ──(scripts/build-client.mjs)──▶ release/LANLink
 - 没有登录限流、MFA、单点登录、审计日志或合规报表；安全配置后的公开部署需额外评估。
 - 文件接口的成员校验缺口（见上文“文件”）以及没有 HTTPS，是当前版本的实际边界。
 - 无离线移动推送、无群通话、无 TURN、无屏幕共享；浏览器媒体权限受安全上下文限制。
-- 真实 Chromium 窗口和双机 WebRTC 的实网测试未在当前验证环境执行；参见 [VERIFICATION.md](VERIFICATION.md)。
+- AI 凭据虽然加密存储，但管理员可以配置 AI、修改 DSH 命令并读取所有会话；设备主机会通过明文 ws:// 收到本次调用的解密 API Key（设备必须是用户信任的）。DSH：禁止的是配置中的 shell/文件工具，不是操作系统级沙箱；只使用 sdk-minimal 且无工具，因此当前 AI 只回答文本。未做逐用户配额/计费/审计。
+- 真实 Chromium 窗口、双机 WebRTC 或真实外部 LLM 的实网测试未在当前验证环境执行；参见 [VERIFICATION.md](VERIFICATION.md)。

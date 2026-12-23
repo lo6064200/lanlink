@@ -2,8 +2,9 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { state, loadAdmin, loadDirectory, refreshMe, saveAdminSettings, openConversation, toast, isOnline } from "../store/index.js";
 import { api } from "../utils/http.js";
-import { LayoutDashboard, Settings, Users, Network, MessagesSquare, ShieldCheck, UserPlus, Search, RefreshCw, Save, Pencil, Trash2, Ban, KeyRound, Loader2, ChevronRight, Building2, RadioTower, Megaphone, VolumeX, ShieldAlert, X, Check, Info, UserCheck, Plus } from "lucide-vue-next";
+import { LayoutDashboard, Settings, Users, Network, MessagesSquare, ShieldCheck, UserPlus, Search, RefreshCw, Save, Pencil, Trash2, Ban, KeyRound, Loader2, ChevronRight, Building2, RadioTower, Megaphone, VolumeX, ShieldAlert, X, Check, Info, UserCheck, Plus, Bot } from "lucide-vue-next";
 import UserAvatar from "./UserAvatar.vue";
+import AdminAiPanel from "./AdminAiPanel.vue";
 import { avatarBackground, fmtListTime, fmtLastSeen } from "../utils/format.js";
 
 const sections = [
@@ -12,6 +13,7 @@ const sections = [
   { key: "users", label: "成员管理", icon: Users },
   { key: "departments", label: "部门架构", icon: Network },
   { key: "groups", label: "群聊管理", icon: MessagesSquare },
+  { key: "ai", label: "AI 助手", icon: Bot },
 ];
 const section = ref(sections.some((s) => s.key === state.admin.sub) ? state.admin.sub : "overview");
 watch(section, (v) => { state.admin.sub = v; });
@@ -362,7 +364,7 @@ async function viewGroup(g) {
           </div>
         </section>
 
-        <section v-else class="admin-section">
+        <section v-else-if="section === 'groups'" class="admin-section">
           <div class="admin-card-head"><div><h2>群聊管理</h2><p>查看平台内所有群聊及成员构成。点击“进入群聊”后，系统管理员可查看群信息并管理成员。</p></div></div>
           <div v-if="state.admin.groups.length === 0" class="panel panel-empty"><MessagesSquare :size="28" /><p>平台内还没有群聊</p></div>
           <div v-else class="admin-groups-grid">
@@ -379,6 +381,8 @@ async function viewGroup(g) {
             </article>
           </div>
         </section>
+
+        <AdminAiPanel v-else-if="section === 'ai'" />
       </div>
     </div>
 

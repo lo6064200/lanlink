@@ -4,7 +4,8 @@
 
 | 版本 | 安全修复 |
 | --- | --- |
-| 1.0.x | 当前公开版本，接收安全报告 |
+| 1.1.x | 当前公开版本，接收安全报告 |
+| 1.0.x | 旧版本，仍接收安全报告；建议升级到包含 AI 管理修复的 1.1.x |
 | < 1.0.0 | 不存在公开发布版本 |
 
 ## 报告漏洞
@@ -27,6 +28,10 @@ LANLink 的定位是**可信局域网内的小型团队自托管即时通讯**�
 - **管理员范围**：管理后台能创建/编辑用户、重置密码、封禁、开关注册、设置敏感词与上传大小。最后一名管理员不可被降级/封禁，管理员不可封禁自己。请保护管理员账号并定期检查。
 - **上传与内容**：上传大小默认 50 MB（可在 1–200 MB 调整），敏感词只在发送时做简单字面替换；不是恶意软件扫描、DLP 或内容审查方案。任意文件都可上传为 `file` 类附件，默认作为下载处理；文本/图片/音视频/PDF 可能内联。没有转码服务。
 - **Electron 桌面外壳**：开启 `contextIsolation` / `sandbox`、关闭 `nodeIntegration`，preload 只暴露最小 IPC。发布 exe 未签名，不能证明发布者身份；请从本仓库 GitHub Releases 下载并核对 `SHA256SUMS.txt`/Release Notes 中的哈希。不要将可执行文件放在不受信任的可写目录运行。
+- **AI 助手（v1.1.0）**：管理员配置 AI 开关、模型、DSH 命令与人格，能够读取服务器上的全部 AI 会话；管理员是信任根。公司/个人 API Key 在服务端以 AES-256-GCM 加密，API 只返回尾号，但会自动生成的主密钥 `lanlink-data/ai-master.key` 与数据库同在一个数据目录：能读取整个目录的人可以解密 Key，请像保护数据库一样保护它（或用 `LANLINK_AI_SECRET` 将主密钥分离保存；更换/丢失主密钥后需要重新录入 Key）。
+- **AI 数据流**：服务器内置主机把解密的 API Key 只通过子进程环境变量交给 DSH；选择 **Electron 设备主机** 时，该次解密的 Key 会随 `host:run` 经**明文 ws://** 发送给被选中的已登记设备，由该设备在本机调用模型。因此只应把信任的设备登记为 AI 主机；设备被吊销、用户退出其他设备/全部设备、封禁或重置密码时服务端关闭其主机连接（4002）。API Key 仍可能出现在目标设备内存/进程环境中。
+- **DSH 工具与隔离**：本项目在发给 DSH 的 `--patch` 中禁用 terminal-bash、terminal-pwsh、persistent-bash、persistent-pwsh、tool-fs、会话日志上传与插件包清单上报；仅验证过 `sdk-minimal` profile，sandbox-policy 为 workspace-write，每用户有独立 DSH_HOME 与 workspace。它不是操作系统级强隔离（DSH 仍是外部 Node 运行时，权限继承服务端/主机用户）；不要依赖 AI 执行代码，也不要自行开启工具后仍把它当作只读聊天。
+- **AI 输入与输出**：只接受文字；提示/回复由模型生成，可能错误或包含不适当内容，需由使用者和管理员判断。没有逐用户 token 配额、计费、运行审计报表、运行中取消或真实 LLM 安全评测。AI 虚拟用户被禁止登录并排除在目录/好友/普通群成员之外。
 - **其他**：无群通话、无 TURN/TLS 自动化、无移动推送；未做真实 Chromium 窗口或双机 WebRTC 安全验证。`docs/ARCHITECTURE.md` 与 `docs/VERIFICATION.md` 记录更多边界。
 
 ## 部署者最低加固清单
@@ -35,11 +40,15 @@ LANLink 的定位是**可信局域网内的小型团队自托管即时通讯**�
 2. 只允许专用网络/VPN 访问；Windows 防火墙规则仅对“专用”网络开放 TCP 3210，绝不把端口暴露到公网。
 3. 浏览器端若需麦克风/摄像头/通知，优先使用 Electron 客户端，或在可信反向代理后提供 HTTPS（应用自身不包含 TLS 终止）。
 4. 只给必要人员管理员角色；岗位变更时及时封禁或停用账号（当前版本提供封禁和解封，没有永久删除用户 API）。
-5. 定期先停止服务再备份整个 `lanlink-data` 目录（数据库 + uploads），把备份放在访问受控的位置并测试恢复。
-6. 关注仓库 Security Advisories 和 Releases；生产使用前按 [VERIFICATION.md](docs/VERIFICATION.md) 的边界评估是否接受。
-7. 不要在不可信终端/共享电脑保持登录；离开时使用“退出其他设备/全部设备”。
+5. 定期先停止服务再备份整个 `lanlink-data` 目录（数据库、uploads、`ai-master.key`、`ai/`），把备份放在访问受控的位置并测试恢复。备份包含 AI 密文和主密钥，应视同敏感凭据。最好用环境变量 `LANLINK_AI_SECRET` 将主密钥与数据目录分离保存。
+6. AI 管理员应只把公司 Key 给受信任团队，设置最小权限；成员使用自带 Key 时不要共享账号。选择设备主机前确认那是受信任且受管的工作站；不要在不可信 WiFi 的明文 ws:// 上派发带 Key 的 AI 任务。
+7. 关注仓库 Security Advisories 和 Releases；生产使用前按 [VERIFICATION.md](docs/VERIFICATION.md) 的边界评估是否接受。
+8. 不要在不可信终端/共享电脑保持登录；离开时使用“退出其他设备/全部设备”。
+9. 外部 DSH 运行时请从官方 `@deepseek-ai/dsh` npm 包安装并固定版本（已用 0.3.0-rc.4），定期更新；不使用时可在管理后台停用 AI。
 
 ## 依赖与供应链
 
 - 运行时服务端为 Bun 单文件编译产物；Web 前端 Vue 3 等打包在内。Electron 桌面壳使用 Electron 及其 Chromium/Node。
 - 开发依赖版本见 `package.json` 与锁文件 `bun.lock`。依赖漏洞由 GitHub Dependabot/安全公告与人工评估跟踪；发布前可运行 `bun audit`（若所用 Bun 版本支持）或等价工具检查。不要把测试或演示账号部署到真实团队。
+- **DSH 是可选外部运行时**：`@deepseek-ai/dsh@0.3.0-rc.4` 不是本项目的 npm/锁文件依赖，也不包含在 exe 中；管理员按 [docs/AI.md](docs/AI.md) 自行安装。模型调用会向 DeepSeek（或管理员配置的 base URL）发送提示词与本次提供的历史文本；敏感内容请遵循所在组织的规则。会话日志上传在 patch 中被显式禁用，但模型请求内容仍会离开本机。
+- **AI 设备主机令牌**：登记时返回的主机 token 只在设备上以 JSON 文件（Electron userData/ai-hosts.json）保存；服务端只存 SHA-256 摘要，但设备文件是 bearer credential，请保护用户目录。
