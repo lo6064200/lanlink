@@ -147,6 +147,7 @@ onBeforeUnmount(() => { if (highlightTimer) clearTimeout(highlightTimer); });
           <div class="ai-chat-banner-copy">
             <strong>{{ aiOffline ? "AI 助手当前未启用" : (agentInfo?.description || "AI 助手已就绪") }}<span v-if="!aiOffline" class="ai-chat-model">{{ state.ai?.status?.model || "DSH" }}</span></strong>
             <p>{{ aiOffline ? "请联系管理员在后台启用 AI 助手。" : (agentInfo?.greeting || "由 DeepSeek Harness 驱动，对话保存在服务器端，登录任意设备均可继续。") }}</p>
+            <div v-if="!aiOffline" class="ai-capability-row"><span>图片理解</span><span>联网搜索</span><span>网页读取</span><span>深度思考 · {{ state.ai?.status?.reasoningEffort || "high" }}</span><span>内置 DSH</span></div>
           </div>
           <div class="ai-chat-banner-side">
             <span v-if="aiRunActive" class="ai-run-chip" :class="aiRun.status"><Loader2 :size="13" class="spin" />{{ aiRun.status === "queued" ? "等待 AI 工作主机…" : "AI 正在思考…" }}</span>

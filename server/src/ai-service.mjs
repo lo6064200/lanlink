@@ -77,12 +77,13 @@ export class AiService {
     return {
       enabled: readRow(db, "ai_enabled") !== "0",
       allowPersonalKeys: readRow(db, "ai_allow_personal_keys") !== "0",
-      model: readRow(db, "ai_model") || "deepseek-v4-flash",
+      model: readRow(db, "ai_model") || "deepseek-flash",
       provider: readRow(db, "ai_provider") || "deepseek-official",
       baseUrl: readRow(db, "ai_api_base_url") || "",
-      dshCommand: readRow(db, "ai_dsh_command") ?? "dsh",
+      dshCommand: readRow(db, "ai_dsh_command") || "",
       dshEntry: readRow(db, "ai_dsh_entry") || "",
       dshProfile: readRow(db, "ai_dsh_profile") || "sdk-minimal",
+      reasoningEffort: readRow(db, "ai_reasoning_effort") || "high",
     };
   }
 
@@ -107,7 +108,8 @@ export class AiService {
     }
     if (input.dshCommand !== undefined) {
       const value = text(input.dshCommand, 1000);
-      if (!value || /[\r\n\0]/.test(value)) throw new HttpError(400, "DSH 运行时命令不能为空", "BAD_DSH_COMMAND");
+      if (/[\r\n\0]/.test(value)) throw new HttpError(400, "DSH 运行时命令包含非法字符", "BAD_DSH_COMMAND");
+      // Empty command selects the Node + DSH runtime bundled in the LANLink distributables.
       putRow(db, "ai_dsh_command", value);
     }
     if (input.dshEntry !== undefined) putRow(db, "ai_dsh_entry", text(input.dshEntry, 1500));
@@ -115,6 +117,11 @@ export class AiService {
       const value = text(input.dshProfile, 100);
       if (!value || !/^[A-Za-z0-9._-]+$/.test(value)) throw new HttpError(400, "DSH profile 名称格式不正确", "BAD_DSH_PROFILE");
       putRow(db, "ai_dsh_profile", value);
+    }
+    if (input.reasoningEffort !== undefined) {
+      const effort = text(input.reasoningEffort, 20);
+      if (!["off", "low", "high", "max"].includes(effort)) throw new HttpError(400, "深度思考强度应为 off、low、high 或 max", "BAD_REASONING_EFFORT");
+      putRow(db, "ai_reasoning_effort", effort);
     }
     this.broadcast?.({ type: "ai:update" });
     return this.getSettings();
@@ -239,7 +246,9 @@ export class AiService {
       companyKey: this.companyKeyStatus(), personalKey: this.personalKeyStatus(userId),
       prefer: own?.prefer === "personal" ? "personal" : "company",
       selectedHostId: pref?.host_id || "", hosts: this.listHosts(userId),
-      serverHost: { id: SERVER_HOST, name: "服务器内置", online: !!settings.dshCommand, platform: "server", version: "" },
+      reasoningEffort: settings.reasoningEffort,
+      capabilities: { images: true, webSearch: true, deepThinking: true, bundledRuntime: !settings.dshCommand },
+      serverHost: { id: SERVER_HOST, name: settings.dshCommand ? "服务器内置" : "服务器内置 DSH", online: true, platform: "server", version: "" },
       agents: this.listAgents(false).filter((a) => a.enabled),
     };
   }
@@ -359,7 +368,7 @@ export class AiService {
     const settings = this.getSettings();
     const prefRow = this.db.query("SELECT host_id FROM ai_user_prefs WHERE user_id = ?").get(run.user_id);
     const pref = prefRow?.host_id || "";
-    if (pref === SERVER_HOST) return settings.dshCommand ? (this.hostBusy.has(SERVER_HOST) ? null : SERVER_HOST) : null;
+    if (pref === SERVER_HOST) return this.hostBusy.has(SERVER_HOST) ? null : SERVER_HOST;
     if (pref) {
       const c = this.hostConnections.get(pref);
       if (!c || c.userId !== run.user_id) return null;
@@ -368,7 +377,8 @@ export class AiService {
     for (const h of this._onlineHostsForUser(run.user_id)) {
       if (!this.hostBusy.has(h.id)) return h.id;
     }
-    if (settings.dshCommand && !this.hostBusy.has(SERVER_HOST)) return SERVER_HOST;
+    // The server host uses the embedded DSH bundle unless a custom command overrides it.
+    if (!this.hostBusy.has(SERVER_HOST)) return SERVER_HOST;
     return null;
   }
 
@@ -378,6 +388,23 @@ export class AiService {
     let out = lines.join("\n");
     if (out.length > MAX_PROMPT_HISTORY) out = out.slice(-MAX_PROMPT_HISTORY);
     return out;
+  }
+
+  _imagesForPrompt(promptRow) {
+    if (!promptRow || promptRow.type !== "image") return { images: [], error: "" };
+    const attachmentId = promptRow.file_id ?? promptRow.fileId;
+    if (!attachmentId) return { images: [], error: "图片附件不存在，请重新上传。" };
+    const file = this.db.query("SELECT * FROM files WHERE id = ?").get(attachmentId);
+    if (!file) return { images: [], error: "图片附件不存在，请重新上传。" };
+    let mime = String(file.mime || "").toLowerCase();
+    if (mime === "image/jpg") mime = "image/jpeg";
+    if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mime)) return { images: [], error: "AI 助手目前仅支持 PNG、JPEG、WebP 或 GIF 图片。" };
+    if (Number(file.size || 0) > 12 * 1024 * 1024) return { images: [], error: "图片过大，AI 助手目前支持 12 MB 以内的图片。" };
+    try {
+      const data = fs.readFileSync(path.join(this.dataDir, "uploads", file.storage_name));
+      if (!data.length || data.length > 12 * 1024 * 1024) return { images: [], error: "图片为空或超过大小限制。" };
+      return { images: [{ type: "image", data: data.toString("base64"), mimeType: mime, name: String(file.name || "image").slice(0, 120) }], error: "" };
+    } catch { return { images: [], error: "读取图片附件失败。" }; }
   }
 
   _buildJob(run, hostId, credential) {
@@ -395,6 +422,8 @@ export class AiService {
       agentUserId: agentRow.user_id,
       runtime: { command: settings.dshCommand, entry: settings.dshEntry, profile: settings.dshProfile },
       provider: settings.provider, model: settings.model, apiBaseUrl: settings.baseUrl,
+      images: this._imagesForPrompt(promptRow).images,
+      reasoningEffort: settings.reasoningEffort,
       timeoutMs: RUN_TIMEOUT_MS - 60000, apiKey: credential.apiKey, apiKeySource: credential.source,
     };
   }
@@ -418,7 +447,11 @@ export class AiService {
       const settings = this.getSettings();
       if (!settings.enabled) { this.insertSystemMessage(conversationId, "管理员已停用 AI 助手功能。"); return; }
       if (!agent.enabled) { this.insertSystemMessage(conversationId, "AI 助手「" + agent.nickname + "」已停用，请联系管理员。"); return; }
-      if (message.type !== "text") { this.insertSystemMessage(conversationId, "AI 助手目前仅支持文本消息，请用文字描述你的问题。"); return; }
+      if (message.type !== "text" && message.type !== "image") { this.insertSystemMessage(conversationId, "AI 助手目前仅支持文字和图片消息，请用文字描述你的问题或发送图片。"); return; }
+      if (message.type === "image") {
+        const checked = this._imagesForPrompt(message);
+        if (checked.error) { this.insertSystemMessage(conversationId, checked.error); return; }
+      }
       const ts = now();
       const ins = this.db.query("INSERT INTO ai_runs (conversation_id, agent_id, user_id, prompt_message_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'queued', ?, ?)").run(conversationId, agent.id, user.id, message.id, ts, ts);
       const runId = Number(ins.lastInsertRowid);

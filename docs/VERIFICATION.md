@@ -1,6 +1,51 @@
 # 邻语 LANLink 验证记录
 
-## v1.1.0 — 当前版本（2026-12-24）
+## v1.2.0 — 当前版本（2026-12-24）
+
+验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、happy-dom 21.0.4。
+
+### 结论
+
+- `bun run test:all` 退出码 0：**24 个测试通过、0 失败、380 条断言**（`tests/api.test.mjs` 13 + `tests/ai.test.mjs` 4 + `tests/ai-host.test.mjs` 3 + `tests/ai-v120.test.mjs` 4），随后 **13 步 UI 冒烟全部通过**，0 条 console.error。
+- `bun run test:client` 通过（首次连接 LAN 地址后保存并重启、重启后带安全来源开关直接加载两个分支）；`bun run runtime:verify` 退出 0：**真实内置 DSH 运行时**对本地 mock DeepSeek Messages API 发出请求并收到回复。
+- v1.2.0 两个 exe 已构建。服务端 exe 尾部确实附带 150,161,868 字节 DSH 归档（SHA-256 `04cf6f8bfe9f2606febef4f53a8a76811b428419d179233474ee4ec816d02841`）；从**构建后的服务端 exe 尾标**解压到全新缓存后，`node.exe` 与 DSH 入口均存在。客户端 `resources/dsh-runtime.tar.gz` 与之同哈希，`app.asar` 含共享适配模块。
+- **仍未验证**：真实可用模型 API Key 的在线回答、联网搜索/网页抓取质量；真实 Chromium/Electron 窗口；真实麦克风/摄像头、WebRTC/系统通知；真实第二台设备或双机网络。UI 冒烟中的设备主机回传由脚本通过真实 `/api/ai/hosts/ws` 模拟，不是真实 Electron 窗口；DSH 真实成功路径使用本地 mock Messages API，不是 DeepSeek 在线服务。
+
+### v1.2 新增自动化覆盖
+
+- `tests/ai-v120.test.mjs`（4 个用例）：推理强度/能力旗标与旧默认值迁移（`dsh` → 内置空值、旧默认模型 → `deepseek-flash`）；DSH patch 启用 `web_search`/`web_fetch` 同时 shell/文件工具仍禁用；服务器 exe 尾部归档追加/长度/SHA-256 往返；图片消息以 base64（PNG）、`reasoningEffort=max` 和当前用户 Key 进入设备主机 job。
+- `tests/ai.test.mjs`、`tests/ai-host.test.mjs` 同步保留并更新默认模型断言，覆盖管理员人格、公司/个人 Key 加密与尾号、设备主机连接/串行排队/登录失效暂停、失败脱敏与吊销。
+- `tests/ui-smoke.mjs` 第 11 步管理后台选择 `reasoningEffort=max`、保存后 `dshCommand=""`；第 12 步确认聊天横幅显示“图片理解 / 联网搜索 / 网页读取 / 深度思考 · max / 内置 DSH”，并断言测试设备主机收到的 `host:run.job` 包含 `reasoningEffort: max`、空 runtime 命令与 profile `sdk-minimal`；第 13 步换设备恢复同一 AI 会话。
+- `bun run runtime:verify`（`scripts/verify-dsh-runtime.mjs`）：用真实打包的 DSH 0.3.0-rc.4 + sdk-minimal（`runtime/dsh-runtime.tar.gz`）对本地 SSE mock Messages API 发送一次任务。捕获到 1 次 `POST /v1/messages`，`model: "deepseek-flash"`、`stream:true`、`thinking:{type:"enabled"}`、`output_config.effort:"max"`、工具名 `["web_fetch","web_search"]`、包含人格文案的 system、图片块 `type:"base64"` / `media_type:"image/png"` 且解码 19,872 字节（与 `assets/icon.png` 相同）。返回 `MOCK_VISION_OK：这是邻语 LANLink 的应用图标。`，`finishReason:"completed"`、`dshSessionId:"mock-v120-session-1"`，耗时约 6.3 秒。这验证真实 DSH 的协议、图片块、工具声明、推理参数与成功收集路径；不验证在线服务质量。
+- 另用无效 Key 运行真实内置 DSH 曾得到模型侧 401 错误（`Authentication Fails ... status:401`），并确认新增联网插件可加载、无模块缺失；**没有真实成功 Key 的在线调用**。
+
+### v1.2.0 构建与产物
+
+最终构建：`bun run build`（web:build → web:embed → build:server → build:client），退出 0。前端：`web/dist/assets/app.js` 468,260 字节（SHA-256 `313B879AE2AC66A6309D8032791819180A1C21EA80AC5C65C881DD7C7E71CAB9`）、`web/dist/assets/app.css` 102,956 字节（`D2E478D46534C9E5E5898160CB25EF23EDA19C91BB901253DF9C8FB6A4C6199B`）、`index.html` 519 字节（`9D820D61EA77205E3080BC97CF947E751FA8AC9D8DB4B840DE3C947653726930`）；嵌入 3 个文件、571,735 字节（`embedded-web.mjs` 762,763 字节）。`runtime/dsh-runtime.tar.gz` 150,161,868 字节（SHA-256 `04cf6f8bfe9f2606febef4f53a8a76811b428419d179233474ee4ec816d02841`；生成清单 299 个包 + node.exe，压缩前约 348 MB）。
+
+| 产物 | 字节数 | SHA-256 | FileVersion |
+| --- | ---: | --- | --- |
+| `release\LANLink-Server.exe` | 313,358,844 | `032F241ED2A432BF734349A34D62EADE2116E6BB48830B54BAC9CC30BF952256` | 1.2.0.0 |
+| `release\LANLink-Client.exe` | 259,134,815 | `C2495B00FDECEE95B2BA58C091FF74A3F81B9706F227B36D21A8C65010205FA7` | 1.2.0 |
+| `release\SHA256SUMS.txt` | 170 | `9690925D44059715DAFA83E5B8AA7FDFBEE78E4E7FF98EEAF45F8FD8F1664747` | — |
+
+- 文件信息：Server ProductName `LANLink Server`；Client ProductName `LANLink-Client`。`release\LANLink-Server.exe --version` 输出 `LANLink Server 1.2.0`。两个 exe 均未签名。
+- 服务端尾部归档检查：`inspectBundledRuntime({executablePath})` 返回 `kind:"appended"`、`offset:163196928`、`length:150161868`、上述 SHA-256；`163196928 + 150161868 + 48 = 313358844`。用 `ensureBundledDshRuntime` 只给构建后的 exe 与全新 `.tools/footer-cache-v120` 缓存目录，成功解出 `dsh-04cf6f8bfe9f/node.exe` 与 `node_modules/@deepseek-ai/dsh/lib/bin.js`。
+- 客户端资源 `build-out/win-unpacked/resources/dsh-runtime.tar.gz` 150,161,868 字节、哈希一致；`resources/app.asar` 74,017 字节，含 `client/main.cjs`、`client/preload.cjs`、`client/connect.html`、`shared/ai-host.mjs`、`shared/dsh-bundle.mjs`、`shared/dsh-proc.mjs`、`package.json`。
+- 编译后的服务端 exe 临时运行在 `127.0.0.1:3231`（隔离数据目录 `.tools/verify-v120-data`，`--no-open --quiet`）：`GET /api/health` → `{ok:true,name:"LANLink",version:"1.2.0"}`；`GET /api/public/config` 返回 `version:"1.2.0"`、`ai:{enabled:true,allowPersonalKeys:true,model:"deepseek-flash"}`；首页引用 `/assets/app.js` 与 `/assets/app.css`，实际返回的 `/assets/app.js` SHA-256 与 web/dist 一致（`313B…`）。验证临时进程已停止、端口已关闭。
+
+### 边界
+
+- DSH 内置归档包含 Windows x64 node.exe 与 299 个包（含联网插件依赖），仅验证过此平台；首次解压需要约 348 MB 空闲空间和数秒到数十秒时间。模型仍需联网和有效 API Key；内置 DSH 版本固定 0.3.0-rc.4，不随 npm 锁文件自动升级。
+- 默认 `deepseek-flash` 是 DSH 0.3.0-rc.4 目录中支持图片的模型；换成不在目录内或纯文本的模型可能忽略图片。联网搜索由 DSH 的 DeepSeek 搜索插件使用任务 API Key 发起；`web_fetch` 允许 http/https 同源重定向，但不是完整 SSRF 防护，网页内容属于不可信输入（可能提示注入）。详见 SECURITY.md。
+- AI 仍仅支持与单个 Agent 的私聊；当前每次模型请求只取**当前提示**的图片（服务端 job 最多允许 4 张），没有把历史图片全部重发；不支持群 AI、语音/视频/文件理解、流式、运行中取消、自定义工具/MCP、逐用户配额/计费。
+- 设备主机会收到解密后的 Key 与本次图片（明文 WebSocket），只应登记可信设备。DSH 的 shell、终端、本地文件工具与日志上传已被 patch 禁用，仅开放 web_search/web_fetch；这仍不是操作系统级强隔离。
+- 真实 Chromium/Electron 窗口在本沙箱未能启动成功；没有像素截图或真实点击/浏览器兼容性验证。Vue 结论只来自 happy-dom + 生产构建；真实 Electron 设备主机运行内置 DSH 未端到端验证，设备主机协议由真实 WS 的模拟主机覆盖。
+- v1.1.0 及 v1.0.0 的历史边界仍适用，见下。真实自动重启/系统通知、音视频通话、双机局域网、签名验证仍待在有图形桌面与两台设备的环境补测。
+
+---
+
+## v1.1.0 — 历史验证记录（2026-12-24）
 
 验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、happy-dom 21.0.4。
 

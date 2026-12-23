@@ -8,6 +8,7 @@ build-out/
 release/
 web/dist/
 server/src/embedded-web.mjs
+runtime/
 
 # local runtime data, databases and uploads
 lanlink-data/

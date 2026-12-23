@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn as nodeSpawn } from "node:child_process";
+import { ensureBundledDshRuntime } from "./dsh-bundle.mjs";
 
 /**
  * Shared DeepSeek Harness (DSH) stdio JSON-RPC client.
@@ -238,6 +239,7 @@ export function makeDshPatch(workspace) {
   // Multi-user safety: LANLink uses DSH personas for conversation only.
   // Shell, terminal and filesystem tools are disabled so an arbitrary member
   // prompt cannot get code execution on the server or another user's device.
+  // The read-only web lookup tools are re-enabled explicitly for online search.
   return [
     { id: "session-log-deepseek", disabled: true },
     { id: "plugin-package-inventory-deepseek", disabled: true },
@@ -247,6 +249,13 @@ export function makeDshPatch(workspace) {
     { id: "persistent-bash", disabled: true },
     { id: "persistent-pwsh", disabled: true },
     { id: "sandbox-policy", config: { mode: "workspace-write", workspaceRoot: workspace } },
+    { insert: [
+      { id: "web", name: "@deepseek-ai/dsh-web", config: { fetchProvider: "http" } },
+      { id: "web-search-deepseek", name: "@deepseek-ai/dsh-web-search-deepseek", config: { apiKeyEnv: "DEEPSEEK_API_KEY" } },
+      { id: "web-deepseek-api", name: "@deepseek-ai/dsh-web-deepseek-api" },
+      { id: "web-fetch-http", name: "@deepseek-ai/dsh-web-fetch-http" },
+      { id: "tool-web", name: "@deepseek-ai/dsh-tool-web", config: { fetch: true, searchTimeoutMs: 60000 } },
+    ] },
   ];
 }
 
@@ -297,9 +306,19 @@ export async function runDshJob(job) {
   const patchPath = path.join(workspace, ".lanlink-dsh-patch.json");
   fs.writeFileSync(patchPath, JSON.stringify(makeDshPatch(workspace)), "utf8");
   const runtime = job.runtime || {};
-  const command = String(runtime.command || "dsh").trim();
-  const entry = String(runtime.entry || "").trim();
-  const profile = String(runtime.profile || "sdk-minimal").trim() || "sdk-minimal";
+  let command = String(runtime.command || "").trim();
+  let entry = String(runtime.entry || "").trim();
+  let profile = String(runtime.profile || "sdk-minimal").trim() || "sdk-minimal";
+  if (!command) {
+    try {
+      const bundled = await ensureBundledDshRuntime({ cacheDir: path.join(path.dirname(dshHome), "runtime"), profile });
+      command = bundled.command;
+      entry = bundled.entry;
+      profile = bundled.profile || profile;
+    } catch (bundleErr) {
+      throw new DshError(String(bundleErr && bundleErr.message || bundleErr), bundleErr && bundleErr.code || "DSH_BUNDLE_ERROR");
+    }
+  }
   if (!command) throw new DshError("尚未配置 DSH 运行时命令", "DSH_NOT_CONFIGURED");
   const args = [];
   if (entry) args.push(entry);
@@ -328,7 +347,8 @@ export async function runDshJob(job) {
       cwd: workspace,
       approvalRequests: false,
       provider: String(job.provider || "deepseek-official"),
-      model: String(job.model || "deepseek-v4-flash"),
+      model: String(job.model || "deepseek-flash"),
+      reasoningEffort: ["off", "low", "high", "max"].includes(job.reasoningEffort) ? job.reasoningEffort : "high",
       capabilities: { userQuestions: false },
     }, 60000);
 
@@ -347,7 +367,11 @@ export async function runDshJob(job) {
     }
     if (!resumed && job.resume && !job.newSessionId) sessionId = crypto.randomUUID();
 
+    const imageBlocks = Array.isArray(job.images) ? job.images.filter((b) => b && b.type === "image" && typeof b.data === "string" && b.mimeType).map((b) => ({
+      type: "image", data: b.data, mimeType: b.mimeType, ...(b.name ? { name: String(b.name).slice(0, 120) } : {}),
+    })).slice(0, 4) : [];
     let text = String(job.prompt || "");
+    if (!text.trim() && imageBlocks.length) text = "请查看并理解我发送的图片。";
     if (!resumed && job.history) {
       text = "[以下是本对话此前保存的聊天记录，供你延续上下文]\n" + String(job.history) + "\n[当前用户消息]\n" + text;
     }
@@ -368,7 +392,7 @@ export async function runDshJob(job) {
     try {
       await proc.request("session/prompt", {
         sessionId,
-        contentBlocks: [{ type: "text", text }],
+        contentBlocks: [...imageBlocks, { type: "text", text }],
       }, 60000);
       try {
         await proc.request("session/wait", { sessionId }, timeoutMs);

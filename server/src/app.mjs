@@ -10,7 +10,7 @@ import { hashPassword, verifyPassword, newToken, hashToken, newId } from "./secu
 import { AiService } from "./ai-service.mjs";
 import { AiVault } from "./ai-vault.mjs";
 
-export const VERSION = "1.1.0";
+export const VERSION = "1.2.0";
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",

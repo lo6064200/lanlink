@@ -12,11 +12,12 @@ export const DEFAULT_SETTINGS = {
   sensitive_words: "傻瓜\n笨蛋\n赌博\n诈骗\n色情\n暴力",
   max_upload_mb: "50",
   ai_enabled: "1",
-  ai_model: "deepseek-v4-flash",
+  ai_model: "deepseek-flash",
   ai_provider: "deepseek-official",
-  ai_dsh_command: "dsh",
+  ai_dsh_command: "",
   ai_dsh_entry: "",
   ai_dsh_profile: "sdk-minimal",
+  ai_reasoning_effort: "high",
   ai_api_base_url: "",
   ai_allow_personal_keys: "1",
 };
@@ -193,6 +194,21 @@ export function openDatabase(dataDir, options = {}) {
   if (!userColumns.includes("is_agent")) db.exec("ALTER TABLE users ADD COLUMN is_agent INTEGER NOT NULL DEFAULT 0");
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
     db.query("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)").run(key, value);
+  }
+  // v1.2.0 ships Node + DSH inside LANLink. Migrate the old external "dsh" default to
+  // an empty override once; admins can still set any custom command afterwards.
+  const runtimeVersion = db.query("SELECT value FROM settings WHERE key = 'ai_runtime_version'").get();
+  if (!runtimeVersion) {
+    db.query("UPDATE settings SET value = '' WHERE key = 'ai_dsh_command' AND value = 'dsh'").run();
+    db.query("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_runtime_version', '1')").run();
+  }
+  // DSH 0.3.0-rc.4 catalogs deepseek-flash as the vision-capable default. Older
+  // LANLink databases stored a default id absent from that catalog, which DSH
+  // deliberately treats as text-only. Only migrate the untouched old default.
+  const modelVersion = db.query("SELECT value FROM settings WHERE key = 'ai_model_version'").get();
+  if (!modelVersion) {
+    db.query("UPDATE settings SET value = 'deepseek-flash' WHERE key = 'ai_model' AND value = 'deepseek-v4-flash'").run();
+    db.query("INSERT OR REPLACE INTO settings (key, value) VALUES ('ai_model_version', '1')").run();
   }
   const userCount = db.query("SELECT COUNT(*) AS n FROM users").get().n;
   let bootstrap = null;

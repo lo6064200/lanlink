@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | Windows x64 | Windows 11 / Server 类环境 | 目标运行平台；Electron 与窗口 exe 打包需要 Windows |
 | Bun | 1.5.0 | 服务端、测试、Web 构建、单文件服务端编译 |
-| Node.js | 26.13.1（22+ 可构建） | Electron 打包脚本、client main mock 检查；**AI 助手 DSH 运行时要求 26.13.1+ 或 24.22.3+** |
-| DeepSeek Harness（可选） | `@deepseek-ai/dsh` 0.3.0-rc.4 | 启用 AI 助手时才需要的外部运行时，不是项目 npm 依赖、不打进 exe；安装见 [AI.md](AI.md) |
+| Node.js | 26.13.1（22+ 可构建） | 构建/打包工具；内置 DSH 运行时使用打包进去的 `node.exe`，用户无需另装 |
+| DeepSeek Harness（仅重建内置归档时） | `@deepseek-ai/dsh` 0.3.0-rc.4 及其 sdk-minimal/搜索插件依赖 | **运行时已打进发布包**。只有从源码重建 `runtime/dsh-runtime.tar.gz` 时才需临时安装到开发机 node_modules（不要写成项目依赖或提交 lockfile）；见 [AI.md](AI.md) |
 
 ~~~powershell
 git clone https://github.com/你的账号/lanlink.git
@@ -17,7 +17,7 @@ cd lanlink
 bun install
 ~~~
 
-- 依赖写在 `package.json`：依赖 Vue 3、lucide-vue-next，`devDependencies` 含 Electron、electron-builder、happy-dom。普通 IM 运行时不需要安装 Node 或 Bun；如需本地真实调用 AI，则按 [AI.md](AI.md) 另行全局安装 DSH。不要把它加入 lockfile（它会带入数百个包且体积很大）。
+- 依赖写在 `package.json`：依赖 Vue 3、lucide-vue-next，`devDependencies` 含 Electron、electron-builder、happy-dom。用户运行发布 exe 不需要安装 Node、Bun 或 DSH（AI 运行时已内置）。从源码重建内置 DSH 归档时，才需临时 `npm install --no-save @deepseek-ai/dsh@0.3.0-rc.4` 到开发机根 node_modules，再跑 `node scripts/build-dsh-runtime.mjs`；不要把它加入项目依赖或 lockfile（会带入数百个包且体积很大）。
 - Electron 二进制由安装脚本下载。若 `node_modules/electron/dist/electron.exe` 缺失，运行 `node node_modules/electron/install.js`。
 - 国内网络可在安装前设置 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`；打包脚本另支持 `ELECTRON_BUILDER_BINARIES_MIRROR`。
 
@@ -36,9 +36,11 @@ bun install
 | `bun run test:all` | test + test:ui |
 | `bun run test:ai-host` | 仅运行设备 AI 主机管理器测试（tests/ai-host.test.mjs） |
 | `bun run test:client` | 用 Node mock 检查 Electron 主进程的安全来源与重启逻辑 |
-| `bun run build:server` | 编译 `release/LANLink-Server.exe`（需先 web:embed） |
-| `bun run build:client` | 用 electron-builder 打包 `release/LANLink-Client.exe` |
-| `bun run build` | 依次 web:build、web:embed、build:server、build:client |
+| `node scripts/build-dsh-runtime.mjs` | 从开发机 node_modules 的 DSH 闭包生成 `runtime/dsh-runtime.tar.gz` 与清单（约 150 MB） |
+| `bun run runtime:verify` | 用真实内置 DSH 对本地 mock Messages API 验证图片块、联网工具声明、`reasoningEffort=max` 与回复收集 |
+| `bun run build:server` | 编译 `release/LANLink-Server.exe` 并把内置 DSH 归档追加到 exe（需先 web:embed 和 runtime 归档） |
+| `bun run build:client` | 用 electron-builder 打包 `release/LANLink-Client.exe`，并把 `runtime/dsh-runtime.tar.gz` 作为 extraResources 放进客户端 |
+| `bun run build` | 依次 web:build、web:embed、build:server、build:client（不重新生成 DSH 归档） |
 
 > `web/dist`、`server/src/embedded-web.mjs`、`release` 与 `build-out` 是生成物，已在 `.gitignore` 中排除。源代码仓库不提交 exe；到 GitHub Releases 下载。若要修改 Web 界面，必须重新执行 `web:build` 与 `web:embed` 后再编译服务端 exe，否则 exe 仍提供旧的前端。
 
@@ -122,16 +124,16 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 - 直接跑源码壳：设置好 Node/Electron 后运行 `node_modules/electron/dist/electron.exe .`（在当前目录）。若终端环境误设了 `ELECTRON_RUN_AS_NODE=1`，先清除它；否则 Electron 会把 `main.cjs` 当 Node 脚本执行。
 - Electron 默认沙箱/上下文隔离开启，不要在前端页面引入 `require`。要调用系统能力，新增最小 IPC 并只在 `preload.cjs` 暴露所需方法。
 - 客户端连接规则：`probeServer` 至少要求 `/api/health` 返回 `ok:true` 且 `name === "LANLink"`；HTTP/HTTPS 都可以，拒绝带用户名密码或非根路径的 URL；保存的是 origin。首次连接非 loopback 的 `http://` 地址会加入 Chromium 安全来源列表并 `app.relaunch` 一次，重启后生效。相关逻辑有 `bun run test:client` 的 Node mock 覆盖。
-- 客户端安装包是 electron-builder 的 portable 目标，构建输出 `build-out`，脚本最后复制到 `release/LANLink-Client.exe`。Windows 未签名会有 SmartScreen 提示；公开前按 [SECURITY.md](../SECURITY.md) 说明签名边界。
+- 客户端安装包是 electron-builder 的 portable 目标，构建输出 `build-out`，脚本最后复制到 `release/LANLink-Client.exe`。`extraResources` 会把 `runtime/dsh-runtime.tar.gz` 放到打包后的 `resources/dsh-runtime.tar.gz`（构建脚本会验证文件存在）；服务端 exe 则是用 `appendRuntimeArchive` 追加 `LLDSH001` 尾标。Windows 未签名会有 SmartScreen 提示；公开前按 [SECURITY.md](../SECURITY.md) 说明签名边界。
 - **AI 设备主机（v1.1.0）**：`main.cjs` 保持一个 `AiHostManager`，配置写入 userData/ai-hosts.json（token 不返回渲染进程），通过 `lanlink:ai-host-*` IPC 与 preload 暴露的 `window.lanlinkDesktop.aiHost*` 方法操作；`package.json` 的 `build.files` 包含 `shared/**/*`，打包后 `app.asar` 内可见 `shared/ai-host.mjs`、`shared/dsh-proc.mjs`。主机在 Electron 后台运行，用户可选择让该设备承担 AI 任务；不要把它与会执行命令的 shell 工具混为一谈——我们的 `makeDshPatch` 已显式禁用所有终端/文件工具。
-- 手工验证真实 DSH 时可用 `node node_modules/@deepseek-ai/dsh/lib/bin.js --profile sdk-minimal --patch <patch>` 做本地试验；本仓库未把 DSH 列为依赖（见环境表）。项目根现有的 DSH 依赖仅是之前本地试验遗留，不进入提交/锁文件。
+- **内置 DSH 运行时（v1.2.0）**：`shared/dsh-bundle.mjs` 实现归档查找/校验/解压/尾部追加，`shared/dsh-proc.mjs` 在 `runtime.command` 为空时调用它；服务端缓存 `dataDir/ai/homes/runtime/dsh-<sha12>`，客户端 `userData/ai-host/homes/runtime/`。`--patch` 除禁用 shell/文件/日志上传外，还插入联网搜索/网页读取插件。可手工以 `node node_modules/@deepseek-ai/dsh/lib/bin.js --profile sdk-minimal --patch <patch>` 试验；开发时也可用 `LANLINK_DSH_RUNTIME_DIR` 指向已解压运行时。发布构建必须先生成 runtime 归档；`runtime/build/` 是本地临时目录，不要提交。
 
 ## 版本与发布
 
-1. 同步版本号：`package.json` 的 `version` 和 `server/src/app.mjs` 的 `VERSION`（当前 1.1.0）；`scripts/build-server.mjs` 会读取 package.json 并自动生成四段式文件版本，无需手改。文档里的版本/哈希按需更新。
-2. 运行 `bun run test:all` 与 `bun run test:client`。
-3. `bun run build`，核对 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 的时间与 SHA-256；`bun run build` 会重新生成 `web/dist` 和 `embedded-web.mjs`。
-4. 提交源码（不要提交生成物和 `lanlink-data`），推送 `main` 和 tag（如 `v1.1.0`）。在 Windows 本地运行 `bun run build` 后，用 GitHub CLI 创建 Release 并上传 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 与 `release/SHA256SUMS.txt`，例如：`gh release create v1.1.0 release/LANLink-Server.exe release/LANLink-Client.exe release/SHA256SUMS.txt --title "邻语 LANLink v1.1.0" --notes-file RELEASE_NOTES.md`。仓库当前不依赖 GitHub Actions，发布由维护者在本地完成。
+1. 同步版本号：`package.json` 的 `version` 和 `server/src/app.mjs` 的 `VERSION`（当前 1.2.0）；`scripts/build-server.mjs` 会读取 package.json 并自动生成四段式文件版本，无需手改。文档里的版本/哈希按需更新。
+2. 运行 `bun run test:all`、`bun run test:client` 与 `bun run runtime:verify`；先确保 `runtime/dsh-runtime.tar.gz` 存在（首次或升级 DSH 时执行 `node scripts/build-dsh-runtime.mjs`）。
+3. `bun run build`，核对 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 的时间与 SHA-256；`bun run build` 会重新生成 `web/dist` 和 `embedded-web.mjs`。确认服务端 exe 尾部有 `LLDSH001` 归档、客户端资源里有 `dsh-runtime.tar.gz`，并重新生成 `release/SHA256SUMS.txt`。
+4. 提交源码（不要提交生成物和 `lanlink-data`），推送 `main` 和 tag（如 `v1.2.0`）。在 Windows 本地运行 `bun run build` 后，用 GitHub CLI 创建 Release 并上传 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 与 `release/SHA256SUMS.txt`，例如：`gh release create v1.2.0 release/LANLink-Server.exe release/LANLink-Client.exe release/SHA256SUMS.txt --title "邻语 LANLink v1.2.0" --notes-file RELEASE_NOTES.md`。仓库当前不依赖 GitHub Actions，发布由维护者在本地完成。
 5. 把实际验证结果写入 [VERIFICATION.md](VERIFICATION.md)，并在 Release Notes 写明未签名、仅 Windows、无移动原生包等边界。
 
 ## 常见问题

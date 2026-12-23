@@ -27,7 +27,7 @@
 - **服务端**：Bun 1.5.x 单进程应用，源码在 [server/src](../server/src/app.mjs)。没有 Redis、消息队列或外置数据库。
 - **Web 前端**：Vue 3 单页应用，源码在 [web/src](../web/src)，生产构建输出为 web/dist，然后嵌入服务端。
 - **桌面外壳**：Electron 45 主进程 + 最小化 preload；页面就是同一个服务端 Web UI。
-- **AI 助手（v1.1.0）**：管理员定义的 AI Agent 是隐藏的虚拟 `users` 行，以普通 direct 会话呈现；可选的 DeepSeek Harness（DSH）子进程在服务端内置主机或成员的 Electron 设备主机上运行。运行记录、会话与加密 API Key 都保存在服务端，详见 [AI.md](AI.md)。
+- **AI 助手（v1.1.0 引入，v1.2.0 内置 DSH）**：管理员定义的 AI Agent 是隐藏的虚拟 `users` 行，以普通 direct 会话呈现；DeepSeek Harness（DSH）子进程在服务端内置主机或成员的 Electron 设备主机上运行。运行记录、会话与加密 API Key 都保存在服务端，详见 [AI.md](AI.md)。
 - 部署形态为一个 Windows x64 可执行文件服务端 LANLink-Server.exe，前端资源已内嵌。
 
 ## 服务端组件
@@ -107,13 +107,15 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 - GET /api/files/:id/content 支持 Bearer 或 ?token=，可带 Range 头返回 206 和 Content-Range；对图片、音频、视频、PDF、text/plain 内联，其余（或 download=1）作为附件下载，并设置 X-Content-Type-Options: nosniff。
 - 注意：内容读取只校验登录状态，不校验当前用户是否为原消息 / 会话成员；安全性依赖不可预测的 UUID。加固时应在该接口增加成员/上传者检查。
 
-## AI 助手与 DSH（v1.1.0）
+## AI 助手与 DSH（v1.2.0）
 
 - **虚拟用户**：管理员创建 Agent 时，ai-service 在 users 建一条 role=member、is_agent=1 的隐藏行（用户名 ai_…），同时写 ai_agents。用户目录、好友候选、群成员邀请和管理员用户列表会过滤 is_agent；认证接口拒绝该隐藏行登录。联系人发起单聊复用普通 direct 会话和 direct_key，由此沿用成员、未读、分页、搜索与多端同步。
 - **API Key**：公司 Key 与个人 Key 由 AiVault 用 AES-256-GCM（12 字节随机 IV，含认证 tag，版本前缀 v1）加密后存入 ai_credentials。主密钥优先来自 LANLINK_AI_SECRET 的 SHA-256，否则从 dataDir/ai-master.key 读取 32 字节随机密钥（首次自动生成，0600）。API、WebSocket 与日志只返回 hint（尾号）；实际解密只发生在运行派发时。
 - **运行队列**：POST /api/conversations/:id/messages 成功且目标 direct 的另一成员是 Agent 时，onUserMessage 校验 AI 总开关、Agent 启用状态、消息类型与 API Key，然后写 ai_runs 并广播 ai:run。队列限制同一会话一次运行、同一主机一次运行；AiService 在启动时把上次未完成的运行标为失败。
-- **主机选择**：偏好 server 时只能选服务器内置主机；偏好某个自有 hostId 时仅当该连接在线；自动时选择最新在线的自有空闲设备，否则用服务器内置主机；都没有则排队等主机。内置主机（dshCommand 非空）由 runDshJob 在服务端局部执行；设备主机通过独立 WS /api/ai/hosts/ws 领取 host:run 并把 host:result 回传。主机令牌存 SHA-256，在退出其他/全部设备、封禁或重置密码时服务端关闭该用户的 host WS（code 4002）并把进行中的运行置失败。
-- **DSH 适配**：子进程为 Node.js 运行 @deepseek-ai/dsh 的 sdk-minimal profile，以 --patch 传入工具锁定项（禁用 terminal-bash/terminal-pwsh/persistent-bash/persistent-pwsh/tool-fs、session-log-deepseek、plugin-package-inventory-deepseek；sandbox-policy 设 workspace-write）。每用户 DSH_HOME 独立（dataDir/ai/homes/<uid>）；每次调用的 API Key 只通过子进程环境变量传入。流程 initialize → 可选 session/resume → session/prompt → session/wait（收 session.event 文本与 turn/end）→ shutdown；超时或失败则终止子进程，并以系统消息提示失败。助手成功回复写为普通 text 消息，保存 ai_sessions.dsh_session_id + host_id；换到另一主机时以最近 24 条文本消息作为回退上下文。
+- **主机选择**：偏好 server 时只能选服务器内置主机；偏好某个自有 hostId 时仅当该连接在线；自动时选择最新在线的自有空闲设备，否则用服务器内置主机；都没有则排队等主机。服务器内置主机始终可用，默认使用随 exe 内置的 DSH 运行时（`ai_dsh_command` 为空）；填写非空命令可覆盖为外部运行时。设备主机通过独立 WS /api/ai/hosts/ws 领取 host:run 并把 host:result 回传。主机令牌存 SHA-256，在退出其他/全部设备、封禁或重置密码时服务端关闭该用户的 host WS（code 4002）并把进行中的运行置失败。
+- **DSH 适配**：内置运行时为 Node.js 运行 @deepseek-ai/dsh 的 sdk-minimal profile，以 --patch 传入工具锁定项（禁用 terminal-bash/terminal-pwsh/persistent-bash/persistent-pwsh/tool-fs、session-log-deepseek、plugin-package-inventory-deepseek；sandbox-policy 设 workspace-write），并插入 web/web-search-deepseek/web-deepseek-api/web-fetch-http/tool-web 五个插件，只开放 `web_search` 与 `web_fetch` 联网工具。每用户 DSH_HOME 独立（dataDir/ai/homes/<uid>）；每次调用的 API Key 只通过子进程环境变量传入。initialize（provider、model、reasoningEffort）→ 可选 session/resume → session/prompt（图片 base64 + 文本 content blocks）→ session/wait（收 session.event 文本与 turn/end）→ shutdown；超时或失败则终止子进程，并以系统消息提示失败。助手成功回复写为普通 text 消息，保存 ai_sessions.dsh_session_id + host_id；换到另一主机时以最近 24 条文本消息作为回退上下文，图片从当前提示的 files 附件读取（≤12 MB，最多 4 张）。
+- **内置 DSH 运行时（v1.2.0）**：`scripts/build-dsh-runtime.mjs` 从开发机依赖闭包打包 299 个包 + node.exe 成 `runtime/dsh-runtime.tar.gz`（约 150 MB）。`scripts/build-server.mjs` 用 `shared/dsh-bundle.mjs` 的 `appendRuntimeArchive` 把归档与 48 字节尾标（magic `LLDSH001` + SHA-256 + uint64 LE 长度）追加到编译后的服务器 exe；`scripts/build-client.mjs` 通过 electron-builder `extraResources` 放到客户端 `resources/dsh-runtime.tar.gz`。`ensureBundledDshRuntime` 依次检查显式 archivePath/env、resourcesPath、exe 同目录归档、可执行文件尾标，校验 SHA-256 后用 Windows `System32\tar.exe` 解压到内容寻址缓存（服务端 `dataDir/ai/homes/runtime/dsh-<sha12>`，客户端 userData `ai-host/homes/runtime/dsh-<sha12>`），解压完成标记 `.lanlink-ready.json`；`LANLINK_DSH_RUNTIME_DIR` 可指向已解压运行时供开发/测试。
+- **模型与能力**：DSH 0.3.0-rc.4 的 DeepSeek 目录里 `deepseek-flash`（DeepSeek-V4.1-Flash）支持 `text,image`，`deepseek-v4-pro` 为纯文本；不在目录里的模型 ID 会被 DSH 当纯文本，图片会被忽略/替换。默认模型已迁移到 `deepseek-flash`。`reasoningEffort`（off/low/high/max，默认 high）随 initialize 下发；对 DeepSeek 适配器表现为 thinking enabled+`output_config.effort`（off 为 disabled）。
 - 详细规则、限制与运行故障排查见 [AI.md](AI.md)，HTTP 与主机 WS 契约见 [API.md](API.md)。
 
 ## WebSocket 与实时状态

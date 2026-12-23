@@ -80,7 +80,7 @@ describe("LANLink AI assistants", () => {
     let r = await api.request("/api/admin/ai", { token: adminToken });
     expect(r.status).toBe(200);
     expect(r.data.settings.enabled).toBe(true);
-    expect(r.data.settings.model).toBe("deepseek-v4-flash");
+    expect(r.data.settings.model).toBe("deepseek-flash");
     expect(r.data.agents.length).toBe(0);
     expect(r.data.companyKey.set).toBe(false);
 
@@ -111,7 +111,7 @@ describe("LANLink AI assistants", () => {
     expect(app.db.query("SELECT company_key_enc FROM ai_credentials WHERE user_id=0").get().company_key_enc).not.toContain(personalKey);
 
     r = await api.request("/api/public/config");
-    expect(r.data.ai).toEqual({ enabled: true, allowPersonalKeys: true, model: "deepseek-v4-flash" });
+    expect(r.data.ai).toEqual({ enabled: true, allowPersonalKeys: true, model: "deepseek-flash" });
   });
 
   test("admin creates persona agents; agents are hidden shadow users", async () => {

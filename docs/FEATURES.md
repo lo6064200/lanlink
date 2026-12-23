@@ -1,6 +1,6 @@
 # 邻语 LANLink 功能清单
 
-本文记录 **v1.1.0** 在服务端、Web/H5 与 Windows 桌面客户端中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
+本文记录 **v1.2.0** 在服务端、Web/H5 与 Windows 桌面客户端中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
 
 ## 1. 账号、个人资料与安全
 
@@ -92,24 +92,25 @@
 
 - 交付形态：单文件 Windows 服务端 LANLink-Server.exe，内嵌 Web UI；Windows 便携桌面客户端 LANLink-Client.exe（Electron）。
 - 服务端一条命令即可启动：HTTP API、WebSocket、SQLite（WAL）、静态 Web 资源在同一个 Bun 进程内。
-- 数据默认保存在可执行文件旁的 lanlink-data/：lanlink.db、uploads/，以及 v1.1.0 的 AI 主密钥 ai-master.key 与 DSH 会话目录 ai/；可用 --data-dir 指定。
+- 数据默认保存在可执行文件旁的 lanlink-data/：lanlink.db、uploads/，以及 v1.1.0 的 AI 主密钥 ai-master.key 与 DSH 会话目录 ai/（v1.2.0 起其中还含内置 DSH 运行时的首次解压缓存，约 348 MB、可重建）；可用 --data-dir 指定。
 - 服务端命令行：--port / -p、--host、--data-dir、--web-dir、--no-open、--quiet、--version、--help；同名环境变量：LANLINK_PORT、LANLINK_HOST、LANLINK_DATA_DIR、LANLINK_WEB_DIR、LANLINK_NO_OPEN。AI 凭据主密钥可用 LANLINK_AI_SECRET 配置。
 - 备份：停止服务端后复制整个数据目录；恢复时放回原位。清空数据后首次启动会重新生成初始管理员。
 - 响应式 Web/H5：桌面与手机浏览器都可访问同一服务端；桌面客户端支持记住服务器地址、切换服务器和首次局域网 HTTP 地址自动重启以启用媒体权限。
 - 默认初始管理员：用户名 admin、密码 admin123（或首次初始化前设置 LANLINK_ADMIN_PASSWORD），首次登录必须修改密码。
 - 开源仓库提供 MIT 许可证、贡献指南、安全策略、HTTP/WebSocket API 文档、架构、AI 与开发文档；发布产物由维护者在 Windows 本地构建并上传到 GitHub Releases。
 
-## 11. AI 助手（v1.1.0）
+## 11. AI 助手（v1.2.0）
 
 - **管理员定义多个 Agent 与人格**：管理后台 → AI 助手可新建多个 AI Agent，为每个助手分别设置名称、职责说明、系统人格与开场白，可启用/停用或编辑人格。助手是隐藏的虚拟用户，不出现在通讯录、好友或普通登录中。
 - **公司 Key 与个人 BYOK**：管理员可加密保存一份公司 API Key 供成员使用；每个成员也可在 AI 工作台填写自己的 API Key（管理员可关闭该能力）。可设置优先公司 Key 或个人 Key，首选不存在时会回退到另一种。API Key 只显示脱敏尾号，不返回明文。
-- **AI 私聊**：在 AI 工作台选择助手发起私聊，或在助手会话中输入文字。助手回复以普通文本消息保存并实时显示；运行中/排队有横幅状态，失败有系统提示。“@AI”仅用于私聊提及名称，不是群聊能力。
+- **AI 私聊（文字 + 图片）**：在 AI 工作台选择助手发起私聊，或在助手会话中输入文字或发送图片（PNG/JPEG/WebP/GIF，≤12 MB；每次取当前提示的图片，模型请求最多带 4 张）。助手回复以普通文本消息保存并实时显示；运行中/排队有横幅状态，失败有系统提示。“@AI”仅用于私聊提及名称，不是群聊能力。语音、文件、视频消息会得到说明原因的系统提示。
 - **记录保存在服务器**：AI 会话、用户提问、助手回复和运行状态都保存在服务端数据库，换浏览器或重新登录能看到同一段对话。服务端还保存每次运行的状态（queued/running/done/failed）、时间与主机。
 - **设备工作主机（Electron）**：AI 工作台可登记当前 Electron 设备为工作主机；管理员/成员可为任务选择“自动”“服务器内置主机”或自己的某台在线设备。设备主机在后台通过 WebSocket 领取任务，在本机调用 DeepSeek Harness 运行时并回传结果；同一主机空闲时可连续处理任务，同一会话一次只运行一项任务。
 - **跨设备续作**：适合在有 DSH 本地会话的主机上恢复该会话；换到另一台主机或服务器主机时，服务端会带上最近的文本聊天记录供模型衔接上下文。详细规则见 [AI.md](AI.md)。
-- **运行时**：使用 DeepSeek Harness SDK（`@deepseek-ai/dsh`，已在 0.3.0-rc.4 验证）的 sdk-minimal profile，通过外部 Node 子进程运行；默认模型 deepseek-v4-flash / deepseek-official，可在管理后台改模型、provider、API Base URL、DSH 命令与入口。运行时不是项目 npm 依赖，也不打进 exe。
-- **安全边界**：API Key 在服务端用 AES-256-GCM 加密；DSH 子进程只作对话，终端/Shell/文件工具和会话日志上传被显式关闭；运行使用独立 DSH_HOME 与工作区。使用设备主机时，Key 会在局域网明文 WebSocket 中传给该受信任设备。
-- **未提供**：群聊内 AI 机器人、群 @ 自动回复、图片/语音/文件理解、流式输出、运行中取消、逐用户用量/配额/计费、工具调用或联网检索。AI 相关测试使用模拟主机/模型回传验证流程，未使用真实 LLM Key 做质量测试。
+- **内置 DSH 运行时（无需另装）**：DeepSeek Harness SDK（`@deepseek-ai/dsh` 0.3.0-rc.4）及 Node.js 运行时已随发布 exe 分发：服务端 exe 尾部附带归档、客户端安装包放到 `resources/dsh-runtime.tar.gz`（约 150 MB，首次使用校验后解压约 348 MB，之后复用缓存）。默认空 `dshCommand` 即使用内置 DSH；管理员可在后台用模型、provider、API Base URL、reasoningEffort、DSH 命令/入口/profile 做覆盖。
+- **视觉、联网与深度思考**：Agent 可以看图理解图片；启用 `web_search` 与 `web_fetch` 联网搜索并读取网页；深度思考强度可设为 off/low/high/max（默认 high），随 DSH initialize 下发。默认模型 `deepseek-flash`（支持图片与工具），provider `deepseek-official`。这些能力依赖兼容的模型/接口与有效 API Key。
+- **安全边界**：API Key 在服务端用 AES-256-GCM 加密；DSH 子进程的终端/Shell/本地文件工具和会话日志上传被显式关闭，仅开启联网所需 `web_search`/`web_fetch`；运行使用独立 DSH_HOME 与工作区。使用设备主机时，解密后的 Key 与本次图片会经局域网明文 WebSocket 传给该受信任设备。请只使用可信模型服务商，不要把公网不可信 URL 随意交给 Agent 读取。
+- **未提供**：群聊内 AI 机器人、群 @ 自动回复、语音/视频/文档理解、流式输出、运行中取消、逐用户用量/配额/计费、自定义工具/MCP、代码执行或自动执行任务。AI 相关测试用真实内置 DSH + 本地模拟 Messages API 验证图片块、联网工具声明与 reasoningEffort；未使用真实 LLM Key 做在线回答/搜索质量测试。
 
 ## 尚未包含或已知边界
 
@@ -118,4 +119,4 @@
 - 没有内置 HTTPS/TLS 证书管理界面，也没有端到端加密；请仅在可信局域网使用或自行放在 HTTPS 反向代理后。
 - 通话是 1:1 且无 TURN；不支持群组通话、屏幕共享、录屏或电话会议。
 - 没有消息编辑、阅后即焚、全局管理员对单聊的审计面板等未列出的高级功能。
-- AI 仅支持私聊与文字输入，不支持群内 AI 回复；以上边界及 v1.1.0 验证范围见 [VERIFICATION.md](VERIFICATION.md)。
+- AI 仅支持私聊的文字与图片输入，不支持群内 AI 回复；联网搜索/深度思考依赖模型提供商与可用 Key，搜索由服务端/工作主机的 DSH 发起而非 LANLink 自己实现。以上边界及 v1.2.0 验证范围见 [VERIFICATION.md](VERIFICATION.md)。

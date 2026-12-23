@@ -207,7 +207,7 @@ try {
     alice = (await api("/api/admin/users", "POST", { username: "alice", password: "Alice#123", nickname: "Alice 陈", role: "member", departmentId: deptId, title: "产品经理" }, adminToken)).user;
     bob = (await api("/api/admin/users", "POST", { username: "bob", password: "Bob#12345", nickname: "Bob 李", role: "member", departmentId: deptId, title: "后端工程师" }, adminToken)).user;
     assert(alice.username === "alice" && bob.username === "bob", "two admin-created members exist");
-    assert(state.users.some((u) => u.username === "alice"), "directory state includes newly created alice");
+    await waitFor(() => state.users.some((u) => u.username === "alice"), 5000, "directory state includes newly created alice via realtime update");
   });
 
   await step("5. Directory search and one-to-one chat from directory card", async () => {
@@ -327,9 +327,11 @@ try {
     await waitFor(() => !!doc.querySelector(".ai-admin-section") && state.admin.ai.loaded === true, 6000, "AI admin panel loaded");
     assert(!!doc.querySelector("#ai-company-key"), "company API key input renders");
     const prevAiSettings = state.admin.ai.settings;
+    selectOption(doc.querySelector("#ai-reasoning-effort"), "max");
     submitForm(doc.querySelector(".ai-admin-section form.ai-admin-card"));
     await waitFor(() => state.admin.ai.settings !== prevAiSettings, 4000, "AI settings saved");
     assert(state.admin.ai.settings.enabled === true && state.admin.ai.settings.allowPersonalKeys === true, "AI engine and personal keys are enabled");
+    assert(state.admin.ai.settings.reasoningEffort === "max" && state.admin.ai.settings.dshCommand === "", "deep reasoning is configurable and blank runtime uses bundled DSH");
     setValue(doc.querySelector("#ai-company-key"), "sk-company-smoke-1234567890");
     await waitFor(() => !doc.querySelector(".ai-company-key-form button[type=submit]").disabled, 2000, "company key save enabled");
     submitForm(doc.querySelector(".ai-company-key-form"));
@@ -356,7 +358,7 @@ try {
     click(doc.querySelector('[aria-label="退出登录"]'));
     await waitFor(() => state.me === null && !!doc.querySelector("#login-username"), 5000, "logout admin after AI setup");
     await loginAs("alice", "Alice#456", "UI Smoke Alice AI");
-    const registeredHost = await api("/api/ai/hosts", "POST", { name: "Alice 的测试工位", platform: "win32", version: "1.1.0" }, state.token);
+    const registeredHost = await api("/api/ai/hosts", "POST", { name: "Alice 的测试工位", platform: "win32", version: "1.2.0" }, state.token);
     const hostToken = registeredHost.token; const hostId = registeredHost.host.id;
     ss.selectTab("ai");
     await waitFor(() => !!doc.querySelector(".ai-view") && state.ai.status, 5000, "AI workbench mounted");
@@ -380,6 +382,8 @@ try {
     await waitFor(() => state.activeDetail && state.activeDetail.peer && state.activeDetail.peer.isAgent && !state.loadingConversation, 6000, "agent chat opened");
     await waitFor(() => !!doc.querySelector(".ai-chat-banner"), 3000, "AI chat banner rendered");
     assert(doc.querySelector(".ai-chat-banner").textContent.includes("负责文案与品牌表达"), "AI banner uses persona description");
+    const capsText = doc.querySelector(".ai-capability-row")?.textContent || "";
+    assert(capsText.includes("图片理解") && capsText.includes("联网搜索") && capsText.includes("深度思考 · max") && capsText.includes("内置 DSH"), "AI chat advertises bundled vision, web search and max reasoning");
     assert(!!doc.querySelector(".ai-header-chip"), "agent header chip rendered");
     assert(!doc.querySelector('[aria-label="语音通话"]') && !doc.querySelector('[aria-label="视频通话"]'), "audio/video call buttons are hidden for an agent peer");
     setValue(doc.querySelector(".composer-textarea"), "请帮我写一句新品发布会开场白");
@@ -390,6 +394,7 @@ try {
     assert(jobMsg.job.prompt === "请帮我写一句新品发布会开场白", "host job carries the chat prompt");
     assert(jobMsg.job.persona.includes("资深文案"), "host job carries persona prompt");
     assert(jobMsg.job.apiKey === "sk-personal-smoke-0987654321" && jobMsg.job.apiKeySource === "personal", "host job uses the user's chosen personal key");
+    assert(jobMsg.job.reasoningEffort === "max" && jobMsg.job.runtime.profile === "sdk-minimal" && jobMsg.job.runtime.command === "", "host job carries the reasoning level and a blank runtime for its bundled DSH");
     hostClient.send({ type: "host:result", runId: jobMsg.runId, ok: true, result: { finalResponse: "预见未来，从现在开始。", finishReason: "completed", dshSessionId: "dsh-ui-smoke-1" } });
     await waitFor(() => state.messages.some((m) => m.senderId === state.activeDetail.peer.id && m.content.includes("预见未来")), 6000, "agent reply rendered after host result");
     await waitFor(() => state.ai.runs[state.activeId]?.status === "done", 3000, "AI run marked complete");

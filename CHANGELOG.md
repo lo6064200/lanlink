@@ -1,5 +1,23 @@
 # 更新日志
 
+## v1.2.0 — 2026-12-24
+
+### 新增：内置 DSH、看图、联网与深度思考
+
+- **无需另装 DSH**：DeepSeek Harness 0.3.0-rc.4、Node x64 与 sdk-minimal/搜索插件依赖闭包现在随发布包分发。服务端 exe 尾部附加 `LLDSH001` 归档（约 150 MB），Electron 客户端在 `resources/dsh-runtime.tar.gz` 也附带同一份；首次使用校验 SHA-256 后解压到内容寻址缓存（约 348 MB，之后复用）。默认空 `dshCommand` 即使用内置运行时，自定义运行时仍可覆盖。
+- **图片理解**：AI 私聊可发送图片（PNG/JPEG/WebP/GIF，≤12 MB；单次请求最多带当前提示的 4 张），图片以 base64 走 DSH SDK 的 image content block；非图片/语音/文件/视频会得到原因提示。默认模型切换为 DSH 目录中支持图片与工具的 `deepseek-flash`（DeepSeek-V4.1-Flash）。
+- **联网搜索与网页读取**：DSH patch 启用 `web_search` 与 `web_fetch`（web + deepseek search + http fetch 插件），只保留这两个联网工具；shell、终端、本地文件工具、会话日志上传和包清单上报仍禁用。
+- **深度思考**：管理后台新增 `reasoningEffort` 选项 `off / low / high / max`（默认 `high`），随 DSH initialize 的 `reasoningEffort` 传给模型；界面能力横幅显示当前强度。
+- 管理后台 AI 设置/工作台文案更新、深度思考下拉框、ChatView 能力横幅；AI 状态返回 `reasoningEffort` 与 `capabilities`。
+- **升级迁移**：旧数据库保留未改过的默认值 `ai_dsh_command='dsh'` 会自动迁移为空以改用内置运行时；旧的默认模型 `deepseek-v4-flash`（DSH 目录中不存在，会被当纯文本）会迁移为 `deepseek-flash`。用户自定义的值保持不变。
+- 构建：新增 `scripts/build-dsh-runtime.mjs`（重建 `runtime/dsh-runtime.tar.gz`）、`scripts/verify-dsh-runtime.mjs`（真实内置 DSH 对本地 mock Messages API 的验证）；`build-server.mjs` 现在要求并附加归档，`build-client.mjs` 将归档放进 Electron extraResources。
+
+### 验证
+
+- `bun test tests`：24 个测试 / 380 条断言通过（13 API + 4 AI + 3 AI 主机 + 4 v1.2 能力）。`bun run test:ui`：13 步通过，0 console.error。`bun run runtime:verify`：真实内置 DSH 发出图片块（19872 字节 icon.png）、`web_search`/`web_fetch` 工具、`effort=max` 并通过模拟接口得到回复。
+- 边界：仍是 Windows x64 本地/局域网工具，未做真实可用 LLM Key 的在线回答/搜索质量测试、真实 Chromium 像素级 E2E 或双机 WebRTC 测试；两个 exe 仍未签名。详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+
+
 ## v1.1.0 — 2026-12-24
 
 ### 新增：可配置人格的 AI 助手（DeepSeek Harness）

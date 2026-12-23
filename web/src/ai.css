@@ -12,6 +12,8 @@
 .ai-chat-banner-copy { flex: 1; min-width: 0; }
 .ai-chat-banner-copy strong { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 650; line-height: 1.5; }
 .ai-chat-banner-copy p { margin-top: 1px; font-size: 11.5px; line-height: 1.55; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-capability-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.ai-capability-row > span { padding: 1px 7px; border-radius: 99px; background: rgba(14, 138, 115, .08); color: #256458; font-size: 10.5px; font-weight: 600; line-height: 1.65; white-space: nowrap; }
 .ai-chat-model { padding: 1px 7px; border-radius: 99px; background: var(--brand-soft); color: var(--brand-strong); font-size: 10px; font-weight: 600; }
 .ai-chat-banner-side { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; flex: none; }
 .ai-run-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 99px; font-size: 11px; font-weight: 600; white-space: nowrap; }

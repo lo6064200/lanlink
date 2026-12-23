@@ -8,7 +8,7 @@ import { fmtListTime } from "../utils/format.js";
 const ai = computed(() => state.admin.ai);
 const loaded = computed(() => !!state.admin.ai.loaded);
 
-const emptySettings = { enabled: false, allowPersonalKeys: true, model: "deepseek-v4-flash", provider: "deepseek-official", baseUrl: "", dshCommand: "dsh", dshEntry: "", dshProfile: "sdk-minimal" };
+const emptySettings = { enabled: false, allowPersonalKeys: true, model: "deepseek-flash", provider: "deepseek-official", baseUrl: "", reasoningEffort: "high", dshCommand: "", dshEntry: "", dshProfile: "sdk-minimal" };
 const settingsForm = ref({ ...emptySettings });
 const savingSettings = ref(false);
 const reloading = ref(false);
@@ -30,13 +30,13 @@ async function submitSettings() {
   const f = settingsForm.value;
   if (!String(f.model || "").trim()) { toast("请填写模型名称", "error"); return; }
   if (!String(f.provider || "").trim()) { toast("请填写模型 Provider", "error"); return; }
-  if (!String(f.dshCommand || "").trim()) { toast("请填写服务器 DSH 启动命令", "error"); return; }
   savingSettings.value = true;
   try {
     await saveAdminAiSettings({
       enabled: !!f.enabled, allowPersonalKeys: !!f.allowPersonalKeys,
       model: String(f.model).trim(), provider: String(f.provider).trim(), baseUrl: String(f.baseUrl || "").trim(),
-      dshCommand: String(f.dshCommand).trim(), dshEntry: String(f.dshEntry || "").trim(), dshProfile: String(f.dshProfile).trim(),
+      reasoningEffort: String(f.reasoningEffort || "high"),
+      dshCommand: String(f.dshCommand || "").trim(), dshEntry: String(f.dshEntry || "").trim(), dshProfile: String(f.dshProfile).trim(),
     });
   } catch {} finally { savingSettings.value = false; }
 }
@@ -119,22 +119,29 @@ async function toggleAgent(a) {
           <label class="setting-toggle"><div><strong>启用 AI 助手功能</strong><p>关闭后所有成员都无法与 AI 助手对话；已有的聊天记录不会丢失。</p></div><span class="switch-wrap"><input v-model="settingsForm.enabled" type="checkbox" /><span class="switch-track"></span></span></label>
           <label class="setting-toggle"><div><strong>允许成员使用个人 API Key</strong><p>开启后成员可在「AI 助手」页保存自己的 DeepSeek API Key，并选择优先使用公司 Key 还是自己的 Key。</p></div><span class="switch-wrap"><input v-model="settingsForm.allowPersonalKeys" type="checkbox" /><span class="switch-track"></span></span></label>
           <div class="form-row ai-admin-form-row">
-            <div><label class="field-label" for="ai-model">模型</label><input id="ai-model" v-model="settingsForm.model" class="input" maxlength="80" placeholder="deepseek-v4-flash" /></div>
+            <div><label class="field-label" for="ai-model">模型</label><input id="ai-model" v-model="settingsForm.model" class="input" maxlength="80" placeholder="deepseek-flash" /></div>
             <div><label class="field-label" for="ai-provider">Provider</label><input id="ai-provider" v-model="settingsForm.provider" class="input" maxlength="80" placeholder="deepseek-official" /></div>
           </div>
           <label class="field-label" for="ai-base-url">API Base URL（可选）</label>
           <input id="ai-base-url" v-model="settingsForm.baseUrl" class="input" maxlength="300" placeholder="留空使用 DeepSeek 官方地址；可填写兼容网关 URL" />
-          <p class="field-hint">API Key 通过环境变量注入 DSH 子进程，不写入命令行或日志。</p>
+          <label class="field-label" for="ai-reasoning-effort">深度思考强度</label>
+          <select id="ai-reasoning-effort" v-model="settingsForm.reasoningEffort" class="select">
+            <option value="off">off · 关闭深度思考</option>
+            <option value="low">low · 较轻量</option>
+            <option value="high">high · 推荐</option>
+            <option value="max">max · 最深入</option>
+          </select>
+          <p class="field-hint">传给 DSH 的 reasoningEffort。图片理解、联网搜索与网页读取由运行时自动提供。API Key 通过环境变量注入 DSH 子进程，不写入命令行或日志。</p>
 
-          <div class="ai-admin-divider"><span>服务器内置 DSH 运行时</span></div>
-          <label class="field-label" for="ai-dsh-command">DSH 启动命令</label>
-          <input id="ai-dsh-command" v-model="settingsForm.dshCommand" class="input" maxlength="500" placeholder="dsh" />
-          <p class="field-hint">默认调用 PATH 中的 dsh。也可以填 Node.js 可执行文件的绝对路径，并在下方填写 DSH 的 bin.js 入口脚本。</p>
+          <div class="ai-admin-divider"><span>内置 DSH 运行时与高级覆盖</span></div>
+          <label class="field-label" for="ai-dsh-command">自定义 DSH 启动命令（可选）</label>
+          <input id="ai-dsh-command" v-model="settingsForm.dshCommand" class="input" maxlength="500" placeholder="留空 = 使用安装包内置的 DSH（推荐）" />
+          <p class="field-hint"><strong>留空即可：</strong>服务器和服务客户端已自带 Node.js 与 DeepSeek Harness，首次运行会自动解压到缓存目录，无需另外安装 DSH。只有需要自定义运行时，才填写 Node.js 可执行文件的绝对路径，并在下方填写 bin.js 入口。</p>
           <label class="field-label" for="ai-dsh-entry">DSH 入口脚本（可选）</label>
           <input id="ai-dsh-entry" v-model="settingsForm.dshEntry" class="input" maxlength="500" placeholder="node_modules\@deepseek-ai\dsh\lib\bin.js 的绝对路径" />
           <label class="field-label" for="ai-dsh-profile">DSH Profile</label>
           <input id="ai-dsh-profile" v-model="settingsForm.dshProfile" class="input" maxlength="80" placeholder="sdk-minimal" />
-          <p class="field-hint">服务器内置运行要求服务器机器已安装 Node.js（26+）与 @deepseek-ai/dsh，且能在命令行执行 dsh。如果服务器没有安装，可以让员工在 Electron 客户端登记「AI 工作主机」来执行，无需服务器安装 DSH。</p>
+          <p class="field-hint">默认使用随服务端/客户端分发的内置 DSH，内置版本 0.3.0-rc.4。也可以在 Electron 客户端的「AI 助手」页登记「AI 工作主机」，把运行任务放到成员自己的电脑上。</p>
           <div class="settings-save-bar"><span><Info :size="15" /> 保存后立即生效，并在客户端下次下发任务时使用新配置。</span><button class="btn btn-primary" type="submit" :disabled="savingSettings"><Loader2 v-if="savingSettings" :size="15" class="spin" /><Save v-else :size="15" /> 保存 AI 设置</button></div>
         </form>
 
@@ -161,9 +168,10 @@ async function toggleAgent(a) {
           <details class="panel ai-admin-card ai-setup-help">
             <summary><Info :size="15" /> DSH 运行时部署说明</summary>
             <div>
-              <p><strong>服务器内置：</strong>在运行 LANLink Server 的电脑安装 Node.js 26+ 与 <code>@deepseek-ai/dsh</code>，确认 <code>dsh --version</code> 可用，本页填写 <code>dsh</code> 与 profile <code>sdk-minimal</code> 即可。</p>
-              <p><strong>员工设备主机：</strong>成员在 LANLink 客户端打开「AI 助手」，点击「登记此设备为 AI 工作主机」。该设备需要能运行 DSH，并由本机的「DSH 运行时设置」指定启动命令。</p>
-              <p><strong>安全边界：</strong>LANLink 在隔离的 DSH_HOME 与工作区启动 DSH，不把 API Key 写入命令行；为避免任意聊天成员借提示词在服务器或他人电脑上执行命令，当前已禁用 DSH 的 shell、终端与文件读写工具，仅使用人格对话能力。</p>
+              <p><strong>开箱即用：</strong>完整安装包已内置 Node.js 与 <code>@deepseek-ai/dsh</code> 运行库。本页的「自定义 DSH 启动命令」保持留空即可，无需用户在命令行安装 Node 或 DSH。首次调用会在数据目录的 <code>ai/runtime</code> 或客户端缓存中解压约 150 MB 的归档。</p>
+              <p><strong>员工设备主机：</strong>成员在 LANLink 客户端打开「AI 助手」，点击「登记此设备为 AI 工作主机」，选择「此电脑」后即可把任务交给已登录的设备执行。设备主机默认也使用客户端内置 DSH。</p>
+              <p><strong>可用能力：</strong>文字与图片理解（PNG / JPEG / WebP / GIF，单张不超过 12 MB，每次最多 4 张）、联网搜索（web_search）、网页读取（web_fetch），以及 off / low / high / max 四档深度思考。</p>
+              <p><strong>安全边界：</strong>LANLink 在隔离的 DSH_HOME 与工作区启动 DSH，不把 API Key 写入命令行；为避免任意聊天成员借提示词在服务器或他人电脑上执行命令，当前已禁用 DSH 的 shell、终端与文件读写工具，仅开放人格对话、联网搜索与网页读取能力。</p>
             </div>
           </details>
         </div>

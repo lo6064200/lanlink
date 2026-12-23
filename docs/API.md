@@ -1,6 +1,6 @@
 # HTTP 与 WebSocket API
 
-本文件描述邻语 LANLink v1.1.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)。
+本文件描述邻语 LANLink v1.2.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)。
 
 ## 约定
 
@@ -129,7 +129,7 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 
 | 方法与路径 | 请求 body | 响应 |
 | --- | --- | --- |
-| PUT /api/admin/ai/settings | `{ enabled?, allowPersonalKeys?, model?, provider?, baseUrl?, dshCommand?, dshEntry?, dshProfile? }` 任意子集 | `{ settings: AISettings }`；广播 `ai:update`；`model`/`provider` 格式受限，`baseUrl` 为 http/https 或空，DSH 命令非空 |
+| PUT /api/admin/ai/settings | `{ enabled?, allowPersonalKeys?, model?, provider?, baseUrl?, reasoningEffort?, dshCommand?, dshEntry?, dshProfile? }` 任意子集 | `{ settings: AISettings }`；广播 `ai:update`；`model`/`provider` 格式受限，`baseUrl` 为 http/https 或空，`reasoningEffort` 为 off/low/high/max，`dshCommand` 可为空（空表示使用安装包内置 DSH） |
 | PUT /api/admin/ai/company-key | `{ apiKey }` | `{ companyKey: { set, hint, updatedAt } }`；公司 Key 加密保存、只返回尾号 hint；广播 `ai:update` |
 | DELETE /api/admin/ai/company-key | — | `{ companyKey }` 清空公司 Key |
 | POST /api/admin/ai/agents | `{ name, persona, description?, greeting?, enabled? }` | `{ agent: AIAgent }`（含 persona）；创建隐藏的 AI 虚拟用户及其私聊账号 |
@@ -137,13 +137,13 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 | DELETE /api/admin/ai/agents/:id | — | `{ ok: true, agent }`；软停用（`enabled=false`），不删除历史会话 |
 
 ~~~text
-AISettings = { enabled, allowPersonalKeys, model, provider, baseUrl, dshCommand, dshEntry, dshProfile }
+AISettings = { enabled, allowPersonalKeys, model, provider, baseUrl, reasoningEffort, dshCommand, dshEntry, dshProfile }
 AIAgent = { id, userId, name, username, avatar, description, greeting, enabled, createdAt, updatedAt }
 AIAgent(admin) = AIAgent + { persona }
 KeyStatus = { set, hint, updatedAt }        // hint 形如 "••••1234"，绝不返回完整 Key
 ~~~
 
-`persona` 是管理员编写的系统人格（≤8000 字符），`description` 与 `greeting` 各 ≤1000，`name` 1–40。`AISettings` 的默认值为：开启、允许个人 Key、模型 `deepseek-v4-flash`、provider `deepseek-official`、空 `baseUrl`、`dshCommand: "dsh"`、空 `dshEntry`、`dshProfile: "sdk-minimal"`。API Key 要求 8–512 个非空白字符。
+`persona` 是管理员编写的系统人格（≤8000 字符），`description` 与 `greeting` 各 ≤1000，`name` 1–40。`AISettings` 的默认值为：开启、允许个人 Key、模型 `deepseek-flash`（DSH 目录中支持文本+图片的模型；`deepseek-v4-pro` 等纯文本模型忽略图片）、provider `deepseek-official`、空 `baseUrl`、`reasoningEffort: "high"`、`dshCommand: ""`（使用随 exe 内置的 DSH 运行时；填写非空命令可覆盖为外部运行时）、空 `dshEntry`、`dshProfile: "sdk-minimal"`。API Key 要求 8–512 个非空白字符。
 
 ## AI 助手（普通登录用户，v1.1.0）
 
@@ -159,6 +159,7 @@ KeyStatus = { set, hint, updatedAt }        // hint 形如 "••••1234"，
 
 ~~~text
 AIStatus = { enabled, allowPersonalKeys, model, provider, hasCompanyKey,
+             reasoningEffort, capabilities: { images:true, webSearch:true, deepThinking:true, bundledRuntime },
              companyKey: KeyStatus, personalKey: KeyStatus, prefer, selectedHostId,
              hosts: AIHost[], serverHost: { id:"server", name, online, platform, version },
              agents: AIAgent[] }
@@ -168,10 +169,10 @@ AIRun = { id, conversationId, agentId, userId, promptMessageId, status, detail, 
              // status = queued | running | done | failed
 ~~~
 
-`AIStatus.companyKey` / `personalKey` 为 `{ set, hint, updatedAt }`；`prefer` 是公司 Key / 个人 Key 的首选（实际没有时回退到另一种）。`selectedHostId` 是任务的偏好主机（空串为自动）；`hosts` 不包含内置的 `serverHost`。`agents` 只列出启用中的助手。
+`AIStatus.companyKey` / `personalKey` 为 `{ set, hint, updatedAt }`；`prefer` 是公司 Key / 个人 Key 的首选（实际没有时回退到另一种）。`selectedHostId` 是任务的偏好主机（空串为自动）；`hosts` 不包含内置的 `serverHost`。`agents` 只列出启用中的助手。`capabilities` 告知前端可用的图片理解、联网搜索/网页读取、深度思考与内置运行时能力；`serverHost.online` 始终为 true（内置运行时按需解压）。
 
 - 获取（或复用已存在的）与 AI 助手的私聊仍用 `POST /api/conversations/direct`，`userId` 为助手的 `AIAgent.userId`；`Conversation.type="direct"`，`peer.isAgent=true`。
-- 向包含 AI 助手的私聊 `POST /api/conversations/:id/messages` 发送**文字**消息后，服务端会创建一条 AI 运行并排队。只需按普通消息方式读取后续：助手回复是 `senderId = 助手 userId` 的普通 `text` 消息（`message:new`），运行状态从 `ai:run` 事件与 `GET /api/conversations/:id` 的 `aiRun` 获取。非文字消息、未配置 Key 或 AI 被停用时，服务端会插入一条系统提示说明原因；不会创建模型回答。
+- 向包含 AI 助手的私聊 `POST /api/conversations/:id/messages` 发送**文字或图片**消息后，服务端会创建一条 AI 运行并排队。图片须先用普通文件上传接口上传并以 `type:"image", fileId` 发送（允许 PNG/JPEG/WebP/GIF，≤12 MB；每次取当前提示的图片，单次任务最多带 4 张）。只需按普通消息方式读取后续：助手回复是 `senderId = 助手 userId` 的普通 `text` 消息（`message:new`），运行状态从 `ai:run` 事件与 `GET /api/conversations/:id` 的 `aiRun` 获取。语音/文件/视频消息、未配置 Key 或 AI 被停用时，服务端会插入一条系统提示说明原因；不会创建模型回答。
 - `GET /api/conversations/:id` 的响应为 `{ conversation, members, myRole, aiRun }`，`aiRun` 是 `AIRun | null`（该会话最近一次运行）。
 - AI 会话及历史消息和其他会话一样持久化在 SQLite；任何设备使用同账号登录都可以从 `GET /api/conversations`、`GET /api/conversations/:id/messages` 取回。
 
@@ -334,7 +335,7 @@ WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会
 | --- | --- |
 | `host:welcome` | `{ hostId, serverTime }`；设备上线，广播 `ai:update` |
 | `host:pong` | 回应 `{ type: "host:ping" }`；回带 `time` |
-| `host:run` | `{ runId, job }`：派发一次运行。`job` 包含 `runId, conversationId, agentId, prompt, history, resume, dshSessionId, newSessionId, persona, description, agentName, runtime:{command,entry,profile}, provider, model, apiBaseUrl, timeoutMs, apiKey, apiKeySource` 等 |
+| `host:run` | `{ runId, job }`：派发一次运行。`job` 包含 `runId, conversationId, agentId, prompt, history, resume, dshSessionId, newSessionId, persona, description, agentName, runtime:{command,entry,profile}, provider, model, apiBaseUrl, reasoningEffort, images:[{type:"image",data,mimeType,name}], timeoutMs, apiKey, apiKeySource` 等。`runtime.command` 为空串代表使用设备客户端自带的内置 DSH，`images` 是本次图片的 base64 |
 
 主机 → 服务端：`{ type: "host:result", runId, ok: true, result: { finalResponse, finishReason, dshSessionId, resumed } }` 或 `{ type: "host:result", runId, ok: false, error: { message } }`。只有当前被派发任务的同一连接能回传结果。每台主机同一时刻只运行一个任务；同一会话一次只运行一项任务。连接会收到 `4001`（主机被吊销）、`4002`（登录失效/封禁/重置密码，任务暂停）或 `1001`（服务端停止）。主机调用 DSH 成功的回复由服务端作为普通文本消息广播；失败时写入系统提示并将 `ai:run.error` 置为错误。
 
@@ -342,6 +343,6 @@ WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会
 
 ## 限制与版本
 
-- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version` 和两个 exe 的文件版本中。当前为 `1.1.0`；API 尚无独立版本前缀。
+- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version` 和两个 exe 的文件版本中。当前为 `1.2.0`；API 尚无独立版本前缀。
 - 服务端为单进程本地服务，无外部数据库、无 Redis。所有状态以本机 SQLite 与 uploads 文件为准；通话表是内存态。
 - 文件下载鉴权、无 HTTPS/TLS、无速率限制等已知边界请见 [ARCHITECTURE.md](ARCHITECTURE.md) 与根目录 [README.md](../README.md) 的“安全边界与已知限制”。

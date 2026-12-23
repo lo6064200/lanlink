@@ -59,7 +59,7 @@ function hostChipClass(h) {
 function hostMeta(h) {
   const parts = [];
   if (h.builtIn) {
-    parts.push(h.online ? "由服务器直接启动 DSH 进程，无需客户端在线" : "需要在管理后台填写服务器 DSH 启动命令");
+    parts.push(h.online ? "由服务器内置 DSH 运行，无需客户端在线，也无需单独安装 DSH" : "服务器主机暂不可用");
     return parts.join(" · ");
   }
   parts.push(h.platform || "桌面端");
@@ -70,7 +70,7 @@ function hostMeta(h) {
     else if (local.connecting) parts.push("正在连接服务器");
     else if (local.online) parts.push("已与服务器建立连接");
     else parts.push("当前未连接");
-    parts.push("运行时：" + (local.dshCommand || "dsh"));
+    parts.push("运行时：" + (local.dshCommand || "客户端内置 DSH"));
   } else parts.push(h.online ? "在线" : "离线");
   if (h.lastSeenAt) parts.push("最近在线 " + fmtListTime(h.lastSeenAt));
   return parts.join(" · ");
@@ -78,7 +78,7 @@ function hostMeta(h) {
 
 watch(desktopHosts, (list) => {
   for (const h of list || []) {
-    if (!drafts[h.id]) drafts[h.id] = { dshCommand: h.dshCommand || "dsh", dshEntry: h.dshEntry || "" };
+    if (!drafts[h.id]) drafts[h.id] = { dshCommand: h.dshCommand || "", dshEntry: h.dshEntry || "" };
   }
 }, { deep: true, immediate: true });
 
@@ -146,7 +146,7 @@ async function saveLocalRuntime(local) {
   if (!draft || hostBusy[local.id]) return;
   hostBusy[local.id] = true;
   try {
-    await setDesktopAiHostRuntime(local.id, { dshCommand: draft.dshCommand.trim() || "dsh", dshEntry: draft.dshEntry.trim() });
+    await setDesktopAiHostRuntime(local.id, { dshCommand: draft.dshCommand.trim(), dshEntry: draft.dshEntry.trim() });
     toast("本机 DSH 运行时设置已保存", "success");
   } catch {} finally { hostBusy[local.id] = false; }
 }
@@ -174,6 +174,7 @@ function goAdmin() {
         <p class="eyebrow">AI 工作台</p>
         <h1 class="page-title">让 AI 助手成为你的同事</h1>
         <p class="page-desc">管理员可以为每个 AI 助手设定不同人格与职责。你可以使用公司统一配置的 API Key，也可以带上自己的密钥；对话记录始终保存在服务器，登录任意设备都能继续。</p>
+        <p class="page-desc"><strong>内置 DSH，无需另装：</strong>支持发送图片让助手识别、联网搜索与读取网页，以及可调强度的深度思考。</p>
       </div>
       <div class="ai-page-actions">
         <button v-if="state.me?.role === 'admin'" class="btn btn-ghost" type="button" @click="goAdmin"><ShieldCheck :size="15" /> AI 管理后台</button>
@@ -286,7 +287,7 @@ function goAdmin() {
           <div class="ai-section-head">
             <div>
               <h2><Cpu :size="19" /> AI 工作主机</h2>
-              <p>指定由哪台设备实际运行 DSH Agent。主机离线时任务会排队等待；换一台设备登录后也可以指定其他主机继续。</p>
+              <p>指定由哪台设备实际运行 DSH Agent。服务器与 Electron 客户端都已内置 DSH 运行时，无需另外安装 Node.js 或命令行工具。主机离线时任务会排队等待；换一台设备登录后也可以指定其他主机继续。</p>
             </div>
           </div>
 
@@ -330,10 +331,10 @@ function goAdmin() {
                   <details v-if="drafts[h.id]" class="ai-host-runtime">
                     <summary>本机 DSH 运行时设置</summary>
                     <div class="form-row">
-                      <div><label class="field-label" :for="'ai-host-cmd-' + h.id">DSH 启动命令</label><input :id="'ai-host-cmd-' + h.id" v-model="drafts[h.id].dshCommand" class="input" maxlength="500" placeholder="dsh 或 node.exe 绝对路径" /></div>
+                      <div><label class="field-label" :for="'ai-host-cmd-' + h.id">DSH 启动命令（可选）</label><input :id="'ai-host-cmd-' + h.id" v-model="drafts[h.id].dshCommand" class="input" maxlength="500" placeholder="留空使用客户端内置 DSH" /></div>
                       <div><label class="field-label" :for="'ai-host-entry-' + h.id">入口脚本（可选）</label><input :id="'ai-host-entry-' + h.id" v-model="drafts[h.id].dshEntry" class="input" maxlength="500" placeholder="D:\lanlink\node_modules\@deepseek-ai\dsh\lib\bin.js" /></div>
                     </div>
-                    <p class="field-hint">默认调用 PATH 中的 dsh。如果只安装了 Node.js，也可以在上一栏填 node.exe 的绝对路径，这里填 DSH bin.js 的绝对路径。</p>
+                    <p class="field-hint">两栏都留空即使用 LANLink 客户端内置的 DSH，无需额外安装。只有需要使用其他版本或自定义运行时，才填写 node.exe 与 bin.js 的绝对路径（两栏需同时填写）。</p>
                     <button class="btn btn-ghost btn-sm" type="button" :disabled="!!hostBusy[h.id]" @click="saveLocalRuntime(localFor(h.id))"><Save :size="14" /> 保存本机运行时</button>
                   </details>
                 </template>
