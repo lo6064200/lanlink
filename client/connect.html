@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>连接服务器 · 邻语 LANLink</title>
+  <style>
+    :root { --ink:#132b24; --muted:#6d827a; --line:#dce8e3; --brand:#0e8a73; --brand-strong:#0a6b5b; --brand-soft:#e4f4ee; --danger:#c64b4b; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body { margin: 0; font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif; color: var(--ink); background: #08251f; overflow: hidden; }
+    body::before { content: ""; position: fixed; inset: 0; background: radial-gradient(circle at 12% 18%, rgba(26, 170, 137, .36), transparent 46%), radial-gradient(circle at 90% 86%, rgba(46, 128, 155, .3), transparent 45%), linear-gradient(145deg, #071e19, #0d342b 55%, #071e19); }
+    .stage { position: relative; height: 100vh; display: flex; align-items: center; justify-content: center; padding: 28px; }
+    .connect-card { display: grid; grid-template-columns: 1.04fr .96fr; width: min(1080px, 100%); min-height: 610px; max-height: calc(100vh - 56px); border-radius: 28px; overflow: hidden; background: #f6faf8; box-shadow: 0 40px 110px rgba(0, 0, 0, .4); }
+    .hero { position: relative; overflow: hidden; padding: 44px 42px 36px; display: flex; flex-direction: column; color: #effff9; background: linear-gradient(152deg, #0a382e 0%, #0c5d4e 55%, #0e8a73 100%); }
+    .hero::before { content: ""; position: absolute; width: 430px; height: 430px; right: -170px; top: -150px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, rgba(140, 246, 212, .3), rgba(140, 246, 212, 0) 68%); }
+    .hero::after { content: ""; position: absolute; width: 360px; height: 360px; left: -140px; bottom: -180px; border-radius: 50%; background: radial-gradient(circle at 50% 50%, rgba(68, 184, 217, .22), rgba(68, 184, 217, 0) 70%); }
+    .hero-inner { position: relative; z-index: 1; display: flex; flex-direction: column; height: 100%; flex: 1; }
+    .brand { display: flex; align-items: center; gap: 11px; }
+    .brand-mark { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 13px; background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .16); color: #b9f8e4; }
+    .brand-name { font-size: 19px; font-weight: 700; letter-spacing: .01em; }
+    .brand-sub { font-size: 10.5px; color: rgba(220, 255, 245, .55); letter-spacing: .18em; margin-top: 2px; }
+    .hero h1 { margin: 78px 0 16px; font-size: clamp(31px, 3.3vw, 44px); line-height: 1.24; font-weight: 750; letter-spacing: -.02em; }
+    .hero h1 em { font-style: normal; color: #83e8cd; }
+    .hero-lead { margin: 0; max-width: 390px; color: rgba(230, 255, 246, .68); font-size: 14px; line-height: 1.9; }
+    .feature-list { margin: 34px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 13px; }
+    .feature-list li { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: rgba(235, 255, 248, .8); }
+    .feature-dot { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: rgba(255, 255, 255, .1); color: #90efd6; flex: none; }
+    .hero-foot { margin-top: auto; padding-top: 30px; font-size: 10.5px; color: rgba(220, 255, 245, .4); }
+    .panel { display: flex; flex-direction: column; justify-content: center; padding: 44px 42px; min-width: 0; }
+    .eyebrow { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: .13em; color: var(--brand-strong); }
+    .eyebrow i { width: 6px; height: 6px; border-radius: 50%; background: #1eb793; }
+    .panel h2 { margin: 14px 0 8px; font-size: 25px; letter-spacing: -.02em; }
+    .panel-desc { margin: 0 0 24px; font-size: 12.5px; line-height: 1.8; color: var(--muted); }
+    label { display: block; font-size: 12px; font-weight: 650; margin-bottom: 7px; }
+    .input-row { display: flex; align-items: stretch; gap: 8px; }
+    .input-wrap { position: relative; flex: 1; min-width: 0; }
+    .input-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: #91a39d; pointer-events: none; }
+    input { width: 100%; height: 46px; padding: 0 12px 0 38px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); font-size: 13px; font-family: inherit; outline: none; transition: border-color .15s, box-shadow .15s; }
+    input::placeholder { color: #a3b3ad; }
+    input:focus { border-color: #47b39d; box-shadow: 0 0 0 3px rgba(14, 138, 115, .12); }
+    button { font-family: inherit; cursor: pointer; }
+    .connect-btn { height: 46px; padding: 0 18px; border: 0; border-radius: 12px; background: linear-gradient(135deg, #0e8a73, #0c7562); color: #fff; font-size: 13px; font-weight: 650; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; box-shadow: 0 8px 18px rgba(14, 138, 115, .22); }
+    .connect-btn:hover { filter: brightness(1.05); }
+    .connect-btn:disabled { opacity: .6; cursor: wait; }
+    .field-hint { margin: 8px 0 0; font-size: 11px; line-height: 1.65; color: var(--muted); }
+    .status-row { display: flex; align-items: center; gap: 7px; margin-top: 18px; min-height: 22px; font-size: 11.5px; color: var(--muted); }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #b5c5bf; flex: none; }
+    .status-row.ok { color: #0a7a63; } .status-row.ok .status-dot { background: #17a383; box-shadow: 0 0 0 3px rgba(23, 163, 131, .14); }
+    .status-row.busy .status-dot { background: #c79a33; animation: pulse 1s infinite; }
+    .status-row.error { color: var(--danger); } .status-row.error .status-dot { background: var(--danger); }
+    @keyframes pulse { 50% { opacity: .35; } }
+    .error-box { display: none; margin-top: 12px; padding: 10px 12px; border-radius: 11px; border: 1px solid #f0cccc; background: #fdf0f0; color: #a83d3d; font-size: 12px; line-height: 1.65; }
+    .error-box.show { display: block; }
+    .quick-local { margin-top: 15px; width: 100%; height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--line); border-radius: 11px; background: #fff; color: var(--muted); font-size: 12px; }
+    .quick-local:hover { border-color: #b8dcd2; color: var(--brand-strong); }
+    .quick-local.found { border-color: #b6e2d5; background: var(--brand-soft); color: var(--brand-strong); font-weight: 600; }
+    .quick-local:disabled { opacity: .5; cursor: wait; }
+    details { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 14px; }
+    summary { cursor: pointer; font-size: 11.5px; color: var(--muted); font-weight: 600; }
+    .help-body { margin-top: 9px; padding: 11px 12px; border-radius: 11px; background: #eef7f3; font-size: 11px; line-height: 1.8; color: #557269; }
+    .help-body code { padding: 1px 4px; border-radius: 4px; background: #dcefe7; font-family: Consolas, monospace; font-size: 10.5px; }
+    .panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 22px; font-size: 10.5px; color: #92a59e; }
+    .spin { animation: spin 1s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (max-width: 860px) { .connect-card { grid-template-columns: 1fr; max-height: none; } .hero { display: none; } .panel { padding: 34px 26px; } }
+    @media (max-height: 700px) { .hero h1 { margin-top: 40px; font-size: 31px; } .feature-list { margin-top: 20px; gap: 9px; } .panel { padding-top: 26px; padding-bottom: 26px; } details { margin-top: 14px; } }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <section class="connect-card">
+      <div class="hero">
+        <div class="hero-inner">
+          <div class="brand">
+            <div class="brand-mark">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01"/></svg>
+            </div>
+            <div><div class="brand-name">邻语 LANLink</div><div class="brand-sub">LAN MESSENGER</div></div>
+          </div>
+          <h1>连接你的<br/><em>局域网通讯站</em></h1>
+          <p class="hero-lead">不依赖云端账号，不经过第三方服务器。你和同事的消息、文件与通话，都留在自己的局域网里。</p>
+          <ul class="feature-list">
+            <li><span class="feature-dot"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>数据只保存在你选择的服务器</li>
+            <li><span class="feature-dot"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>同一局域网内即连即用，无需公网</li>
+            <li><span class="feature-dot"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>私聊、群聊、通讯录与多设备同步</li>
+          </ul>
+          <div class="hero-foot">邻语 LANLink Desktop · 本地优先的团队通讯</div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="eyebrow"><i></i> DESKTOP CLIENT</div>
+        <h2>连接服务器</h2>
+        <p class="panel-desc">输入服务器电脑上显示的局域网地址，开始和同事对话。</p>
+        <form id="connect-form" novalidate>
+          <label for="server-input">服务器地址</label>
+          <div class="input-row">
+            <div class="input-wrap">
+              <span class="input-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></span>
+              <input id="server-input" type="text" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.20:3210" aria-label="服务器地址" />
+            </div>
+            <button id="connect-btn" class="connect-btn" type="submit"><span id="btn-label">连接</span><svg id="btn-arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+          </div>
+          <p class="field-hint">例如 <b>192.168.1.20:3210</b> 或 <b>http://my-pc.local:3210</b>，通常由服务端窗口直接显示。</p>
+        </form>
+        <div id="status-row" class="status-row" role="status"><span class="status-dot"></span><span id="status-text">准备连接</span></div>
+        <div id="error-box" class="error-box" role="alert"></div>
+        <button id="quick-local" class="quick-local" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          <span id="quick-label">使用本机服务 · 127.0.0.1:3210</span>
+        </button>
+        <details>
+          <summary>没有服务器地址？查看如何找到它</summary>
+          <div class="help-body">在作为服务器的电脑上运行 <code>LANLink-Server.exe</code>。黑色窗口里会显示 <code>局域网访问 http://192.168.x.x:3210</code>，把这一串地址填入上方即可。若无法访问，请确认两台电脑在同一局域网，并在服务器电脑的 Windows 防火墙中放行 TCP 3210 端口。</div>
+        </details>
+        <div class="panel-foot"><span>数据仅保存在你选择的服务器</span><span id="version"></span></div>
+      </div>
+    </section>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const input = $("server-input");
+    const btn = $("connect-btn");
+    const quick = $("quick-local");
+    const errBox = $("error-box");
+    const statusRow = $("status-row");
+    const statusText = $("status-text");
+    let state = null;
+    let busy = false;
+
+    function setStatus(text, kind) {
+      statusText.textContent = text;
+      statusRow.className = "status-row" + (kind ? " " + kind : "");
+    }
+    function setError(message) {
+      if (message) { errBox.textContent = message; errBox.classList.add("show"); }
+      else { errBox.textContent = ""; errBox.classList.remove("show"); }
+    }
+    function setBusy(value) {
+      busy = value;
+      btn.disabled = value;
+      quick.disabled = value;
+      $("btn-label").textContent = value ? "连接中…" : "连接";
+      $("btn-arrow").style.display = value ? "none" : "";
+    }
+
+    async function doConnect(raw) {
+      if (busy) return;
+      const value = String(raw || "").trim();
+      if (!value) { setError("请输入服务器地址，例如 http://192.168.1.20:3210"); input.focus(); return; }
+      setError(""); setBusy(true); setStatus("正在连接服务器…", "busy");
+      let result;
+      try { result = await window.lanlinkDesktop.connect(value); }
+      catch (e) { result = { ok: false, error: "连接时发生错误，请重试" }; }
+      if (!result || !result.ok) {
+        setError((result && result.error) || "无法连接到服务器");
+        setStatus("连接失败", "error");
+        setBusy(false);
+        return;
+      }
+      setStatus(result.restarting ? "连接成功，正在启用语音、视频与桌面通知…" : "连接成功，正在进入…", "ok");
+    }
+
+    $("connect-form").addEventListener("submit", (e) => { e.preventDefault(); doConnect(input.value); });
+    input.addEventListener("input", () => setError(""));
+    quick.addEventListener("click", () => { input.value = state ? state.defaultServer : "http://127.0.0.1:3210"; doConnect(input.value); });
+
+    (async function init() {
+      try {
+        state = await window.lanlinkDesktop.getConnectState();
+        $("version").textContent = state.appVersion ? "v" + state.appVersion : "";
+        if (state.savedServer) input.value = state.savedServer;
+        if (state.pendingError) setError(state.pendingError);
+        const local = await window.lanlinkDesktop.probeServer(state.defaultServer);
+        if (local && local.ok) {
+          quick.classList.add("found");
+          $("quick-label").textContent = "已发现本机服务器 · " + state.defaultServer.replace(/^https?:\/\//, "") + " · 点击连接";
+        }
+        if (state.savedServer && !state.pendingError) {
+          setStatus("正在检查上次连接的服务器…", "busy");
+          const probe = await window.lanlinkDesktop.probeServer(state.savedServer);
+          if (probe && probe.ok) { await doConnect(state.savedServer); return; }
+          setError((probe && probe.error) || "上次连接的服务器暂时不可用");
+          setStatus("未连接", "error");
+        }
+        input.focus();
+        input.select();
+      } catch (e) {
+        setStatus("初始化失败", "error");
+        setError("无法读取客户端设置，请重启客户端后再试");
+      }
+    })();
+  </script>
+</body>
+</html>

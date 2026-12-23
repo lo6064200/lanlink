@@ -1,0 +1,37 @@
+# dependencies
+node_modules/
+.cache/
+.tools/
+
+# build and packaging artifacts (downloaded from GitHub Releases)
+build-out/
+release/
+web/dist/
+server/src/embedded-web.mjs
+
+# local runtime data, databases and uploads
+lanlink-data/
+/data/
+/uploads/
+*.db
+*.db-wal
+*.db-shm
+
+# local environment and secrets
+.env
+.env.*
+!.env.example
+
+# logs and temporary files
+*.log
+debug.log
+tmp/
+.tmp/
+*.tsbuildinfo
+
+# editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp

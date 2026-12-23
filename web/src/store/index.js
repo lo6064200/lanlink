@@ -1,0 +1,735 @@
+import { reactive, shallowRef } from "vue";
+import { api, setToken, getToken } from "../utils/http.js";
+import { playPing, showDesktopNotification, unlockAudio } from "../utils/notify.js";
+import { sortConversations, msgPreview, conversationPreview, fmtClock } from "../utils/format.js";
+
+export const state = reactive({
+  token: getToken(),
+  me: null,
+  config: { siteName: "邻语 LANLink", mode: "enterprise", allowRegistration: false, allowUserCreateGroup: true, friendOnlyGroupMembers: false, maxUploadMb: 50, version: "" },
+  booted: false,
+  bootError: "",
+  loginBusy: false,
+  loginError: "",
+  loginNotice: "",
+  conversations: [],
+  activeId: null,
+  activeDetail: null,
+  members: [],
+  messages: [],
+  hasMoreBefore: false,
+  hasMoreAfter: false,
+  loadingConversation: false,
+  loadingOlder: false,
+  users: [],
+  departments: [],
+  friends: { friends: [], incoming: [], outgoing: [] },
+  tab: "chats",
+  online: {},
+  wsStatus: "offline",
+  admin: { loaded: false, sub: "overview", settings: null, groups: [], loading: false },
+  ui: { profileOpen: false, profileTab: "profile", newChatOpen: false, newChatMode: "direct", userCard: null, groupInfoOpen: false, mobileChat: false, lightbox: null, filePreview: null, highlightId: null, replyTo: null },
+  toasts: [],
+  isNearBottom: true,
+  forceLogout: "",
+  call: null,
+});
+
+export const localStream = shallowRef(null);
+export const remoteStream = shallowRef(null);
+
+let ws = null;
+let reconnectTimer = null;
+let pingTimer = null;
+let reconnectAttempts = 0;
+let helloCount = 0;
+let activeSeq = 0;
+let toastSeq = 0;
+let readTimer = null;
+let pc = null;
+let pendingIce = [];
+
+export function toast(message, type = "info", duration = 3600) {
+  const id = ++toastSeq;
+  state.toasts.push({ id, message, type });
+  setTimeout(() => dismissToast(id), duration);
+}
+export function dismissToast(id) {
+  const i = state.toasts.findIndex((t) => t.id === id);
+  if (i >= 0) state.toasts.splice(i, 1);
+}
+export function isOnline(userId) { return !!state.online[userId]; }
+export function userById(id) { return state.users.find((u) => u.id === id) || null; }
+
+function applyPresence(userId, online, lastSeenAt) {
+  if (online) state.online[userId] = true; else delete state.online[userId];
+  const u = state.users.find((x) => x.id === userId);
+  if (u) { u.online = !!online; if (lastSeenAt) u.lastSeenAt = lastSeenAt; }
+  for (const c of state.conversations) {
+    if (c.peer && c.peer.id === userId) { c.peer.online = !!online; if (lastSeenAt) c.peer.lastSeenAt = lastSeenAt; }
+  }
+  if (state.activeDetail && state.activeDetail.peer && state.activeDetail.peer.id === userId) {
+    state.activeDetail.peer.online = !!online; if (lastSeenAt) state.activeDetail.peer.lastSeenAt = lastSeenAt;
+  }
+}
+function setOnlineFromHello(ids) {
+  for (const key of Object.keys(state.online)) delete state.online[key];
+  for (const id of ids || []) state.online[id] = true;
+}
+
+export async function loadConversations() {
+  const res = await api("/api/conversations");
+  state.conversations = res.conversations;
+  sortConversations(state.conversations);
+}
+export async function loadDirectory() {
+  const org = await api("/api/org");
+  state.departments = org.departments || [];
+  state.users = org.users || [];
+  for (const u of state.users) { if (u.online) state.online[u.id] = true; }
+}
+export async function loadFriends() {
+  state.friends = await api("/api/friends");
+}
+export async function refreshMe() {
+  try { const res = await api("/api/me"); state.me = res.user; return res.user; }
+  catch (err) { if (err.status === 401 || err.status === 403) handleForceLogout(err.message || "登录状态已失效"); throw err; }
+}
+export async function loadAdmin() {
+  if (!state.me || state.me.role !== "admin") return;
+  state.admin.loading = true;
+  try {
+    const [settings, groups] = await Promise.all([api("/api/admin/settings"), api("/api/admin/groups")]);
+    state.admin.settings = settings;
+    state.admin.groups = groups.groups || [];
+    state.admin.loaded = true;
+  } catch (err) { toast(err.message || "加载管理后台失败", "error"); }
+  finally { state.admin.loading = false; }
+}
+export function selectTab(tab) {
+  state.tab = tab;
+  state.ui.mobileChat = false;
+  if (tab === "admin") loadAdmin();
+}
+
+export async function openConversation(id) {
+  if (!id) return;
+  state.tab = "chats";
+  state.ui.mobileChat = true;
+  if (state.activeId === id && state.activeDetail && !state.loadingConversation) return;
+  const seq = ++activeSeq;
+  state.activeId = id;
+  state.activeDetail = null;
+  state.members = [];
+  state.messages = [];
+  state.hasMoreBefore = false; state.hasMoreAfter = false;
+  state.loadingConversation = true;
+  state.isNearBottom = true;
+  state.ui.groupInfoOpen = false;
+  try {
+    const [detail, msgs] = await Promise.all([
+      api("/api/conversations/" + id),
+      api("/api/conversations/" + id + "/messages?limit=50"),
+    ]);
+    if (seq !== activeSeq) return;
+    state.activeDetail = detail.conversation;
+    state.members = detail.members;
+    state.messages = msgs.messages;
+    state.hasMoreBefore = !!msgs.hasMoreBefore;
+    state.hasMoreAfter = !!msgs.hasMoreAfter;
+    const conv = state.conversations.find((c) => c.id === id);
+    if (conv) { conv.unread = 0; upsertConversation(detail.conversation); }
+    await markRead(id);
+  } catch (err) {
+    if (seq === activeSeq) {
+      state.activeId = null; state.activeDetail = null; state.messages = []; state.members = [];
+      toast(err.message || "无法打开会话", "error");
+    }
+  } finally { if (seq === activeSeq) state.loadingConversation = false; }
+}
+export function closeMobileChat() { state.ui.mobileChat = false; }
+
+export function upsertConversation(conv) {
+  if (!conv) return;
+  const idx = state.conversations.findIndex((c) => c.id === conv.id);
+  if (idx >= 0) state.conversations[idx] = conv; else state.conversations.push(conv);
+  sortConversations(state.conversations);
+}
+export async function refreshConversation(convId) {
+  if (!convId) return;
+  try {
+    const detail = await api("/api/conversations/" + convId);
+    upsertConversation(detail.conversation);
+    if (state.activeId === convId) {
+      state.activeDetail = detail.conversation;
+      state.members = detail.members;
+      recomputeReadCounts();
+    }
+  } catch (err) {
+    if (err.status === 403 || err.status === 404) {
+      state.conversations = state.conversations.filter((c) => c.id !== convId);
+      if (state.activeId === convId) { state.activeId = null; state.activeDetail = null; state.messages = []; state.members = []; state.ui.mobileChat = false; }
+    }
+  }
+}
+function recomputeReadCounts() {
+  if (!state.members.length) return;
+  for (const msg of state.messages) {
+    if (msg.senderId == null) { msg.readCount = 0; continue; }
+    let count = 0;
+    for (const m of state.members) if (m.id !== msg.senderId && (m.lastReadId || 0) >= msg.id) count++;
+    msg.readCount = count;
+  }
+}
+function upsertMessage(message) {
+  if (!message || state.activeId !== message.conversationId) return false;
+  const idx = state.messages.findIndex((m) => m.id === message.id);
+  if (idx >= 0) { state.messages[idx] = message; return false; }
+  const last = state.messages[state.messages.length - 1];
+  if (last && message.id < last.id) { state.messages.push(message); state.messages.sort((a, b) => a.id - b.id); }
+  else state.messages.push(message);
+  return true;
+}
+function applyMessageToConversation(message) {
+  const conv = state.conversations.find((c) => c.id === message.conversationId);
+  if (!conv) { loadConversations().catch(() => {}); return; }
+  if (!conv.lastMessage || message.id >= conv.lastMessage.id) {
+    conv.lastMessage = message;
+    conv.lastActivityAt = message.createdAt;
+    conv.updatedAt = message.createdAt;
+  }
+  if (message.senderId === state.me?.id) conv.lastReadId = Math.max(conv.lastReadId || 0, message.id);
+  sortConversations(state.conversations);
+}
+function scheduleMarkRead(convId) {
+  if (readTimer) clearTimeout(readTimer);
+  readTimer = setTimeout(() => { readTimer = null; markRead(convId); }, 80);
+}
+export async function markRead(convId = state.activeId) {
+  if (!convId || !state.token) return;
+  try {
+    const res = await api("/api/conversations/" + convId + "/read", { method: "POST" });
+    const conv = state.conversations.find((c) => c.id === convId);
+    if (conv) { conv.unread = 0; conv.lastReadId = Math.max(conv.lastReadId || 0, res.lastReadId); }
+    if (state.activeId === convId) {
+      const me = state.members.find((m) => m.id === state.me.id);
+      if (me) me.lastReadId = Math.max(me.lastReadId || 0, res.lastReadId);
+    }
+  } catch {}
+}
+export function setNearBottom(value) {
+  state.isNearBottom = value;
+  if (value && state.activeId) {
+    const conv = state.conversations.find((c) => c.id === state.activeId);
+    if (conv && conv.unread > 0) markRead(state.activeId);
+  }
+}
+
+export async function loadOlderMessages() {
+  if (state.loadingOlder || !state.hasMoreBefore || !state.activeId || !state.messages.length) return null;
+  state.loadingOlder = true;
+  const convId = state.activeId; const first = state.messages[0];
+  try {
+    const res = await api("/api/conversations/" + convId + "/messages?before=" + first.id + "&limit=50");
+    if (state.activeId !== convId) return null;
+    state.messages = res.messages.concat(state.messages);
+    state.hasMoreBefore = !!res.hasMoreBefore;
+    return { count: res.messages.length };
+  } catch (err) { toast(err.message || "加载历史消息失败", "error"); return null; }
+  finally { state.loadingOlder = false; }
+}
+export async function loadAround(messageId) {
+  const convId = state.activeId; if (!convId) return null;
+  try {
+    const res = await api("/api/conversations/" + convId + "/messages?around=" + messageId + "&limit=60");
+    if (state.activeId !== convId) return null;
+    state.messages = res.messages;
+    state.hasMoreBefore = !!res.hasMoreBefore; state.hasMoreAfter = !!res.hasMoreAfter;
+    return res;
+  } catch (err) { toast(err.message || "加载消息失败", "error"); return null; }
+}
+export async function loadLatestMessages() {
+  const convId = state.activeId; if (!convId) return null;
+  try {
+    const res = await api("/api/conversations/" + convId + "/messages?limit=50");
+    if (state.activeId !== convId) return null;
+    state.messages = res.messages;
+    state.hasMoreBefore = !!res.hasMoreBefore;
+    state.hasMoreAfter = !!res.hasMoreAfter;
+    state.isNearBottom = true;
+    await markRead(convId);
+    return res;
+  } catch (err) { toast(err.message || "加载最新消息失败", "error"); return null; }
+}
+
+export async function searchMessages(query) {
+  if (!state.activeId) return [];
+  const res = await api("/api/conversations/" + state.activeId + "/messages?search=" + encodeURIComponent(query));
+  return res.messages || [];
+}
+export async function sendMessage(payload) {
+  if (!state.activeId) throw new Error("没有活动会话");
+  const res = await api("/api/conversations/" + state.activeId + "/messages", { method: "POST", json: payload });
+  const message = res.message;
+  state.isNearBottom = true;
+  upsertMessage(message);
+  applyMessageToConversation(message);
+  const conv = state.conversations.find((c) => c.id === message.conversationId);
+  if (conv) { conv.unread = 0; conv.lastReadId = Math.max(conv.lastReadId || 0, message.id); }
+  return message;
+}
+export async function revokeMessage(messageId) {
+  const res = await api("/api/messages/" + messageId + "/revoke", { method: "POST" });
+  upsertMessage(res.message);
+  const conv = state.conversations.find((c) => c.id === res.message.conversationId);
+  if (conv && conv.lastMessage && conv.lastMessage.id === res.message.id) conv.lastMessage = res.message;
+  return res.message;
+}
+
+export async function updateConversation(convId, patch) {
+  const res = await api("/api/conversations/" + convId, { method: "PUT", json: patch });
+  upsertConversation(res.conversation);
+  if (state.activeId === convId) { state.activeDetail = res.conversation; await refreshConversation(convId); }
+  return res.conversation;
+}
+export async function inviteMembers(convId, userIds) {
+  const res = await api("/api/conversations/" + convId + "/members", { method: "POST", json: { userIds } });
+  await refreshConversation(convId);
+  return res;
+}
+export async function removeMember(convId, userId) {
+  await api("/api/conversations/" + convId + "/members/" + userId, { method: "DELETE" });
+  if (userId === state.me.id) {
+    state.conversations = state.conversations.filter((c) => c.id !== convId);
+    if (state.activeId === convId) { state.activeId = null; state.activeDetail = null; state.messages = []; state.members = []; state.ui.groupInfoOpen = false; state.ui.mobileChat = false; }
+  } else await refreshConversation(convId);
+}
+export async function setMemberRole(convId, userId, role) {
+  await api("/api/conversations/" + convId + "/members/" + userId + "/role", { method: "PUT", json: { role } });
+  await refreshConversation(convId);
+}
+export async function muteMember(convId, userId, minutes) {
+  await api("/api/conversations/" + convId + "/members/" + userId + "/mute", { method: "PUT", json: { minutes } });
+  await refreshConversation(convId);
+}
+export async function disbandGroup(convId) {
+  await api("/api/conversations/" + convId, { method: "DELETE" });
+  state.conversations = state.conversations.filter((c) => c.id !== convId);
+  if (state.activeId === convId) { state.activeId = null; state.activeDetail = null; state.messages = []; state.members = []; state.ui.groupInfoOpen = false; state.ui.mobileChat = false; }
+}
+export async function setConversationSettings(convId, patch) {
+  const res = await api("/api/conversations/" + convId + "/settings", { method: "PUT", json: patch });
+  upsertConversation(res.conversation);
+  return res.conversation;
+}
+export async function startDirect(userId) {
+  try {
+    const res = await api("/api/conversations/direct", { method: "POST", json: { userId } });
+    upsertConversation(res.conversation);
+    state.ui.newChatOpen = false; state.ui.userCard = null;
+    await openConversation(res.conversation.id);
+    return res.conversation;
+  } catch (err) { toast(err.message || "无法发起私聊", "error"); return null; }
+}
+export async function createGroup(name, memberIds) {
+  const res = await api("/api/conversations/group", { method: "POST", json: { name, memberIds } });
+  upsertConversation(res.conversation);
+  state.ui.newChatOpen = false;
+  await openConversation(res.conversation.id);
+  return res.conversation;
+}
+
+export async function updateMe(profile) {
+  const res = await api("/api/me", { method: "PUT", json: profile });
+  state.me = res.user; return res.user;
+}
+export async function updatePreferences(pref) {
+  const res = await api("/api/me/preferences", { method: "PUT", json: pref });
+  state.me = res.user; return res.user;
+}
+export async function changePassword(oldPassword, newPassword) {
+  await api("/api/me/password", { method: "PUT", json: { oldPassword, newPassword } });
+  if (state.me) state.me.mustChangePassword = false;
+}
+export async function sendFriendRequest(userId) {
+  try { const res = await api("/api/friends/requests", { method: "POST", json: { userId } }); toast(res.status === "accepted" ? "已添加为好友" : "好友申请已发送", "success"); await loadFriends(); return res; }
+  catch (err) { toast(err.message || "发送好友申请失败", "error"); throw err; }
+}
+export async function acceptFriendRequest(id) { try { await api("/api/friends/requests/" + id + "/accept", { method: "POST" }); toast("已同意好友申请", "success"); await loadFriends(); } catch (err) { toast(err.message, "error"); } }
+export async function rejectFriendRequest(id) { try { await api("/api/friends/requests/" + id + "/reject", { method: "POST" }); await loadFriends(); } catch (err) { toast(err.message, "error"); } }
+export async function removeFriend(userId) { try { await api("/api/friends/" + userId, { method: "DELETE" }); toast("已删除好友", "success"); await loadFriends(); } catch (err) { toast(err.message, "error"); } }
+
+export async function saveAdminSettings(patch) {
+  const res = await api("/api/admin/settings", { method: "PUT", json: patch });
+  state.admin.settings = res;
+  applyPublicSettings(res);
+  return res;
+}
+function applyPublicSettings(s) {
+  if (!s) return;
+  for (const key of ["siteName", "mode", "allowRegistration", "allowUserCreateGroup", "friendOnlyGroupMembers", "maxUploadMb"]) if (s[key] !== undefined) state.config[key] = s[key];
+}
+export function openProfile(tab = "profile") { state.ui.profileTab = tab; state.ui.profileOpen = true; }
+export function closeProfile() { state.ui.profileOpen = false; }
+export function openNewChat(mode = "direct") { state.ui.newChatMode = mode; state.ui.newChatOpen = true; }
+export function closeNewChat() { state.ui.newChatOpen = false; }
+export function openUserCard(user) { state.ui.userCard = user; }
+export function closeUserCard() { state.ui.userCard = null; }
+
+export async function login(username, password, deviceName) {
+  state.loginBusy = true; state.loginError = "";
+  try {
+    const res = await api("/api/auth/login", { method: "POST", token: "", json: { username, password, deviceName } });
+    setToken(res.token); state.token = res.token; state.me = res.user; state.loginNotice = ""; state.forceLogout = "";
+    await afterLogin();
+    unlockAudio();
+  } catch (err) { state.loginError = err.message || "登录失败"; }
+  finally { state.loginBusy = false; }
+}
+export async function register(form) {
+  state.loginBusy = true; state.loginError = "";
+  try {
+    const res = await api("/api/auth/register", { method: "POST", token: "", json: form });
+    setToken(res.token); state.token = res.token; state.me = res.user; state.loginNotice = "";
+    await afterLogin();
+    unlockAudio();
+    toast("欢迎加入 " + state.config.siteName, "success");
+  } catch (err) { state.loginError = err.message || "注册失败"; }
+  finally { state.loginBusy = false; }
+}
+async function afterLogin() {
+  helloCount = 0; reconnectAttempts = 0;
+  state.tab = "chats"; state.ui.mobileChat = false;
+  await Promise.all([loadConversations(), loadDirectory(), loadFriends()]);
+  connectWS();
+}
+export function clearSessionState() {
+  if (state.call) endCallLocal();
+  state.me = null; state.conversations = []; state.activeId = null; state.activeDetail = null; state.messages = []; state.members = [];
+  state.hasMoreBefore = false; state.hasMoreAfter = false; state.loadingConversation = false; state.loadingOlder = false;
+  state.users = []; state.departments = []; state.friends = { friends: [], incoming: [], outgoing: [] };
+  state.tab = "chats"; state.online = {}; state.admin = { loaded: false, sub: "overview", settings: null, groups: [], loading: false };
+  state.ui.profileOpen = false; state.ui.newChatOpen = false; state.ui.userCard = null; state.ui.groupInfoOpen = false; state.ui.mobileChat = false;
+  state.isNearBottom = true; state.wsStatus = "offline";
+  helloCount = 0; activeSeq++;
+}
+export async function logout() {
+  try { await api("/api/auth/logout", { method: "POST" }); } catch {}
+  disconnectWS(); setToken(""); state.token = ""; clearSessionState(); state.loginNotice = "已安全退出登录"; state.forceLogout = "";
+}
+export async function logoutAll() {
+  try { await api("/api/auth/logout-all", { method: "POST" }); } catch {}
+  disconnectWS(); setToken(""); state.token = ""; clearSessionState(); state.loginNotice = "已退出所有设备"; state.forceLogout = "";
+}
+export async function logoutOthers() {
+  await api("/api/auth/logout-others", { method: "POST" });
+  toast("已退出其他设备的登录", "success");
+}
+export async function boot() {
+  state.booted = false; state.bootError = "";
+  try {
+    state.config = { ...state.config, ...(await api("/api/public/config", { token: "" })) };
+    if (state.token) {
+      try { const me = await api("/api/me"); state.me = me.user; await afterLogin(); }
+      catch (err) {
+        if (err.status === 401 || err.status === 403) { setToken(""); state.token = ""; state.me = null; state.loginNotice = err.status === 403 ? (err.message || "账号已被封禁") : "登录已失效，请重新登录"; }
+        else { state.bootError = err.message || "无法连接服务器"; }
+      }
+    }
+  } catch (err) { state.bootError = err.message || "无法连接服务器"; }
+  state.booted = true;
+}
+export function handleForceLogout(message) {
+  disconnectWS(); setToken(""); state.token = ""; clearSessionState(); state.loginNotice = message || "登录状态已失效，请重新登录"; state.forceLogout = message || ""; state.booted = true;
+}
+
+// ---------- WebSocket ----------
+function wsSend(obj) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; } return false; }
+function startPing() { stopPing(); pingTimer = setInterval(() => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "ping" })); }, 25000); }
+function stopPing() { if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } }
+function disconnectWS() {
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  stopPing(); const socket = ws; ws = null; state.wsStatus = "offline"; helloCount = 0; reconnectAttempts = 0;
+  if (socket) { try { socket.onclose = null; socket.onmessage = null; socket.onerror = null; socket.onopen = null; socket.close(); } catch {} }
+}
+export function connectWS() {
+  if (!state.token) return;
+  if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+  state.wsStatus = "connecting";
+  let socket;
+  try { socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?token=" + encodeURIComponent(state.token)); }
+  catch { scheduleReconnect(); return; }
+  ws = socket;
+  socket.onopen = () => { if (ws !== socket) return; state.wsStatus = "connected"; reconnectAttempts = 0; startPing(); };
+  socket.onmessage = (ev) => { let msg; try { msg = JSON.parse(ev.data); } catch { return; } if (ws === socket) handleWsMessage(msg); };
+  socket.onerror = () => {};
+  socket.onclose = () => {
+    if (ws !== socket) return; ws = null; stopPing();
+    if (state.call) { toast("连接已断开，通话已结束", "error"); endCallLocal(); }
+    if (state.token) { state.wsStatus = "reconnecting"; scheduleReconnect(); } else state.wsStatus = "offline";
+  };
+}
+function scheduleReconnect() {
+  if (reconnectTimer || !state.token) return;
+  const delay = Math.min(8000, Math.round(900 * Math.pow(1.6, reconnectAttempts)));
+  reconnectAttempts++;
+  reconnectTimer = setTimeout(async () => {
+    reconnectTimer = null; if (!state.token) return;
+    if (state.me) { try { await api("/api/me"); } catch (err) { if (err.status === 401 || err.status === 403) { handleForceLogout(err.message || "登录状态已失效"); return; } } }
+    connectWS();
+  }, delay);
+}
+async function resyncAfterReconnect() {
+  try {
+    const cfg = await api("/api/public/config", { token: "" }); state.config = { ...state.config, ...cfg };
+    await loadConversations();
+    if (state.activeId) {
+      const detail = await api("/api/conversations/" + state.activeId);
+      if (state.activeId === detail.conversation.id) { state.activeDetail = detail.conversation; state.members = detail.members; upsertConversation(detail.conversation); recomputeReadCounts(); }
+      const msgs = await api("/api/conversations/" + state.activeId + "/messages?limit=50");
+      state.messages = msgs.messages; state.hasMoreBefore = !!msgs.hasMoreBefore; state.hasMoreAfter = false;
+    }
+    await loadDirectory(); await loadFriends();
+    if (state.me.role === "admin" && state.admin.loaded) loadAdmin();
+  } catch {}
+}
+function handleWsMessage(msg) {
+  switch (msg.type) {
+    case "hello": {
+      setOnlineFromHello(msg.onlineUserIds);
+      state.wsStatus = "connected";
+      if (helloCount > 0) { toast("已重新连接服务器", "success"); resyncAfterReconnect(); }
+      helloCount++;
+      break;
+    }
+    case "pong": break;
+    case "presence:update": applyPresence(msg.userId, msg.online, msg.lastSeenAt); break;
+    case "message:new": handleMessageNew(msg.message); break;
+    case "message:update": {
+      upsertMessage(msg.message);
+      const conv = state.conversations.find((c) => c.id === msg.message.conversationId);
+      if (conv && conv.lastMessage && conv.lastMessage.id === msg.message.id) conv.lastMessage = msg.message;
+      break;
+    }
+    case "conversation:read": {
+      const conv = state.conversations.find((c) => c.id === msg.conversationId);
+      if (conv && msg.userId === state.me?.id) { conv.unread = 0; conv.lastReadId = Math.max(conv.lastReadId || 0, msg.lastReadId || 0); }
+      if (state.activeId === msg.conversationId) {
+        const m = state.members.find((x) => x.id === msg.userId);
+        if (m) m.lastReadId = Math.max(m.lastReadId || 0, msg.lastReadId || 0);
+        recomputeReadCounts();
+      }
+      break;
+    }
+    case "conversation:update": refreshConversation(msg.conversationId); break;
+    case "conversation:new": loadConversations().catch(() => {}); break;
+    case "conversation:deleted": {
+      const conv = state.conversations.find((c) => c.id === msg.conversationId);
+      const name = conv ? conv.name : "群聊";
+      state.conversations = state.conversations.filter((c) => c.id !== msg.conversationId);
+      if (state.activeId === msg.conversationId) { state.activeId = null; state.activeDetail = null; state.messages = []; state.members = []; state.ui.groupInfoOpen = false; state.ui.mobileChat = false; }
+      if (msg.reason === "disbanded") toast("群聊「" + name + "」已被解散", "info");
+      else if (msg.reason === "removed") toast("你已被移出群聊「" + name + "」", "info");
+      else toast("已退出群聊「" + name + "」", "info");
+      break;
+    }
+    case "friend:update": loadFriends().catch(() => {}); break;
+    case "directory:update": {
+      Promise.all([loadDirectory(), loadFriends()]).then(() => { if (state.activeId) refreshConversation(state.activeId); if (state.me) refreshMe().catch(() => {}); }).catch(() => {});
+      break;
+    }
+    case "user:update": applyUserUpdate(msg.user); break;
+    case "settings:update": applyPublicSettings(msg.settings); if (state.admin.settings) Object.assign(state.admin.settings, msg.settings); break;
+    case "session:revoked": {
+      const text = msg.reason === "banned" ? "账号已被封禁，请联系管理员" : "登录状态已失效，请重新登录";
+      handleForceLogout(text); break;
+    }
+    default:
+      if (String(msg.type || "").startsWith("call:")) handleCallSignal(msg);
+  }
+}
+function handleMessageNew(message) {
+  if (!message) return;
+  const myId = state.me?.id;
+  const isRealOther = message.senderId != null && message.senderId !== myId;
+  const conv = state.conversations.find((c) => c.id === message.conversationId);
+  const isActive = state.activeId === message.conversationId;
+  const before = conv && conv.lastMessage ? conv.lastMessage.id : 0;
+  const activeVisible = isActive && document.visibilityState === "visible";
+  upsertMessage(message);
+  applyMessageToConversation(message);
+  if (!conv) return;
+  if (isRealOther && !(activeVisible && state.isNearBottom)) conv.unread = (conv.unread || 0) + 1;
+  else if (isRealOther && activeVisible && state.isNearBottom) conv.unread = 0;
+  if (isRealOther && message.id > before) {
+    if (!conv.muted && state.me?.notifySound) playPing();
+    if (state.me?.notifyDesktop && (!activeVisible || !document.hasFocus())) {
+      const title = conv.type === "group" ? conv.name : (message.sender ? message.sender.nickname : "新消息");
+      const mention = conv.type === "group" && Array.isArray(message.mentions) && message.mentions.includes(myId);
+      const body = (mention ? "[有人@你] " : "") + (message.sender ? message.sender.nickname + "：" : "") + msgPreview(message);
+      showDesktopNotification(title, body.slice(0, 180), () => { openConversation(conv.id); });
+    }
+  }
+  if (isRealOther && activeVisible && state.isNearBottom) scheduleMarkRead(conv.id);
+}
+function applyUserUpdate(user) {
+  if (!user) return;
+  state.users = state.users.map((u) => u.id === user.id ? { ...u, ...user } : u);
+  if (state.me && user.id === state.me.id) Object.assign(state.me, user);
+  for (const c of state.conversations) {
+    if (c.peer && c.peer.id === user.id) Object.assign(c.peer, user);
+    if (c.lastMessage && c.lastMessage.sender && c.lastMessage.sender.id === user.id) Object.assign(c.lastMessage.sender, user);
+  }
+  if (state.activeDetail && state.activeDetail.peer && state.activeDetail.peer.id === user.id) Object.assign(state.activeDetail.peer, user);
+  for (const m of state.members) if (m.id === user.id) { for (const k of ["username", "nickname", "avatar", "signature", "title", "departmentId", "departmentName", "banned"]) if (user[k] !== undefined) m[k] = user[k]; }
+  for (const m of state.messages) if (m.sender && m.sender.id === user.id) Object.assign(m.sender, user);
+  for (const list of [state.friends.friends]) for (const f of list) if (f.id === user.id) Object.assign(f, user);
+}
+
+// ---------- WebRTC calls ----------
+function mediaErrorMessage(err) {
+  const name = err && err.name;
+  if (name === "NotAllowedError" || name === "SecurityError") return "未获得麦克风/摄像头权限，请在系统或浏览器设置中允许";
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") return "未找到可用的麦克风或摄像头";
+  if (name === "NotReadableError") return "麦克风或摄像头正被其他程序占用";
+  return (err && err.message) || "无法打开麦克风或摄像头";
+}
+async function getCallMedia(mode) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("当前环境不支持音视频采集，请使用桌面客户端或通过 localhost 访问");
+  const constraints = { audio: { echoCancellation: true, noiseSuppression: true }, video: mode === "video" ? { width: { ideal: 1280 }, height: { ideal: 720 } } : false };
+  return await navigator.mediaDevices.getUserMedia(constraints);
+}
+function createPC(callId) {
+  const conn = new RTCPeerConnection({ iceServers: [] });
+  pc = conn;
+  if (localStream.value) for (const track of localStream.value.getTracks()) conn.addTrack(track, localStream.value);
+  conn.onicecandidate = (ev) => { if (ev.candidate && state.call && state.call.callId === callId) wsSend({ type: "call:ice", callId, candidate: ev.candidate.toJSON ? ev.candidate.toJSON() : ev.candidate }); };
+  conn.ontrack = (ev) => {
+    if (ev.streams && ev.streams[0]) remoteStream.value = ev.streams[0];
+    else { let stream = remoteStream.value; if (!stream) { stream = new MediaStream(); remoteStream.value = stream; } stream.addTrack(ev.track); }
+  };
+  conn.onconnectionstatechange = () => {
+    if (pc !== conn || !state.call || state.call.callId !== callId) return;
+    if (conn.connectionState === "connected") { state.call.status = "connected"; if (!state.call.startedAt) state.call.startedAt = Date.now(); }
+    else if (conn.connectionState === "failed") { toast("通话连接失败", "error"); hangupCall(); }
+  };
+  return conn;
+}
+export async function beginCall(peerId, mode) {
+  if (state.call) { toast("当前已有通话正在进行", "info"); return; }
+  if (state.wsStatus !== "connected") { toast("网络连接已断开，无法发起通话", "error"); return; }
+  const conv = state.conversations.find((c) => c.type === "direct" && c.peer && c.peer.id === peerId);
+  const peer = (conv && conv.peer) || userById(peerId);
+  if (!peer) { toast("找不到对方用户", "error"); return; }
+  if (!isOnline(peerId)) { toast("对方当前不在线，无法发起通话", "info"); return; }
+  let stream;
+  try { stream = await getCallMedia(mode); } catch (err) { toast(mediaErrorMessage(err), "error"); return; }
+  if (state.call) { for (const t of stream.getTracks()) t.stop(); return; }
+  localStream.value = stream; remoteStream.value = null; pendingIce = [];
+  const callId = "call-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 9);
+  state.call = { callId, direction: "outgoing", mode, peer: { id: peer.id, nickname: peer.nickname, avatar: peer.avatar || "" }, status: "outgoing", muted: false, cameraOn: mode === "video", startedAt: null };
+  createPC(callId);
+  if (!wsSend({ type: "call:invite", callId, toUserId: peerId, mode })) { toast("连接已断开，无法发起通话", "error"); endCallLocal(); }
+}
+export async function acceptCall() {
+  const call = state.call;
+  if (!call || call.direction !== "incoming" || call.status !== "incoming") return;
+  let stream;
+  try { stream = await getCallMedia(call.mode); } catch (err) { toast(mediaErrorMessage(err), "error"); wsSend({ type: "call:decline", callId: call.callId }); endCallLocal(); return; }
+  if (state.call !== call) { for (const t of stream.getTracks()) t.stop(); return; }
+  localStream.value = stream; remoteStream.value = null; pendingIce = [];
+  call.status = "connecting"; call.cameraOn = call.mode === "video";
+  createPC(call.callId);
+  wsSend({ type: "call:accept", callId: call.callId });
+}
+export function declineCall() {
+  const call = state.call; if (!call) return;
+  wsSend({ type: "call:decline", callId: call.callId });
+  endCallLocal();
+}
+export function hangupCall() {
+  const call = state.call; if (!call) return;
+  if (call.direction === "incoming" && call.status === "incoming") wsSend({ type: "call:decline", callId: call.callId });
+  else wsSend({ type: "call:end", callId: call.callId, reason: "hangup" });
+  endCallLocal();
+}
+export function endCallLocal() {
+  if (pc) { const conn = pc; pc = null; conn.onicecandidate = null; conn.ontrack = null; conn.onconnectionstatechange = null; try { conn.close(); } catch {} }
+  if (localStream.value) { for (const t of localStream.value.getTracks()) { try { t.stop(); } catch {} } }
+  localStream.value = null; remoteStream.value = null; pendingIce = []; state.call = null;
+}
+export function toggleCallMute() {
+  const call = state.call; if (!call) return;
+  call.muted = !call.muted;
+  if (localStream.value) for (const t of localStream.value.getAudioTracks()) t.enabled = !call.muted;
+}
+export function toggleCallCamera() {
+  const call = state.call; if (!call || call.mode !== "video") return;
+  call.cameraOn = !call.cameraOn;
+  if (localStream.value) for (const t of localStream.value.getVideoTracks()) t.enabled = call.cameraOn;
+}
+async function flushIce() {
+  const list = pendingIce; pendingIce = [];
+  if (!pc) return;
+  for (const c of list) { try { await pc.addIceCandidate(new RTCIceCandidate(c)); } catch {} }
+}
+async function startOffer(callId) {
+  if (!pc || !state.call || state.call.callId !== callId) return;
+  try {
+    const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
+    wsSend({ type: "call:offer", callId, sdp: pc.localDescription });
+  } catch (err) { toast("建立通话失败：" + (err.message || err), "error"); hangupCall(); }
+}
+async function handleOffer(msg) {
+  if (!pc) return;
+  try {
+    await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+    await flushIce();
+    const answer = await pc.createAnswer(); await pc.setLocalDescription(answer);
+    wsSend({ type: "call:answer", callId: msg.callId, sdp: pc.localDescription });
+  } catch (err) { toast("建立通话失败：" + (err.message || err), "error"); hangupCall(); }
+}
+async function handleAnswer(msg) {
+  if (!pc) return;
+  try { await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)); await flushIce(); }
+  catch (err) { toast("建立通话失败：" + (err.message || err), "error"); hangupCall(); }
+}
+function handleCallSignal(msg) {
+  const call = state.call;
+  if (msg.type === "call:invite") {
+    if (state.call) { wsSend({ type: "call:decline", callId: msg.callId, reason: "busy" }); return; }
+    if (!msg.fromUser) return;
+    state.call = { callId: msg.callId, direction: "incoming", mode: msg.mode === "video" ? "video" : "audio", peer: msg.fromUser, status: "incoming", muted: false, cameraOn: msg.mode === "video", startedAt: null };
+    playPing();
+    return;
+  }
+  if (!call || msg.callId !== call.callId) return;
+  switch (msg.type) {
+    case "call:ringing": if (call.direction === "outgoing") call.status = "ringing"; break;
+    case "call:accepted": if (call.direction === "outgoing" && (call.status === "outgoing" || call.status === "ringing")) { call.status = "connecting"; startOffer(call.callId); } break;
+    case "call:declined": toast("对方已拒绝通话", "info"); endCallLocal(); break;
+    case "call:unavailable": toast(msg.reason === "offline" ? "对方当前离线，无法接通" : "对方暂时无法接听", "info"); endCallLocal(); break;
+    case "call:ended": {
+      if (msg.reason === "timeout") toast("对方无人接听", "info");
+      else if (msg.reason === "answered_elsewhere") toast("对方已在其他设备接听", "info");
+      endCallLocal(); break;
+    }
+    case "call:offer": handleOffer(msg); break;
+    case "call:answer": handleAnswer(msg); break;
+    case "call:ice": {
+      if (!msg.candidate) break;
+      if (pc && pc.remoteDescription) { pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {}); }
+      else pendingIce.push(msg.candidate);
+      break;
+    }
+  }
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && state.activeId && state.isNearBottom) {
+      const conv = state.conversations.find((c) => c.id === state.activeId);
+      if (conv && conv.unread > 0) markRead(state.activeId);
+    }
+  });
+}

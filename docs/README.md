@@ -1,0 +1,28 @@
+# 文档索引
+
+这里汇总邻语 LANLink 的公开文档。新访客建议先读 [README](../README.md)；开发者按下面的顺序阅读。
+
+| 文档 | 面向读者 | 内容 |
+| --- | --- | --- |
+| [README](../README.md) | 所有用户 | 项目简介、下载与启动、功能清单、管理后台、服务端参数、安全边界 |
+| [FEATURES](FEATURES.md) | 用户 / 产品 | 已实现的完整功能范围，明确未交付或未验证的能力 |
+| [ARCHITECTURE](ARCHITECTURE.md) | 开发者 / 运维 | 模块关系、服务端路由生命周期、数据表、权限、WebSocket、通话信令、前后端与 Electron、安全边界 |
+| [API](API.md) | 集成 / 前端 / 测试 | REST 接口、DTO、错误码、文件上传与 Range、WebSocket 事件和通话信令 |
+| [DEVELOPMENT](DEVELOPMENT.md) | 贡献者 | 本地运行、前端构建流程、源码地图、测试、Electron、发布步骤、常见问题 |
+| [VERIFICATION](VERIFICATION.md) | 评审 / 运维 | 本机真实执行的测试记录、exe 检查、哈希、未验证范围和限制 |
+| [CONTRIBUTING](../CONTRIBUTING.md) | 贡献者 | 提 Issue / PR 的流程、检查清单和代码风格 |
+| [SECURITY](../SECURITY.md) | 用户 / 报告者 | 安全模型、已知边界、私密报告漏洞的方法、部署加固 |
+
+## 阅读路径
+
+- **只想用起来**：README “下载与启动 → 功能一览”，或完整 [FEATURES.md](FEATURES.md)。到 Releases 下载 exe 或自行构建。
+- **想集成或写脚本**：README 的“服务端参数与环境变量” + [API.md](API.md)。默认服务端 `http://<服务器>:3210`，登录接口换取 token，JSON + Bearer。
+- **想改代码**：[DEVELOPMENT.md](DEVELOPMENT.md) 的环境与命令 → [ARCHITECTURE.md](ARCHITECTURE.md) 的数据流与权限 → [API.md](API.md) → 对应源码。
+- **想评估能不能上生产**：先读 [SECURITY.md](../SECURITY.md) 和 [VERIFICATION.md](VERIFICATION.md) 的边界；LANLink 定位为可信局域网内的小团队工具，不是公网安全 IM。
+
+## 文档约定
+
+- 当前文档与 **v1.0.0** 源码对应（仓库 tag `v1.0.0`）。
+- 版本号、接口、磁盘数据表可能随版本变化；以仓库文件为准并查看 Release Notes / `git log`。
+- README 的架构图使用 GitHub 原生支持的 Mermaid 代码块（不参与本地构建）；其他文档使用纯文本图。
+- 文档中涉及的具体测试结果只代表 [VERIFICATION.md](VERIFICATION.md) 所记环境，不是对所有部署的保证。

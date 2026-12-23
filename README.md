@@ -1,0 +1,207 @@
+# 邻语 LANLink
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-0e8a73.svg)](LICENSE)
+![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-142a24.svg)
+
+**在局域网里，把即时通讯握在自己手里。**
+
+邻语 LANLink 是一套**局域网内自托管**的即时通讯工具：一台电脑运行服务端的“母 exe”，同事用“子 exe”桌面客户端或浏览器连上来，就能单聊、群聊、发文件、语音/视频通话。不需要公网，不需要云账号，不需要另装数据库或第三方 IM SDK。账号、消息和上传文件全部保存在服务端自己的 `lanlink-data` 目录中。
+
+> **English:** LANLink is a self-hosted LAN instant messenger for Windows x64. Run one portable server executable, connect with a portable Electron client or a responsive browser UI, and chat without cloud accounts. Built with Bun, SQLite, Vue 3 and Electron.
+
+## 下载与启动
+
+仓库只提交源码，不提交 exe。到 **[GitHub Releases](../../releases/latest)** 下载最新 Windows x64 发布包：
+
+| Release 附件 | 用途 |
+| --- | --- |
+| `LANLink-Server.exe` | 服务端（母 exe）：HTTP API、WebSocket、SQLite 与内嵌 Web UI 都在一个文件里 |
+| `LANLink-Client.exe` | Electron 45 桌面客户端（子 exe），Windows x64 便携版 |
+| `SHA256SUMS.txt` | 当次发布附件的 SHA-256 校验值 |
+
+exe 均为**未签名构建**，Windows SmartScreen 可能提示。请核对校验值后再运行：
+
+```powershell
+Get-FileHash LANLink-Server.exe -Algorithm SHA256
+Get-FileHash LANLink-Client.exe -Algorithm SHA256
+Get-Content SHA256SUMS.txt
+```
+
+### 1. 启动服务端（母 exe）
+
+把 `LANLink-Server.exe` 放到一个可写目录（例如 `D:/LANLink`），双击运行。首次启动会：
+
+1. 监听 `0.0.0.0:3210`，并自动在默认浏览器打开 `http://127.0.0.1:3210`；
+2. 在控制台打印本机管理后台和“局域网访问 http://192.168.x.x:3210”地址；
+3. 在 exe 同目录创建 `lanlink-data` 目录，内含 `lanlink.db` 与 `uploads/`。
+
+**初始管理员：账号 `admin`、密码 `admin123`；首次登录会强制修改密码。** 想换初始密码，可在第一次启动前设置环境变量 `LANLINK_ADMIN_PASSWORD`（只在初始化数据库时生效）。
+
+Windows 防火墙可能弹出提示，请允许“专用网络”通信。若其他电脑打不开，请确认两台电脑处于同一局域网，并在服务器电脑以管理员 PowerShell 执行：
+
+```powershell
+New-NetFirewallRule -DisplayName "LANLink Server" -Direction Inbound -Protocol TCP -LocalPort 3210 -Action Allow -Profile Private
+```
+
+保持控制台窗口打开；按 `Ctrl+C` 停止服务。改端口或数据目录：
+
+```powershell
+./LANLink-Server.exe --port 3211 --data-dir "D:/LANLinkData"
+```
+
+### 2. 启动桌面客户端（子 exe）
+
+双击 `LANLink-Client.exe`，第一次启动会出现“连接到 LANLink 服务器”页面：
+
+1. 填入服务器地址，例如 `http://192.168.1.20:3210`（可以省略 `http://`），点“连接”；
+2. 如果地址是非 loopback 的局域网 HTTP 地址，客户端校验服务器成功后会保存地址并**自动重启一次**，为这个地址启用 Chromium 的“安全上下文”（麦克风、摄像头、系统通知需要）。重启后自动进入登录页；
+3. 以后启动会自动连接上次的服务器。菜单“文件 → 切换服务器…”（`Ctrl+Shift+S`）或 个人设置 → 账号安全 也可换服务器。
+
+客户端只保存服务器地址（Electron `userData/lanlink-desktop.json`），不保存 LANLink 登录密码。
+
+### 3. 浏览器 / 手机 H5
+
+直接打开服务端控制台打印的 `http://<服务器局域网 IP>:3210` 即可使用同一套响应式 Web 界面，无需安装客户端。注意：普通局域网 HTTP 地址不是安全上下文，浏览器会限制录音、摄像头和系统通知；需要这些功能时请使用桌面客户端，或把服务端放到 HTTPS 反向代理之后。
+
+## 功能一览
+
+| 模块 | 已实现的能力 |
+| --- | --- |
+| 账号与安全 | 社区模式自助注册（管理员开启后）；登录/退出；多设备同时登录与会话管理；“退出其他设备”“退出全部设备”；强制首次改密；头像/昵称/签名；修改密码；管理员重置密码；封禁/解封（封禁后强制下线且不能登录） |
+| 通讯录与好友 | 部门树；按姓名/用户名/职位/部门搜索；点击员工卡片直接发起单聊；好友申请、同意/拒绝、好友列表、删除好友；可选“仅同群成员可加好友”；在线状态、最后在线时间 |
+| 单聊 | 文字、表情面板、图片、文件、语音消息、视频；粘贴截图发送；拖拽文件；回复；撤回（本人及群管理员）；已读回执；未读数；会话置顶、消息免打扰；会话内搜索历史并跳转；分页加载更早消息 |
+| 群聊 | 创建群聊（管理员始终可建；普通成员是否可建由后台开关控制）；邀请、踢出、退出；群主退出自动转让；群主解散；设置/取消群管理员；查看群成员及在线状态；群公告；全员禁言；对单个成员禁言（10 分钟 / 1 小时 / 1 天 / 7 天 / 解除）；群主/管理员改群信息、撤回消息、管理成员；@提及；回复 |
+| 文件与预览 | 上传图片、视频、音频、PDF、文本及其他文件；图片灯箱；图片/视频/音频/PDF/文本内嵌预览；下载；默认单文件上限 50 MB（后台可调）；上传进度条 |
+| 语音与通话 | 点击麦克风按钮录制语音消息（最长 5 分钟），录完点“发送语音”；一对一 WebRTC 语音/视频通话，来电/去电、接听/拒绝/挂断、静音、关闭摄像头；信令走局域网 WebSocket |
+| 通知 | 未读角标、提示音、浏览器/Electron 桌面通知；通知偏好保存在账号上；授权通知、试听提示音、发送测试通知；窗口不在前台时才发桌面通知 |
+| 搜索与历史 | 会话内关键词搜索并定位到消息；向上加载更早历史；“回到最新”；未读定位；SQLite 持久化历史 |
+| 管理后台 | 站点名称；企业/社区模式；开放注册；允许普通成员建群；“仅同群成员可加好友”；上传大小；敏感词（按行或逗号分隔）；部门增删改；员工创建/编辑/角色/封禁/重置密码；群聊总览与成员查看 |
+| 内容安全 | 敏感词发送时自动掩码（默认词表：傻瓜、笨蛋、赌博、诈骗、色情、暴力；后台可改）；被过滤消息带标记；权限校验在服务端执行 |
+| 多端界面 | Windows Electron 桌面客户端；桌面/手机浏览器响应式 H5 界面；同账号多设备实时同步（WebSocket） |
+
+## 架构
+
+```mermaid
+flowchart LR
+  C["LANLink-Client.exe<br/>Electron 45"] -->|"HTTP API + WebSocket"| S["LANLink-Server.exe<br/>Bun + 内嵌 Web UI"]
+  B["浏览器 H5"] -->|"HTTP API + WebSocket"| S
+  S --> DB[("lanlink-data/lanlink.db")]
+  S --> F[("lanlink-data/uploads/")]
+  C <-.->|"WebRTC P2P 媒体 / 信令经 WS"| C2["另一位客户端"]
+```
+
+- 服务端基于 **Bun**（编译为单文件 exe），使用内置 **`bun:sqlite`**，没有外部服务依赖；
+- 所有业务接口在 `/api/*`，实时同步和通话信令走 `/ws?token=…`，详细契约见 [docs/API.md](docs/API.md)；
+- Web 前端是 **Vue 3 + lucide 图标**，经 `bun build` 打包后嵌入服务端 exe；在浏览器和 Electron 中运行的是同一套界面；
+- 媒体文件保存在上传目录，数据库只存元数据；默认 50 MB 上限可在管理后台调整。
+
+更完整的数据表、权限模型与消息流程见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+## 管理后台
+
+以管理员登录后，左侧导航会出现“管理后台”。默认配置为：企业模式、关闭开放注册、允许普通成员建群、不限制好友必须同群、单文件 50 MB。
+
+- **系统设置**：站点名称、企业/社区模式、开放注册、普通成员建群、仅同群可加好友、上传大小、敏感词。
+- **部门架构**：新增/重命名/删除部门、设置上级部门；新增员工（用户名、初始密码、昵称、角色、部门、职位）；修改员工；封禁；重置密码。新员工首次登录会被要求改密。
+- **群聊管理**：查看所有群聊、群主和成员列表。
+- 管理员不能封禁自己，也不能移除最后一名可用管理员。
+
+## 服务端参数与环境变量
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--port, -p` | `3210` | 监听端口；可用 `LANLINK_PORT` 设置 |
+| `--host` | `0.0.0.0` | 监听地址；仅本机访问可设为 `127.0.0.1`；可用 `LANLINK_HOST` |
+| `--data-dir` | exe 同目录的 `lanlink-data` | 数据库与上传文件目录；可用 `LANLINK_DATA_DIR` |
+| `--web-dir` | 使用 exe 内嵌 Web UI | 从指定目录读取 Web 静态文件（开发调试用）；可用 `LANLINK_WEB_DIR` |
+| `--no-open` | 启动时打开浏览器 | 不自动打开浏览器；也可设 `LANLINK_NO_OPEN=1` |
+| `--quiet` | 关闭 | 不打印启动信息 |
+| `--version`, `--help` | — | 查看版本 / 帮助 |
+
+| 环境变量 | 说明 |
+| --- | --- |
+| `LANLINK_ADMIN_PASSWORD` | 首次初始化数据库时 admin 的初始密码；默认 `admin123` |
+| `LANLINK_PORT` / `LANLINK_HOST` / `LANLINK_DATA_DIR` / `LANLINK_WEB_DIR` | 分别对应同名命令行参数 |
+| `LANLINK_NO_OPEN=1` | 不自动打开浏览器 |
+
+### 数据目录与备份
+
+- `lanlink-data/lanlink.db`：SQLite 数据库（用户、会话、消息、设置、好友、群组等）。
+- `lanlink-data/uploads/`：上传的图片、语音、视频与文件。
+- 备份：先 `Ctrl+C` 停止服务端，再复制整个 `lanlink-data` 目录；恢复时放回原位。
+- 清空数据：停止服务端后删除 `lanlink-data`，再次启动会重新生成数据库和初始管理员（**不可恢复，请先备份**）。
+- 请勿把 `lanlink-data`、数据库或 `.env` 提交进 Git。
+
+## 安全边界与已知限制
+
+- **仅适合可信局域网**。服务端使用明文 HTTP/WS，未提供 TLS 配置界面或端到端加密，管理员可读取服务器上的消息。不要直接暴露到公网；如需要请自行加 HTTPS 反向代理并做好访问控制。详见 [SECURITY.md](SECURITY.md)。
+- **浏览器安全上下文**：普通局域网 HTTP 地址下，录音、音视频通话、系统通知可能被浏览器拒绝；桌面客户端会自动为该局域网来源启用安全上下文。HTTPS 反向代理是浏览器场景的另一种方式。
+- **通话为 1 对 1、无 TURN 中继**：WebRTC 媒体流在客户端之间 P2P，需双方在同一网络且能互通 UDP；不支持群组通话、屏幕共享或电话会议。
+- **移动端**：没有生成 Android/iOS 原生包或微信小程序包，手机通过响应式 H5 使用；未接入 UniPush / APNs / FCM 等推送，应用或浏览器关闭后不会收到推送。
+- **发布包仅 Windows x64**：exe 未签名，SmartScreen 可能提示；请用 Release 中的 `SHA256SUMS.txt` 核对。
+- 图片/视频/音频预览依赖浏览器支持的格式，没有转码服务；不支持预览的格式请下载后查看。
+- **验证边界**：v1.0.0 在本机受限执行环境完成 API/WebSocket 集成测试、happy-dom UI 冒烟测试、Electron 主进程逻辑 mock 检查与打包；未做真实 Chromium 像素级 UI E2E，也未在真机多台设备上实测摄像头/麦克风/WebRTC 通话。详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+
+## 开发、测试与构建
+
+环境要求：Windows x64、**Bun 1.5.x**、**Node.js 22+**（实测 26.13.1，仅构建与打包用）。运行时不需要安装 Node。
+
+```powershell
+bun install
+node node_modules/electron/install.js   # 若 Electron 运行时尚未下载
+
+bun run web:build      # web/src -> web/dist（Vue 3，运行时模板编译）
+bun run web:embed      # web/dist -> server/src/embedded-web.mjs
+bun run build:server   # 编译 release/LANLink-Server.exe
+bun run build:client   # 打包 release/LANLink-Client.exe（electron-builder portable）
+bun run build          # 依次执行以上四步
+
+bun run start          # 构建 Web 后直接用 Bun 启动源码服务端
+bun run server         # 不重建 Web，直接用 Bun 运行服务端
+```
+
+```powershell
+bun test tests         # 服务端 API + WebSocket 集成测试
+bun run test:ui        # happy-dom UI 冒烟：真实 HTTP/WS 服务端 + 生产 bundle
+bun run test:client    # Electron 主进程安全来源/连接逻辑的 Node mock 检查
+bun run test:all       # 前两项
+```
+
+当前测试基线：`bun test tests` 13 个测试、154 个断言通过；`bun run test:ui` 10 步真实业务流（登录→改密→管理设置→通讯录→单聊/敏感词→建群/@→群管理→退出/注册）通过，0 个控制台错误。发布产物由维护者在 Windows 本地构建并上传到 GitHub Releases。
+
+### 仓库结构
+
+```text
+server/src/            app.mjs（API/WS）、db.mjs（SQLite schema）、index.mjs（CLI）、security.mjs
+web/src/               Vue 3 源码：components/、store/、utils/、styles.css
+client/                Electron main.cjs、preload.cjs、connect.html
+scripts/               构建 Web、嵌入资源、打包 exe、生成图标、验证客户端逻辑
+tests/                 api.test.mjs（API/WS）、ui-smoke.mjs（happy-dom UI）
+assets/                icon.ico、icon.png
+docs/                  架构、API、开发、验证、安全等文档
+```
+
+## 文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/FEATURES.md](docs/FEATURES.md) | 完整功能清单与明确未交付/未验证的能力 |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构图、模块、数据表、权限、实时通道与打包流水线 |
+| [docs/API.md](docs/API.md) | REST API、DTO、WebSocket 事件与通话信令 |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 本地开发、源码导航、测试策略、发布步骤、FAQ |
+| [docs/VERIFICATION.md](docs/VERIFICATION.md) | 本机实际测试结果、产物哈希与验证边界 |
+| [SECURITY.md](SECURITY.md) | 漏洞报告方式、信任模型与加固清单 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 参与开发与提交 PR 的约定 |
+| [docs/README.md](docs/README.md) | 文档阅读路线与索引 |
+
+## 发布
+
+发布由维护者在 Windows 上完成：运行 `bun run test:all`、`bun run test:client`、`bun run build`，核对 `release/` 下两个 exe 的 SHA-256，然后用 GitHub CLI 创建 Release 并上传两个 exe 与 `SHA256SUMS.txt`。具体版本同步步骤见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+
+## 贡献
+
+欢迎提交 Issue 和 Pull Request。修 bug、改 UI、写文档都可以；提交前请先读 [CONTRIBUTING.md](CONTRIBUTING.md)，在本地跑 `bun run test:all` 与 `bun run test:client`。安全漏洞不要发公开 Issue，请按 [SECURITY.md](SECURITY.md) 私下报告。
+
+## License
+
+[MIT](LICENSE) © LANLink contributors

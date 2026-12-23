@@ -1,0 +1,68 @@
+{
+  "name": "lanlink",
+  "version": "1.0.0",
+  "description": "邻语 LANLink — 零配置局域网即时通讯（单文件服务端 + Electron 客户端）",
+  "license": "MIT",
+  "author": "LANLink contributors",
+  "keywords": ["lan-im", "lanlink", "electron", "vue", "bun", "sqlite", "instant-messaging", "self-hosted"],
+  "main": "client/main.cjs",
+  "engines": { "bun": ">=1.5.0", "node": ">=22" },
+  "scripts": {
+    "web:build": "bun run scripts/build-web.mjs",
+    "web:embed": "bun run scripts/embed-web.mjs",
+    "start": "bun run scripts/build-web.mjs && bun run scripts/embed-web.mjs && bun run server/src/index.mjs --web-dir web",
+    "server": "bun run server/src/index.mjs --web-dir web",
+    "test": "bun test tests",
+    "test:ui": "bun run tests/ui-smoke.mjs",
+    "test:all": "bun test tests && bun run tests/ui-smoke.mjs",
+    "test:client": "node scripts/verify-client-main.cjs first && node scripts/verify-client-main.cjs saved",
+    "build:server": "bun run scripts/build-server.mjs",
+    "build:client": "bun run scripts/build-client.mjs",
+    "build": "bun run web:build && bun run web:embed && bun run build:server && bun run build:client"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "happy-dom": "^21.0.4",
+    "lucide-vue-next": "^0.577.0",
+    "vue": "^3.5.48"
+  },
+  "build": {
+    "appId": "com.lanlink.desktop",
+    "productName": "LANLink-Client",
+    "copyright": "Copyright © 2026 LANLink",
+    "directories": {
+      "output": "build-out",
+      "buildResources": "assets"
+    },
+    "files": [
+      "client/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "compression": "normal",
+    "electronDist": "node_modules/electron/dist",
+    "npmRebuild": false,
+    "nodeGypRebuild": false,
+    "buildDependenciesFromSource": false,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "artifactName": "LANLink-Client.exe"
+    },
+    "portable": {
+      "artifactName": "LANLink-Client.exe",
+      "requestExecutionLevel": "user"
+    },
+    "extraMetadata": {
+      "main": "client/main.cjs"
+    }
+  }
+}

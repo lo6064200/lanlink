@@ -1,0 +1,139 @@
+# 开发指南
+
+本指南面向想要修改、调试或自行打包 LANLink 的开发者。使用说明见 [README](../README.md)，接口见 [API.md](API.md)，架构见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
+## 环境
+
+| 工具 | 本仓库验证版本 | 用途 |
+| --- | --- | --- |
+| Windows x64 | Windows 11 / Server 类环境 | 目标运行平台；Electron 与窗口 exe 打包需要 Windows |
+| Bun | 1.5.0 | 服务端、测试、Web 构建、单文件服务端编译 |
+| Node.js | 26.13.1（22+ 可使用） | Electron 打包脚本、client main mock 检查 |
+
+~~~powershell
+git clone https://github.com/你的账号/lanlink.git
+cd lanlink
+bun install
+~~~
+
+- 依赖写在 `package.json` 的 `devDependencies`：Vue 3、lucide-vue-next、Electron、electron-builder、happy-dom。运行时用户不需要安装 Node 或 Bun。
+- Electron 二进制由安装脚本下载。若 `node_modules/electron/dist/electron.exe` 缺失，运行 `node node_modules/electron/install.js`。
+- 国内网络可在安装前设置 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`；打包脚本另支持 `ELECTRON_BUILDER_BINARIES_MIRROR`。
+
+## 常用命令
+
+在仓库根目录执行：
+
+| 命令 | 作用 |
+| --- | --- |
+| `bun run web:build` | 把 `web/src` 编译成 `web/dist`（单入口 app.js + app.css） |
+| `bun run web:embed` | 把 `web/dist` 转成 `server/src/embedded-web.mjs` |
+| `bun run start` | 依次 web:build → web:embed → 用 Bun 运行源码服务器（默认 3210，自动开浏览器） |
+| `bun run server` | 不重新构建，直接启动源码服务端；依赖现有 embedded-web.mjs |
+| `bun run test` | 仅服务端 API/WS 自动化测试 |
+| `bun run test:ui` | happy-dom 无浏览器 UI 冒烟（自动启动临时真实服务端） |
+| `bun run test:all` | test + test:ui |
+| `bun run test:client` | 用 Node mock 检查 Electron 主进程的安全来源与重启逻辑 |
+| `bun run build:server` | 编译 `release/LANLink-Server.exe`（需先 web:embed） |
+| `bun run build:client` | 用 electron-builder 打包 `release/LANLink-Client.exe` |
+| `bun run build` | 依次 web:build、web:embed、build:server、build:client |
+
+> `web/dist`、`server/src/embedded-web.mjs`、`release` 与 `build-out` 是生成物，已在 `.gitignore` 中排除。源代码仓库不提交 exe；到 GitHub Releases 下载。若要修改 Web 界面，必须重新执行 `web:build` 与 `web:embed` 后再编译服务端 exe，否则 exe 仍提供旧的前端。
+
+### 本地运行服务端
+
+~~~powershell
+bun run server/src/index.mjs --port 3210 --data-dir ./lanlink-data --no-open
+~~~
+
+或最简单地 `bun run start`。首次启动在指定目录创建 `lanlink.db`、`uploads/`，打印管理员 `admin / admin123`。开发时可用 `LANLINK_ADMIN_PASSWORD` 指定首次初始化密码。浏览器打开 `http://127.0.0.1:3210`。
+
+端口被占用时换 `--port 3211`。用于局域网手机测试时监听 `0.0.0.0`（默认），并先用控制台打印的 LAN 地址访问。数据目录可随用随删（临时测试），不要删除正式数据。
+
+### 前端开发说明
+
+- 没有 Vite/Webpack 开发服务器，也没有热重载。改 `web/src/**` 后运行 `bun run web:build`，刷新浏览器即可；若要刷新已运行的服务端 exe，则还要 `web:embed` → `build:server` 并重启 exe。
+- 入口 `web/src/main.js` 从 `vue/dist/vue.esm-bundler.js` 引入带运行时模板编译器的 Vue，挂载 `App.vue`；所有全局样式在 `web/src/styles.css`。组件不能带 `<style>` 块（`scripts/build-web.mjs` 会报错），样式统一写在 styles.css。
+- `scripts/build-web.mjs` 是自定义的小型 Bun.build 插件：用 `@vue/compiler-sfc` 的 `parse / compileScript / compileTemplate` 编译每个 `.vue`，再把单个入口打包到 `web/dist/assets/app.js` 并生成 `index.html`。不用调整 Vite 配置。
+- `web/src/store/index.js` 是 reactive 状态仓库（没有 Pinia、没有 Vue Router）：维护登录态、会话、消息、成员、好友、管理后台、通话状态，并导出所有动作。页面组件只做展示与调用 store 动作。
+- `web/src/utils/http.js` 封装 token 存储（localStorage 的 `lanlink.token`）、Bearer 请求、错误 `ApiError`、文件 URL 与 XHR 上传进度。`utils/notify.js` 封装 AudioContext 提示音、浏览器 Notification 权限和桌面通知；`utils/format.js` 为时间、大小、文件类型与预览辅助。
+- `web/src/components/` 主要文件：`Sidebar.vue`（导航、会话列表）、`ChatView.vue`（聊天布局、搜索、滚动、加载更多）、`MessageItem.vue`（各消息类型、回复、撤回）、`Composer.vue`（输入、表情、上传、录制、@）、`GroupInfoPanel.vue`、`ProfileDialog.vue`、`AdminView.vue`、`DirectoryView.vue`、`FriendsView.vue`、`NewChatDialog.vue`、`UserCardDialog.vue`、`CallOverlay.vue`、`VoiceBubble.vue`、`ImageLightbox.vue`、`FilePreviewDialog.vue` 等。
+- 布局是桌面优先 + <860px 响应式侧栏；窄屏由 `App.vue` 的 `mobile-pane-open` 切换会话列表和主面板。修改 UI 时请同时检查 1440px 与手机宽度。
+- 这里的运行时模板编译是“把 Vue 编译器放进前端 bundle”，生产包会较大（约 420 KB JS）；这是为了简化无 Vite 的构建流程，不是 JSON 接口的负担。
+
+## 服务端源码地图
+
+| 路径 | 看什么 |
+| --- | --- |
+| `server/src/index.mjs` | CLI 参数/环境变量、打印地址、打开浏览器、启动与退出 |
+| `server/src/app.mjs` | 路由、auth、权限、DTO、消息广播、文件 Range、WebSocket、通话信令、静态文件 |
+| `server/src/db.mjs` | `openDatabase` / `closeDatabase`、schema、默认设置、初始 admin |
+| `server/src/security.mjs` | `hashPassword` / `verifyPassword`（scrypt）、`newToken`、`hashToken`、`newId` |
+| `server/src/util.mjs` | `HttpError`、输入校验、敏感词掩码、公开/管理设置读取 |
+| `server/src/embedded-web.mjs` | 生成的嵌入资源表（base64 + size + sha256），不要手改 |
+
+测试时 `createLanLinkServer({ port: 0, hostname: "127.0.0.1", dataDir, webDir, quiet: true })` 返回 `{ server, db, port, dataDir, uploadDir, stop, ... }`，用 `server.stop` 停止。HTTP 响应是 Bun 的 `Response`；路由通过 `add(method, pattern, handler, options)` 注册，处理函数拿到 `{ user, session, body, params, url, req }`。
+
+**API 改动清单**：
+
+1. 路由中用 `HttpError` 抛可读错误，返回带 `error.code`；保持 `docs/API.md` 的 DTO 表与接口一致。
+2. 需要实时更新时，用 `sendToUser / sendToConversation / broadcast` 发送事件；客户端 `store/index.js` 的 `handleWsMessage` 要处理新事件。
+3. 在有权限语义的地方同时加服务端校验（前端隐藏按钮不是安全边界）；补 `tests/api.test.mjs` 或用临时服务端口写测试。
+4. 更新 `docs/API.md`、`docs/FEATURES.md`（若用户可见），必要时 `docs/ARCHITECTURE.md` 与 `docs/VERIFICATION.md`。
+
+## 测试
+
+~~~powershell
+bun run test:all          # 13 个 API/WS 用例 + 10 步 UI 冒烟
+bun run test:client       # first 与 saved 两个 Electron main mock 场景
+bun run build:server      # 验证打包（先确保已经 web:embed）
+~~~
+
+- `tests/api.test.mjs`：Bun test；每个测试使用临时目录和随机端口，覆盖认证、注册开关、部门、资料、会话、敏感词、群权限、撤回、搜索、文件 Range、好友、封禁、WebSocket、通话信令、群主转让等。新增 API 时优先在这里加一个独立测试。
+- `tests/ui-smoke.mjs`：用 happy-dom 提供 DOM、用真实服务中心和生产 `web/dist/assets/app.js` 跑完整流程。它不是像素级渲染测试；布局 API 与 `confirm` 做了最小 stub。它捕获 `console.error` 并在失败时打印状态简表。修改 UI 后必须重新 `web:build` 再跑。
+- `scripts/verify-client-main.cjs`：将 `electron` 模块替换成 mock，检查首次连接局域网 HTTP 地址会保存服务器并 `app.relaunch`，再次启动时会带 `unsafely-treat-insecure-origin-as-secure` 并直接加载。它不启动真实 Electron 窗口。
+- 受限的 CI / 沙箱无法启动 Chromium/Electron 时，不要把 happy-dom 结果表述为“真实浏览器测试”。真实窗口启动、录音/摄像头/WebRTC 与双机网络验证仍需在有桌面会话的 Windows 机器手动执行，并把结果补充到 [VERIFICATION.md](VERIFICATION.md)。
+
+### 手工烟雾流程（建议版本发布前）
+
+1. 用本地源码或 `LANLink-Server.exe` 启动服务端，然后用桌面浏览器访问 `http://127.0.0.1:3210`，管理员改初始密码。
+2. 后台切换社区模式/开放注册和站点名，新建部门与 Alice、Bob 两个员工账号，确认第一次登录改密。
+3. 在通讯录点击 Alice → 发消息，发送文本、表情、图片、文件、语音；在第二个浏览器会话用 Alice 登录验证实时消息、未读数、回复、撤回、搜索、置顶/免打扰。
+4. 建三人群、修改群名与公告、全员禁言、单人禁言、设置群管理员、邀请/踢出/退出、查看成员在线状态与 @ 提及。
+5. 验证好友申请/接受/拒绝/删除和“仅同群成员可加好友”；验证管理员封禁与解封。
+6. 用 `LANLink-Client.exe` 连接 LAN IP（第一次自动重启）、发送文字，授予麦克风/摄像头/通知权限后打通一次语音/视频、录一条语音并收到桌面通知。浏览器 H5 仅验证可信 HTTPS 或 localhost 场景。
+7. 在 `docs/VERIFICATION.md` 记录日期、系统、通过的步骤和未通过的项。
+
+## Electron 客户端
+
+- `client/main.cjs`：BrowserWindow 创建（1400×900，最小 980×640）、菜单、IPC、权限、服务器地址 JSON；`client/preload.cjs` 用 contextBridge 暴露 `window.lanlinkDesktop`；`client/connect.html` 是首次连接表单（纯 HTML/CSS/JS，无 Node 依赖）。修改这些文件后运行 `bun run build:client`。
+- 直接跑源码壳：设置好 Node/Electron 后运行 `node_modules/electron/dist/electron.exe .`（在当前目录）。若终端环境误设了 `ELECTRON_RUN_AS_NODE=1`，先清除它；否则 Electron 会把 `main.cjs` 当 Node 脚本执行。
+- Electron 默认沙箱/上下文隔离开启，不要在前端页面引入 `require`。要调用系统能力，新增最小 IPC 并只在 `preload.cjs` 暴露所需方法。
+- 客户端连接规则：`probeServer` 至少要求 `/api/health` 返回 `ok:true` 且 `name === "LANLink"`；HTTP/HTTPS 都可以，拒绝带用户名密码或非根路径的 URL；保存的是 origin。首次连接非 loopback 的 `http://` 地址会加入 Chromium 安全来源列表并 `app.relaunch` 一次，重启后生效。相关逻辑有 `bun run test:client` 的 Node mock 覆盖。
+- 客户端安装包是 electron-builder 的 portable 目标，构建输出 `build-out`，脚本最后复制到 `release/LANLink-Client.exe`。Windows 未签名会有 SmartScreen 提示；公开前按 [SECURITY.md](../SECURITY.md) 说明签名边界。
+
+## 版本与发布
+
+1. 同步版本号：`package.json` 的 `version`、`server/src/app.mjs` 的 `VERSION`、`scripts/build-server.mjs` 中的 `--windows-version`（四段式如 1.0.1.0）。文档里的版本/哈希按需更新。
+2. 运行 `bun run test:all` 与 `bun run test:client`。
+3. `bun run build`，核对 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 的时间与 SHA-256；`bun run build` 会重新生成 `web/dist` 和 `embedded-web.mjs`。
+4. 提交源码（不要提交生成物和 `lanlink-data`），推送 `main` 和 tag（如 `v1.0.0`）。在 Windows 本地运行 `bun run build` 后，用 GitHub CLI 创建 Release 并上传 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 与 `release/SHA256SUMS.txt`，例如：`gh release create v1.0.0 release/LANLink-Server.exe release/LANLink-Client.exe release/SHA256SUMS.txt --title "邻语 LANLink v1.0.0" --notes-file RELEASE_NOTES.md`。仓库当前不依赖 GitHub Actions，发布由维护者在本地完成。
+5. 把实际验证结果写入 [VERIFICATION.md](VERIFICATION.md)，并在 Release Notes 写明未签名、仅 Windows、无移动原生包等边界。
+
+## 常见问题
+
+- **`bun run start` 用的不是刚改的前端**：它先构建前端再启动，确认 `web:build` 成功；`bun run server` 不会构建；已编译 exe 需要重新 `build:server`。
+- **Electron 一启动就退出**：确认未设置 `ELECTRON_RUN_AS_NODE`，并在有桌面会话、可创建窗口的环境中启动；受限 CI 可能因 Chromium 沙箱权限失败。
+- **客户端连接地址后一直停在连接页**：先在服务器机访问 `/api/health`；检查服务端控制台监听的 LAN 地址、Windows 防火墙 TCP 3210、同一网段与端口。客户端自动重启一次是正常行为。
+- **测试服务器残留**：测试各自用临时目录和随机端口；如进程异常退出，清理 `tmp` 或临时 lanlink-data 后重跑。不要杀掉占用的端口而不检查它是否是你自己的服务。
+- **敏感词/上传大小改了不生效**：设置写数据库，新请求读取 `adminSettings`；确认管理员保存后 UI 刷新。修改默认值在 `server/src/db.mjs`，只影响新数据库。
+- **依赖体积大**：Electron 与打包工具是开发依赖；服务器编译后仅依赖 Bun 的 `--compile` 产物与内嵌 Web。不要把 `node_modules` 提到生产运行。
+
+## 相关文档
+
+- [README](../README.md)：产品说明、安装与使用。
+- [FEATURES](FEATURES.md)：功能范围与已知边界。
+- [ARCHITECTURE](ARCHITECTURE.md)：模块、数据表、权限、实时与安全边界。
+- [API](API.md)：HTTP 接口、DTO 与 WebSocket。
+- [VERIFICATION](VERIFICATION.md)：本机可复现的验证记录和未验证范围。
+- [CONTRIBUTING](../CONTRIBUTING.md)、[SECURITY](../SECURITY.md)。
