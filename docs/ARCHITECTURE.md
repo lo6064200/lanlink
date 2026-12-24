@@ -28,6 +28,7 @@
 - **Web 前端**：Vue 3 单页应用，源码在 [web/src](../web/src)，生产构建输出为 web/dist，然后嵌入服务端。
 - **桌面外壳**：Electron 45 主进程 + 最小化 preload；页面就是同一个服务端 Web UI。
 - **AI 助手（v1.1.0 引入，v1.2.0 内置 DSH）**：管理员定义的 AI Agent 是隐藏的虚拟 `users` 行，以普通 direct 会话呈现；DeepSeek Harness（DSH）子进程在服务端内置主机或成员的 Electron 设备主机上运行。运行记录、会话与加密 API Key 都保存在服务端，详见 [AI.md](AI.md)。
+- **服务端插件市场（v1.3.0）**：管理员统一安装、暂停和删除服务端插件；客户端插件市场只投影服务器已安装的插件，成员仅可选择为自己启用或停用。启用 DSH 工具或提示词技能的用户，其 AI 任务固定在服务器内置主机运行；服务端不会把插件路径下发给设备主机。详见 [PLUGINS.md](PLUGINS.md)。
 - 部署形态为一个 Windows x64 可执行文件服务端 LANLink-Server.exe，前端资源已内嵌。
 
 ## 服务端组件
@@ -41,11 +42,13 @@
 | server/src/util.mjs | HttpError、JSON 响应、设置读取、敏感词掩码、输入校验等 |
 | server/src/ai-service.mjs | AiService：AI Agent 虚拟用户、公司/个人 API Key 策略（密文操作委托 vault）、运行队列、服务器内置与设备主机派发、DSH 会话引用 |
 | server/src/ai-vault.mjs | AES-256-GCM 加密公司/个人 API Key（主密钥来自 LANLINK_AI_SECRET 或 ai-master.key），尾号提示 |
+| server/src/plugins.mjs | PluginService：服务端插件目录、管理员安装 / 卸载 / 重装 / 删除、成员启用记录、.tgz 上传校验、DSH patch 与提示词技能运行上下文 |
 | shared/dsh-proc.mjs | DSH CLI 的 Node 子进程适配：JSON-RPC 初始化、session/prompt、session/wait、事件收集、超时、退出；生成锁定工具的 patch |
 | shared/ai-host.mjs | Electron 主进程的设备 AI 主机管理器：登记凭据、WebSocket 连接/重连、串行执行 host:run、状态上报 |
 | server/src/embedded-web.mjs | 由 scripts/embed-web.mjs 从 web/dist 生成，不提交到 Git |
 
 createLanLinkServer 返回 { server, db, port, hostname, dataDir, uploadDir, bootstrap, stop, version }；测试使用 port: 0 让系统分配空闲端口。编译产物由 scripts/build-server.mjs 调用 Bun 的 --compile 生成。
+createLanLinkServer 返回 { server, db, port, hostname, dataDir, uploadDir, bootstrap, stop, version, pluginService, aiService }；测试使用 port: 0 让系统分配空闲端口。编译产物由 scripts/build-server.mjs 调用 Bun 的 --compile 生成。
 
 ### 请求生命周期
 
@@ -89,6 +92,8 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 | ai_runs | id、conversation_id、agent_id、user_id、prompt_message_id、status（queued/running/done/failed）、detail、error、host_id、created_at、started_at、finished_at、updated_at |
 | ai_hosts | 文本 id 主键、user_id、name、token_hash UNIQUE、platform、version、created_at、last_seen_at；host 明文令牌仅登记时返回一次 |
 | ai_user_prefs | user_id 主键、host_id、updated_at；每个用户选择的主机/Key 偏好 |
+| plugins | 服务端插件记录：id、slug（manifest id）、name、version、description、category、kind（skill/dsh）、source（builtin/upload）、installed、installed_at、prompt、manifest_json、archive_name、sha256、error 等；v1.3.0，由 PluginService 创建 |
+| plugin_user_installs | (plugin_id, user_id) 复合主键、installed_at；成员只为服务器已安装的插件保存独立启用选择；v1.3.0 |
 
 ### 消息、未读与分页
 
@@ -117,6 +122,16 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 - **内置 DSH 运行时（v1.2.0）**：`scripts/build-dsh-runtime.mjs` 从开发机依赖闭包打包 299 个包 + node.exe 成 `runtime/dsh-runtime.tar.gz`（约 150 MB）。`scripts/build-server.mjs` 用 `shared/dsh-bundle.mjs` 的 `appendRuntimeArchive` 把归档与 48 字节尾标（magic `LLDSH001` + SHA-256 + uint64 LE 长度）追加到编译后的服务器 exe；`scripts/build-client.mjs` 通过 electron-builder `extraResources` 放到客户端 `resources/dsh-runtime.tar.gz`。`ensureBundledDshRuntime` 依次检查显式 archivePath/env、resourcesPath、exe 同目录归档、可执行文件尾标，校验 SHA-256 后用 Windows `System32\tar.exe` 解压到内容寻址缓存（服务端 `dataDir/ai/homes/runtime/dsh-<sha12>`，客户端 userData `ai-host/homes/runtime/dsh-<sha12>`），解压完成标记 `.lanlink-ready.json`；`LANLINK_DSH_RUNTIME_DIR` 可指向已解压运行时供开发/测试。
 - **模型与能力**：DSH 0.3.0-rc.4 的 DeepSeek 目录里 `deepseek-flash`（DeepSeek-V4.1-Flash）支持 `text,image`，`deepseek-v4-pro` 为纯文本；不在目录里的模型 ID 会被 DSH 当纯文本，图片会被忽略/替换。默认模型已迁移到 `deepseek-flash`。`reasoningEffort`（off/low/high/max，默认 high）随 initialize 下发；对 DeepSeek 适配器表现为 thinking enabled+`output_config.effort`（off 为 disabled）。
 - 详细规则、限制与运行故障排查见 [AI.md](AI.md)，HTTP 与主机 WS 契约见 [API.md](API.md)。
+ - 详细规则、限制与运行故障排查见 [AI.md](AI.md)，HTTP 与主机 WS 契约见 [API.md](API.md)。
+
+### 服务端插件与 AI 运行（v1.3.0）
+
+- **两层生命周期**：`plugins.installed` 是服务器级开关，管理员安装后成员才能在 `/api/plugins/marketplace` 看到；`plugin_user_installs` 是每个成员自己的启用选择，只能指向已安装记录。停用 / 卸载服务端插件会清空其全部成员启用记录；重新安装不会自动恢复这些记录；删除前必须先卸载，只有卸载状态才可彻底删除记录和上传归档。
+- **安装来源**：内置目录 `ll-clock`（DSH 工具）、`ll-meeting-minutes`、`ll-doc-polish`（提示词技能）由 `PluginService` 在数据目录落盘安装；管理员上传的 `.tgz` 原始 body 上限 12 MB、解包上限 32 MB / 1200 文件，只作为数据解析，不执行安装脚本，也不访问 npm。manifest 来自包根 `lanlink-plugin.json`（或 `package.json#lanlink`）；原生 DSH bundle 不含此描述文件时会被拒绝。
+- **DSH 插件运行**：管理员上传的 `kind=dsh` 包含 `entry`（默认 index.mjs）及可选 `patch` JSON 数组，安装时把模块指向改写为服务器绝对路径并写到 `dataDir/plugins/runtime/<recordId>.json`。运行前在最终安全 patch 之前加入已启用插件的 patch，并将 `pluginModuleDirs` 的 `node_modules` 指向内置 DSH 运行时依赖目录（Windows junction）。基础 `makeDshPatch` 最后加载，仍优先锁定 shell/文件工具并保留 web 搜索工具；可选团队时钟只读服务器本地时间。提示词技能只追加到本次运行的 system prompt，不改变 DSH 的工具权限。
+- **主机约束**：`PluginService.runContextForUser(userId)` 返回该用户启用的提示词、patch 路径和模块目录。只要用户存在已启用的服务端插件，`AiService._chooseHost` 会强制选服务器内置主机（忙碌则排队），`_buildJob` 也只在该分支写入运行上下文；设备主机 `shared/ai-host.mjs` 收不到插件文件，因此不会运行相关技能。
+- **文件与实时状态**：归档保存为 `dataDir/plugins/archives/<recordId>.tgz`，模块/提示词说明/归档索引在 `plugins` 表及 `dataDir/plugins/installed/<recordId>/`。安装 / 卸载等管理动作和成员启用切换广播 `plugins:update { type, at }`，客户端重拉当前视角的市场或后台列表。插件上传入口只有管理员 API 和后台，成员界面没有任何上传 / 任意安装入口。
+- **信任边界**：服务端插件是管理员信任的原生或提示词代码；DSH 插件在 DSH 的 sdk-minimal 环境运行但仍不是操作系统沙箱，管理员只应上传可信包。无签名校验、无第三方依赖自动安装、无插件回滚或自动更新，v1.3.0 不提供 IM 聊天本身的插件扩展或独立插件 UI。完整包契约、错误码与限制见 [PLUGINS.md](PLUGINS.md)、[API.md](API.md)。
 
 ## WebSocket 与实时状态
 
@@ -125,6 +140,7 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 - 首个连接上线时向所有连接广播 presence:update online=true；最后一个连接关闭时写入 last_seen_at 并广播 online=false、lastSeenAt。
 - 每个连接打开时收到 hello { onlineUserIds: [...] }。客户端发送 ping，服务端回 pong。
 - 服务端广播事件包括：message:new、message:update、conversation:new、conversation:update、conversation:read、conversation:deleted、presence:update、directory:update、user:update、settings:update、friend:update、session:revoked，以及 v1.1.0 的 ai:update（AI 设置/凭据/主机状态）与 ai:run（AI 运行状态）。客户端收到事件后局部更新状态，必要时重新拉取。
+- 服务端广播事件包括：message:new、message:update、conversation:new、conversation:update、conversation:read、conversation:deleted、presence:update、directory:update、user:update、settings:update、friend:update、session:revoked，以及 v1.1.0 的 ai:update（AI 设置/凭据/主机状态）与 ai:run（AI 运行状态），v1.3.0 新增 plugins:update（服务端插件目录或启用状态变化，客户端重新拉取对应列表）。客户端收到事件后局部更新状态，必要时重新拉取。
 - AI 设备主机使用独立的 /api/ai/hosts/ws，使用登记返回的一次性 host token 鉴权，不计入在线用户 presence；主机连接保存在 aiService.hostConnections 中。协议交易为 server→host:run 与 host→server:host:result；详见 [API.md](API.md)。
 - 退出、退出其他设备、密码修改、封禁等会向被撤销的设备发送 session:revoked 并关闭其 WebSocket（封禁 code 4001，登出 code 4002）。WebSocket 不可用或断开时，客户端重连并做增量 / 全量同步。
 
@@ -139,6 +155,7 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 ## Web 前端
 
 - 源码：web/src/main.js、App.vue、components/*.vue、store/index.js、utils/http.js、utils/notify.js、utils/format.js、styles.css、ai.css；v1.1.0 新增 AiView.vue（工作台/个人 Key/主机选择）与 AdminAiPanel.vue（AI 管理）。
+- 源码：web/src/main.js、App.vue、components/*.vue、store/index.js、utils/http.js、utils/notify.js、utils/format.js、styles.css、ai.css；v1.1.0 新增 AiView.vue（工作台/个人 Key/主机选择）与 AdminAiPanel.vue（AI 管理）。 v1.3.0 新增 PluginMarketplaceView.vue（成员插件市场与启用开关）、AdminPluginsPanel.vue（内置安装、上传、卸载/重装/删除）与 plugins.css；Sidebar 增加成员“插件”，Admin 增加“服务端插件”。
 - 用一个 Vue reactive 状态 store（不引入 Vue Router / Pinia）；各组件读取 state 并调用 store 导出的动作。state 中包括会话列表、当前会话与成员、消息、通讯录、好友、管理后台数据、在线表、通知与弹窗 UI 状态。
 - HTTP 封装在 utils/http.js：TOKEN_KEY = lanlink.token，token 存在浏览器 localStorage；附 Bearer 头；文件 URL 携带 ?token= 供图片、音频、视频、下载使用；uploadFile 用 XHR 显示上传进度。
 - 登录后 boot() 拉取设置 / org / conversations / friends 并 connectWS；token 失效处理为清除本地会话回到登录页。
@@ -182,4 +199,5 @@ client/ + electronDist ──(scripts/build-client.mjs)──▶ release/LANLink
 - 文件接口的成员校验缺口（见上文“文件”）以及没有 HTTPS，是当前版本的实际边界。
 - 无离线移动推送、无群通话、无 TURN、无屏幕共享；浏览器媒体权限受安全上下文限制。
 - AI 凭据虽然加密存储，但管理员可以配置 AI、修改 DSH 命令并读取所有会话；设备主机会通过明文 ws:// 收到本次调用的解密 API Key（设备必须是用户信任的）。DSH：禁止的是配置中的 shell/文件工具，不是操作系统级沙箱；只使用 sdk-minimal 且无工具，因此当前 AI 只回答文本。未做逐用户配额/计费/审计。
+- AI 凭据虽然加密存储，但管理员可以配置 AI、修改 DSH 命令并读取所有会话；设备主机会通过明文 ws:// 收到本次调用的解密 API Key（设备必须是用户信任的）。DSH：禁止的是配置中的 shell/文件工具，不是操作系统级沙箱；v1.3.0 的管理员安装插件是可选用工具（如只读团队时钟）或提示词技能，当前仍没有终端或文件系统工具。服务端插件没有代码签名或 OS 沙箱，安装即赋予管理员信任的执行能力；只允许可信管理员上传，`.tgz` 限额仅防误操作与资源滥用，不是安全隔离。未做逐用户配额/计费/审计。
 - 真实 Chromium 窗口、双机 WebRTC 或真实外部 LLM 的实网测试未在当前验证环境执行；参见 [VERIFICATION.md](VERIFICATION.md)。

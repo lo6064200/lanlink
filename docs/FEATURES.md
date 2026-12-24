@@ -92,7 +92,7 @@
 
 - 交付形态：单文件 Windows 服务端 LANLink-Server.exe，内嵌 Web UI；Windows 便携桌面客户端 LANLink-Client.exe（Electron）。
 - 服务端一条命令即可启动：HTTP API、WebSocket、SQLite（WAL）、静态 Web 资源在同一个 Bun 进程内。
-- 数据默认保存在可执行文件旁的 lanlink-data/：lanlink.db、uploads/，以及 v1.1.0 的 AI 主密钥 ai-master.key 与 DSH 会话目录 ai/（v1.2.0 起其中还含内置 DSH 运行时的首次解压缓存，约 348 MB、可重建）；可用 --data-dir 指定。
+- 数据默认保存在可执行文件旁的 lanlink-data/：lanlink.db、uploads/，v1.1.0 的 AI 主密钥 ai-master.key 与 DSH 会话目录 ai/（v1.2.0 起其中还含内置 DSH 运行时的首次解压缓存，约 348 MB、可重建），以及 v1.3.0 的服务端插件 installed/ 物化目录、archives/ 上传包存档和 runtime/ 补丁；可用 --data-dir 指定。
 - 服务端命令行：--port / -p、--host、--data-dir、--web-dir、--no-open、--quiet、--version、--help；同名环境变量：LANLINK_PORT、LANLINK_HOST、LANLINK_DATA_DIR、LANLINK_WEB_DIR、LANLINK_NO_OPEN。AI 凭据主密钥可用 LANLINK_AI_SECRET 配置。
 - 备份：停止服务端后复制整个数据目录；恢复时放回原位。清空数据后首次启动会重新生成初始管理员。
 - 响应式 Web/H5：桌面与手机浏览器都可访问同一服务端；桌面客户端支持记住服务器地址、切换服务器和首次局域网 HTTP 地址自动重启以启用媒体权限。
@@ -111,6 +111,15 @@
 - **视觉、联网与深度思考**：Agent 可以看图理解图片；启用 `web_search` 与 `web_fetch` 联网搜索并读取网页；深度思考强度可设为 off/low/high/max（默认 high），随 DSH initialize 下发。默认模型 `deepseek-flash`（支持图片与工具），provider `deepseek-official`。这些能力依赖兼容的模型/接口与有效 API Key。
 - **安全边界**：API Key 在服务端用 AES-256-GCM 加密；DSH 子进程的终端/Shell/本地文件工具和会话日志上传被显式关闭，仅开启联网所需 `web_search`/`web_fetch`；运行使用独立 DSH_HOME 与工作区。使用设备主机时，解密后的 Key 与本次图片会经局域网明文 WebSocket 传给该受信任设备。请只使用可信模型服务商，不要把公网不可信 URL 随意交给 Agent 读取。
 - **未提供**：群聊内 AI 机器人、群 @ 自动回复、语音/视频/文档理解、流式输出、运行中取消、逐用户用量/配额/计费、自定义工具/MCP、代码执行或自动执行任务。AI 相关测试用真实内置 DSH + 本地模拟 Messages API 验证图片块、联网工具声明与 reasoningEffort；未使用真实 LLM Key 做在线回答/搜索质量测试。
+
+## 12. 服务端插件市场（v1.3.0）
+
+- **服务器管理员统一安装**：管理后台新增“服务端插件”。可一键安装内置插件（团队时钟：DSH 工具；会议纪要、文字润色：提示词技能），或上传按清单制作的 `.tgz` 安装。上传包只放在服务器上；成员客户端没有上传或任意安装入口，直接调用管理 API 也需要管理员角色（普通成员得到 403）。
+- **成员市场只显示服务器已安装项**：左侧“插件”页使用 `/api/plugins/marketplace`，只返回 `installed=1` 的服务器插件。每个成员按账号独立“为我的 AI 启用/停用”，可在多设备保持；没在市场中显示的插件无法被启用，服务端返回 404 `PLUGIN_NOT_AVAILABLE`。
+- **每个插件独立生效**：DSH 工具通过服务端生成的绝对路径补丁接入任务，提示词技能只在当前用户启用后追加到该次任务的系统提示词。成员只启用某个插件时，AI 任务固定走服务器内置主机；服务器主机忙就排队，不会将插件文件下发给 Electron 设备主机。管理员仍需逐项为本人启用。
+- **生命周期与一致性**：管理员卸载会将插件从全部成员市场移除、清除所有个人启用和物化文件；之后可从保留的安装记录/上传存档重新安装，但不会自动恢复旧启用。已卸载的上传插件可彻底删除（同时删除存档并释放 slug）；已安装的插件不可直接删除。内置目录项来自程序内建清单，自定义插件记录是已上传文件。管理操作和成员启用会广播 `plugins:update`，已打开的相关界面重新加载。
+- **上传约束**：gzip tar 包，压缩后 ≤12 MB、解压后总量 ≤32 MB 且 ≤1200 文件；拒绝绝对路径、`..` 等越界路径。清单可为根目录 `lanlink-plugin.json` 或 `package.json` 的 `lanlink` 对象，要求 `id`/`name`/`version`/`kind`，`skill` 提供 10–12000 字 `prompt`，`dsh` 提供 ESM `entry`（默认 `index.mjs`），可选 JSON 数组 `--patch` 与配置对象。不执行 npm/pnpm 安装、不自动联网下载依赖；原生 DSH YAML bundle 不能直接上传。详见 [PLUGINS.md](PLUGINS.md)。
+- **信任边界与未提供**：上传的 DSH 代码与提示词只应来自管理员审阅过的可信来源；服务端不做签名扫描、权限声明或 OS 级沙箱，插件代码权限与服务端进程相同。DSH 基础安全 patch 仍然生效（shell/文件/终端工具禁用，联网工具仍由既有设置控制）。当前不提供在线插件商店/远程仓库、原地升级、版本选择与回滚、第三方依赖的自动安装、客户端 UI/Electron 扩展，也不在群聊或普通 IM 中执行插件。
 
 ## 尚未包含或已知边界
 

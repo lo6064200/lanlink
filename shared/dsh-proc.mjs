@@ -259,6 +259,37 @@ export function makeDshPatch(workspace) {
   ];
 }
 
+// DSH bundle patches load the plugin by absolute file path. Its bare imports
+// (for example @deepseek-ai/dsh-tools) must therefore also see the bundled
+// runtime dependencies. A junction in the installed plugin directory supplies
+// that resolution without copying the whole runtime per plugin.
+export function ensurePluginDependencyLink(pluginDir, runtimeRoot) {
+  try {
+    const target = path.join(runtimeRoot, "node_modules");
+    if (!fs.statSync(target).isDirectory()) return false;
+    const link = path.join(pluginDir, "node_modules");
+    let st = null;
+    try { st = fs.lstatSync(link); } catch (e) { if (e.code !== "ENOENT") return false; }
+    if (st) {
+      if (st.isSymbolicLink()) {
+        try { if (fs.realpathSync(link) === fs.realpathSync(target)) return true; } catch {}
+        try { fs.unlinkSync(link); } catch { return false; }
+      } else if (st.isDirectory()) {
+        // Bun on Windows reports a directory junction as a directory. Its
+        // device/inode identity still matches the target, unlike a copied dir.
+        const ts = fs.statSync(target);
+        if (st.dev === ts.dev && st.ino && st.ino === ts.ino) return true;
+        return false;
+      } else return false;
+    }
+    fs.symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+    // Record ownership so uninstall can detach the junction with rmdir instead
+    // of recursive delete (Bun follows a Windows junction during rmSync).
+    try { fs.writeFileSync(path.join(pluginDir, ".lanlink-runtime-link"), path.resolve(target), "utf8"); } catch {}
+    return true;
+  } catch { return false; }
+}
+
 function sessionEventText(event) {
   const message = event && event.data && event.data.message;
   const blocks = message && (message.content || message.contentBlocks);
@@ -309,12 +340,14 @@ export async function runDshJob(job) {
   let command = String(runtime.command || "").trim();
   let entry = String(runtime.entry || "").trim();
   let profile = String(runtime.profile || "sdk-minimal").trim() || "sdk-minimal";
+  let runtimeRoot = "";
   if (!command) {
     try {
       const bundled = await ensureBundledDshRuntime({ cacheDir: path.join(path.dirname(dshHome), "runtime"), profile });
       command = bundled.command;
       entry = bundled.entry;
       profile = bundled.profile || profile;
+      runtimeRoot = bundled.root || "";
     } catch (bundleErr) {
       throw new DshError(String(bundleErr && bundleErr.message || bundleErr), bundleErr && bundleErr.code || "DSH_BUNDLE_ERROR");
     }
@@ -322,7 +355,30 @@ export async function runDshJob(job) {
   if (!command) throw new DshError("尚未配置 DSH 运行时命令", "DSH_NOT_CONFIGURED");
   const args = [];
   if (entry) args.push(entry);
-  args.push("--profile", profile, "--patch", patchPath);
+  args.push("--profile", profile);
+  const pluginPatches = [];
+  for (const candidate of Array.isArray(job.pluginPatchPaths) ? job.pluginPatchPaths : []) {
+    const pluginPatch = path.resolve(String(candidate || ""));
+    try { if (!fs.statSync(pluginPatch).isFile()) throw new Error("not a file"); }
+    catch { throw new DshError("已启用的服务端插件文件缺失，请管理员重新安装该插件。", "DSH_PLUGIN_MISSING"); }
+    pluginPatches.push(pluginPatch);
+  }
+  const pluginModuleDirs = [];
+  for (const candidate of Array.isArray(job.pluginModuleDirs) ? job.pluginModuleDirs : []) {
+    const pluginDir = path.resolve(String(candidate || ""));
+    try { if (!fs.statSync(pluginDir).isDirectory()) throw new Error("not a directory"); }
+    catch { throw new DshError("已启用的服务端插件文件缺失，请管理员重新安装该插件。", "DSH_PLUGIN_MISSING"); }
+    pluginModuleDirs.push(pluginDir);
+  }
+  // Plugin layers go before the LANLink safety layer: its disabled shell and
+  // filesystem rows must remain the last word even if a plugin declares them.
+  for (const pluginPatch of pluginPatches) args.push("--patch", pluginPatch);
+  args.push("--patch", patchPath);
+  if (runtimeRoot) {
+    for (const pluginDir of pluginModuleDirs) {
+      ensurePluginDependencyLink(pluginDir, runtimeRoot);
+    }
+  }
   const env = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (k.toUpperCase().startsWith("DSH_")) continue;
@@ -336,6 +392,7 @@ export async function runDshJob(job) {
   let systemPrompt = String(job.persona || "你是一个乐于助人的 AI 助手。");
   if (job.description) systemPrompt += "\n\n你的职责说明：\n" + String(job.description);
   if (job.agentName) systemPrompt += "\n\n你正在 LANLink（局域网即时通讯工具）中，以“" + String(job.agentName).slice(0, 60) + "”的身份和用户对话。请使用用户使用的语言，给出清晰、实用的回答。";
+  if (job.skillPrompt) systemPrompt += "\n" + String(job.skillPrompt);
   env.DSH_SYSTEM_PROMPT = systemPrompt;
 
   const secret = String(job.apiKey || "");

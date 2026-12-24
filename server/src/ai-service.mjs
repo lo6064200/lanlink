@@ -47,10 +47,11 @@ function hostDto(row, online) {
 
 /** AI agent, credentials, host scheduling and persistent conversation service. */
 export class AiService {
-  constructor({ db, dataDir, vault, sendToUser, broadcast, sendToConversation, insertMessage, insertSystemMessage }) {
+  constructor({ db, dataDir, vault, plugins, sendToUser, broadcast, sendToConversation, insertMessage, insertSystemMessage }) {
     this.db = db;
     this.dataDir = dataDir;
     this.vault = vault || new AiVault(dataDir);
+    this.plugins = plugins || null;
     this.sendToUser = sendToUser;
     this.broadcast = broadcast;
     this.sendToConversation = sendToConversation;
@@ -365,6 +366,10 @@ export class AiService {
   }
 
   _chooseHost(run) {
+    // Server plugins contain local code/prompt files that an independent host
+    // cannot read. Run such conversations on the server only; if it is busy,
+    // return null so the run waits in the queue instead of losing its plugins.
+    if (this.plugins?.hasForUser(run.user_id)) return this.hostBusy.has(SERVER_HOST) ? null : SERVER_HOST;
     const settings = this.getSettings();
     const prefRow = this.db.query("SELECT host_id FROM ai_user_prefs WHERE user_id = ?").get(run.user_id);
     const pref = prefRow?.host_id || "";
@@ -409,6 +414,9 @@ export class AiService {
 
   _buildJob(run, hostId, credential) {
     const settings = this.getSettings();
+    const pluginCtx = hostId === SERVER_HOST && this.plugins
+      ? this.plugins.runContextForUser(run.user_id)
+      : { patchPaths: [], moduleDirs: [], skillPrompt: "" };
     const agent = this._agentByUserId(this.db.query("SELECT sender_id FROM messages WHERE id = ?").get(run.prompt_message_id)?.sender_id || 0) || this._agentRow(run.agent_id);
     const promptRow = this.db.query("SELECT * FROM messages WHERE id = ?").get(run.prompt_message_id);
     const agentRow = this._agentRow(run.agent_id);
@@ -425,6 +433,7 @@ export class AiService {
       images: this._imagesForPrompt(promptRow).images,
       reasoningEffort: settings.reasoningEffort,
       timeoutMs: RUN_TIMEOUT_MS - 60000, apiKey: credential.apiKey, apiKeySource: credential.source,
+      pluginPatchPaths: pluginCtx.patchPaths, pluginModuleDirs: pluginCtx.moduleDirs, skillPrompt: pluginCtx.skillPrompt,
     };
   }
 

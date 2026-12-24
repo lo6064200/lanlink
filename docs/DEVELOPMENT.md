@@ -60,7 +60,9 @@ bun run server/src/index.mjs --port 3210 --data-dir ./lanlink-data --no-open
 - 入口 `web/src/main.js` 从 `vue/dist/vue.esm-bundler.js` 引入带运行时模板编译器的 Vue，挂载 `App.vue`；所有全局样式在 `web/src/styles.css`。组件不能带 `<style>` 块（`scripts/build-web.mjs` 会报错），样式统一写在 styles.css。
 - `scripts/build-web.mjs` 是自定义的小型 Bun.build 插件：用 `@vue/compiler-sfc` 的 `parse / compileScript / compileTemplate` 编译每个 `.vue`，再把单个入口打包到 `web/dist/assets/app.js` 并生成 `index.html`。不用调整 Vite 配置。
 - `web/src/store/index.js` 是 reactive 状态仓库（没有 Pinia、没有 Vue Router）：维护登录态、会话、消息、成员、好友、管理后台、通话状态，以及 v1.1.0 的 `state.ai`（AIStatus、本地主机、`runs` 按会话保存最近 AIRun）、`state.admin.ai`、WS `ai:update`/`ai:run` 处理与 AI 动作。页面组件只做展示与调用 store 动作。
+- `web/src/store/index.js` 是 reactive 状态仓库（没有 Pinia、没有 Vue Router）：维护登录态、会话、消息、成员、好友、管理后台、通话状态，以及 v1.1.0 的 `state.ai`（AIStatus、本地主机、`runs` 按会话保存最近 AIRun）、`state.admin.ai`、WS `ai:update`/`ai:run` 处理与 AI 动作。v1.3.0 新增 `state.plugins`（成员只读的服务器已安装插件目录、enabledCount）与 `state.admin.plugins`，WS `plugins:update` 只刷新已加载的对应列表。页面组件只做展示与调用 store 动作。
 - `web/src/ai.css` 是 AI 工作台、AI 聊天横幅和管理面板的专用样式（在 `main.js` 中紧跟 `styles.css` 引入）。`AiView.vue`（AI 工作台）和 `AdminAiPanel.vue`（管理后台 AI 区）是 v1.1.0 新增；`App.vue`/`Sidebar.vue`/`ChatView.vue`/`AdminView.vue` 负责接入。
+- `web/src/ai.css` 是 AI 工作台、AI 聊天横幅和管理面板的专用样式（在 `main.js` 中紧跟 `styles.css` 引入）。`AiView.vue`（AI 工作台）和 `AdminAiPanel.vue`（管理后台 AI 区）是 v1.1.0 新增；`App.vue`/`Sidebar.vue`/`ChatView.vue`/`AdminView.vue` 负责接入。v1.3.0 的 `PluginMarketplaceView.vue`（仅展示并启用服务器已安装插件）和 `AdminPluginsPanel.vue`（内置安装、上传、卸载、重装、删除）使用 `web/src/plugins.css`，成员普通标签页为“插件”，管理后台分区为“服务端插件”。管理员上传时 `store.uploadAdminPlugin(file)` 先把 File 转成 ArrayBuffer 再 POST 原始字节并设置 `X-File-Name`，便于嵌入式 WebView 与测试 DOM 都能工作。
 - `web/src/utils/http.js` 封装 token 存储（localStorage 的 `lanlink.token`）、Bearer 请求、错误 `ApiError`、文件 URL 与 XHR 上传进度。`utils/notify.js` 封装 AudioContext 提示音、浏览器 Notification 权限和桌面通知；`utils/format.js` 为时间、大小、文件类型与预览辅助。
 - `web/src/components/` 主要文件：`Sidebar.vue`（导航、会话列表）、`ChatView.vue`（聊天布局、搜索、滚动、加载更多）、`MessageItem.vue`（各消息类型、回复、撤回）、`Composer.vue`（输入、表情、上传、录制、@）、`GroupInfoPanel.vue`、`ProfileDialog.vue`、`AdminView.vue`、`DirectoryView.vue`、`FriendsView.vue`、`NewChatDialog.vue`、`UserCardDialog.vue`、`CallOverlay.vue`、`VoiceBubble.vue`、`ImageLightbox.vue`、`FilePreviewDialog.vue` 等。
 - 布局是桌面优先 + <860px 响应式侧栏；窄屏由 `App.vue` 的 `mobile-pane-open` 切换会话列表和主面板。修改 UI 时请同时检查 1440px 与手机宽度。
@@ -77,7 +79,10 @@ bun run server/src/index.mjs --port 3210 --data-dir ./lanlink-data --no-open
 | `server/src/util.mjs` | `HttpError`、输入校验、敏感词掩码、公开/管理设置读取 |
 | `server/src/ai-service.mjs` | AiService：AIAgent 虚拟用户、API Key 策略、运行队列、内置/设备主机派发、DSH 会话记录、运行状态 |
 | `server/src/ai-vault.mjs` | API Key 的 AES-256-GCM 加密与解密（主密钥来自 `LANLINK_AI_SECRET` 或 `dataDir/ai-master.key`） |
+| `server/src/ai-vault.mjs` | API Key 的 AES-256-GCM 加密与解密（主密钥来自 `LANLINK_AI_SECRET` 或 `dataDir/ai-master.key`） |
+| `server/src/plugins.mjs` | PluginService：服务端插件记录、内置安装、`.tgz` manifest 校验与解包、DSH patch 路径改写、成员启用表、运行上下文与 `plugins:update` 广播 |
 | `shared/dsh-proc.mjs` | 用真实 Node 启动 DSH CLI、JSON-RPC initialize/session/resume/session/prompt/session/wait、事件解析、超时与工具锁定 patch |
+| `shared/dsh-proc.mjs` | 用真实 Node 启动 DSH CLI、JSON-RPC initialize/session/resume/session/prompt/session/wait、事件解析、超时与工具锁定 patch；v1.3.0 先加载已启用插件的 patch，再加载最终安全 patch，追加可选提示词技能并建立插件 `node_modules` junction |
 | `shared/ai-host.mjs` | Electron 设备 AI 主机：登记信息、连接 `/api/ai/hosts/ws`、串行执行 host:run、上报结果、重连 |
 | `server/src/embedded-web.mjs` | 生成的嵌入资源表（base64 + size + sha256），不要手改 |
 
@@ -93,17 +98,20 @@ bun run server/src/index.mjs --port 3210 --data-dir ./lanlink-data --no-open
 ## 测试
 
 ~~~powershell
-bun run test:all          # bun test tests（20 个测试）+ 13 步 UI 冒烟
+bun run test:all          # bun test tests（31 个测试）+ 18 步 UI 冒烟
 bun run test:ai-host      # 只跑 3 个设备 AI 主机测试
 bun run test:client       # first 与 saved 两个 Electron main mock 场景
+bun run runtime:verify    # 真实内置 DSH + mock Messages API，含团队时钟与会议纪要插件
 bun run build:server      # 验证打包（先确保已经 web:embed）
 ~~~
 
 - `tests/api.test.mjs`：Bun test；每个测试使用临时目录和随机端口，覆盖认证、注册开关、部门、资料、会话、敏感词、群权限、撤回、搜索、文件 Range、好友、封禁、WebSocket、通话信令、群主转让等。新增 API 时优先在这里加一个独立测试。
 - `tests/ui-smoke.mjs`：用 happy-dom 提供 DOM、用真实服务中心和生产 `web/dist/assets/app.js` 跑完整流程。它不是像素级渲染测试；布局 API 与 `confirm` 做了最小 stub。它捕获 `console.error` 并在失败时打印状态简表。修改 UI 后必须重新 `web:build` 再跑。
 - `tests/ai.test.mjs`：4 个后端 AI 用例（管理员 AI 设置/Agent 人格、公司 Key、个人 BYOK、模拟设备主机 WS 的任务派发/结果/历史、换主机续作、运行失败、偏好等）。不连接真实 LLM；主机结果由测试通过 WebSocket 回传。
+- `tests/plugins.test.mjs`（v1.3.0，7 个后端用例）：空市场与权限、内置 DSH 工具安装与 `plugins:update`、成员启用是否触发服务器主机约束、卸载清空启用/删除冲突/重装、上传提示词技能与运行上下文、重装与删除归档、归档/manifest/越界路径校验和拒绝原生 DSH bundle、自定义 DSH patch 绝对路径改写与依赖链接、缺失插件文件时启动前报 `DSH_PLUGIN_MISSING`、内置标识删除后仍禁止上传占用。上传夹具用 `Bun.Archive.write` 临时生成 `.tgz`，不依赖网络或真实 LLM；真实内置 DSH 的插件加载、工具注册与执行另由 `runtime:verify` 覆盖。
 - `tests/ai-host.test.mjs`：3 个 Electron 端 AiHostManager 测试（凭据不泄漏、WebSocket 协议与串行任务、运行错误脱敏、4002 暂停/恢复、持久化等），用注入的 FakeWebSocket 与 runJob，不需要 Electron 窗口或真实 DSH。
-- UI 冒烟的步骤 11–13 使用上述真实服务端与设备主机 WS 模拟 AI 对话、公司/个人 Key、管理风格与跨设备历史；所有步骤使用生产 bundle。
+- `scripts/verify-dsh-runtime.mjs`（v1.3.0）：用真实打包的 DSH 0.3.0-rc.4 安装并启用团队时钟（DSH 工具）与会议纪要（提示词技能），对本地 mock Messages API 检查 `lanlink_server_time` 工具声明、技能已在 system 中，并直接用绑定后的 `@deepseek-ai/dsh-tools` 执行有效/无效 IANA 时区输入；它不连接真实 LLM，也不声称模型会自动决定调用工具。
+- UI 冒烟共 18 步：11–13 使用真实服务端与设备主机 WS 模拟 AI 对话、公司/个人 Key、管理风格与跨设备历史；14–18 走插件市场空状态、管理员内置安装/上传 `.tgz`、成员启停、卸载/重装、跨用户同步及无上传入口检查；所有步骤使用生产 bundle。
 - `scripts/verify-client-main.cjs`：将 `electron` 模块替换成 mock，检查首次连接局域网 HTTP 地址会保存服务器并 `app.relaunch`，再次启动时会带 `unsafely-treat-insecure-origin-as-secure` 并直接加载。它不启动真实 Electron 窗口。
 - 受限的 CI / 沙箱无法启动 Chromium/Electron 时，不要把 happy-dom 结果表述为“真实浏览器测试”。真实窗口启动、录音/摄像头/WebRTC 与双机网络验证仍需在有桌面会话的 Windows 机器手动执行，并把结果补充到 [VERIFICATION.md](VERIFICATION.md)。
 
@@ -116,7 +124,8 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 5. 验证好友申请/接受/拒绝/删除和“仅同群成员可加好友”；验证管理员封禁与解封。
 6. 用 `LANLink-Client.exe` 连接 LAN IP（第一次自动重启）、发送文字，授予麦克风/摄像头/通知权限后打通一次语音/视频、录一条语音并收到桌面通知。浏览器 H5 仅验证可信 HTTPS 或 localhost 场景。
 7. AI 助手：按 [AI.md](AI.md) 安装 DSH 并填写真实 API Key，管理后台创建两个不同人格的 Agent；普通成员在 AI 工作台输入问题并收到回复，确认管理员停用/启用、删除个人 Key、切换错的主机等错误路径；在两台设备登录确认对话记录存在；登记设备工作主机后选择它完成一次运行，再换主机测试 fallback。
-8. 在 `docs/VERIFICATION.md` 记录日期、系统、通过的步骤和未通过的项。
+8. 服务端插件：管理员在“服务端插件”安装团队时钟 / 会议纪要 / 文字润色，成员在“插件”标签只看得到这些已安装插件并可独立启停；上传一个 manifest 合规的提示词技能 `.tgz`，确认成员立即可见、管理员卸载后成员不可见、重装后需成员重新启用、卸载后才能彻底删除。检查普通成员没有任何上传或安装任意包的入口。真实 LLM 下若已配置 Key，可试用团队时钟工具；未执行真实模型调用时应在验证记录明确写“未验证”。
+9. 在 `docs/VERIFICATION.md` 记录日期、系统、通过的步骤和未通过的项。
 
 ## Electron 客户端
 
@@ -130,10 +139,10 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 
 ## 版本与发布
 
-1. 同步版本号：`package.json` 的 `version` 和 `server/src/app.mjs` 的 `VERSION`（当前 1.2.0）；`scripts/build-server.mjs` 会读取 package.json 并自动生成四段式文件版本，无需手改。文档里的版本/哈希按需更新。
+1. 同步版本号：`package.json` 的 `version` 和 `server/src/app.mjs` 的 `VERSION`（当前 1.3.0）；`scripts/build-server.mjs` 会读取 package.json 并自动生成四段式文件版本，无需手改。文档里的版本/哈希按需更新。
 2. 运行 `bun run test:all`、`bun run test:client` 与 `bun run runtime:verify`；先确保 `runtime/dsh-runtime.tar.gz` 存在（首次或升级 DSH 时执行 `node scripts/build-dsh-runtime.mjs`）。
 3. `bun run build`，核对 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 的时间与 SHA-256；`bun run build` 会重新生成 `web/dist` 和 `embedded-web.mjs`。确认服务端 exe 尾部有 `LLDSH001` 归档、客户端资源里有 `dsh-runtime.tar.gz`，并重新生成 `release/SHA256SUMS.txt`。
-4. 提交源码（不要提交生成物和 `lanlink-data`），推送 `main` 和 tag（如 `v1.2.0`）。在 Windows 本地运行 `bun run build` 后，用 GitHub CLI 创建 Release 并上传 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 与 `release/SHA256SUMS.txt`，例如：`gh release create v1.2.0 release/LANLink-Server.exe release/LANLink-Client.exe release/SHA256SUMS.txt --title "邻语 LANLink v1.2.0" --notes-file RELEASE_NOTES.md`。仓库当前不依赖 GitHub Actions，发布由维护者在本地完成。
+4. 提交源码（不要提交生成物和 `lanlink-data`），推送 `main` 和 tag（如 `v1.3.0`）。在 Windows 本地运行 `bun run build` 后，用 GitHub CLI 创建 Release 并上传 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 与 `release/SHA256SUMS.txt`，例如：`gh release create v1.3.0 release/LANLink-Server.exe release/LANLink-Client.exe release/SHA256SUMS.txt --title "邻语 LANLink v1.3.0" --notes-file RELEASE_NOTES.md`。仓库当前不依赖 GitHub Actions，发布由维护者在本地完成。
 5. 把实际验证结果写入 [VERIFICATION.md](VERIFICATION.md)，并在 Release Notes 写明未签名、仅 Windows、无移动原生包等边界。
 
 ## 常见问题
@@ -151,6 +160,8 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 
 - [README](../README.md)：产品说明、安装与使用。
 - [AI](AI.md)：AI 助手配置、DSH 运行时安装、设备主机与跨设备续作。
+- [AI](AI.md)：AI 助手配置、DSH 运行时安装、设备主机与跨设备续作。
+- [PLUGINS](PLUGINS.md)：服务端插件市场、管理员生命周期、上传 manifest 契约与信任边界。
 - [FEATURES](FEATURES.md)：功能范围与已知边界。
 - [ARCHITECTURE](ARCHITECTURE.md)：模块、数据表、权限、实时与安全边界。
 - [API](API.md)：HTTP 接口、DTO 与 WebSocket。

@@ -1,0 +1,226 @@
+<script setup>
+import { computed, onMounted, ref } from "vue";
+import { state, loadAdminPlugins, installBuiltinPlugin, adminPluginAction, uploadAdminPlugin, loadMarketplace, toast } from "../store/index.js";
+import { Puzzle, Upload, Loader2, RefreshCw, Package, Trash2, RotateCcw, PowerOff, ShieldCheck, FileArchive, CheckCircle2, Users, Info, Server, Wrench, Sparkles } from "lucide-vue-next";
+
+const busy = ref("");
+const uploading = ref(false);
+const fileInput = ref(null);
+const chosenFile = ref(null);
+const records = computed(() => state.admin.plugins.items || []);
+const catalog = computed(() => state.admin.plugins.catalog || []);
+const stats = computed(() => state.admin.plugins.stats || { total: 0, installed: 0, userInstalls: 0 });
+const loaded = computed(() => !!state.admin.plugins.loaded);
+
+onMounted(() => { loadAdminPlugins(); });
+
+function recordFor(item) { return records.value.find((row) => row.source === "builtin" && row.slug === item.id) || null; }
+function refreshMarketplaceIfLoaded() { if (state.plugins.loaded) loadMarketplace(); }
+function fmtSize(bytes) {
+  if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + " MB";
+  return Math.max(0.1, bytes / 1024).toFixed(1) + " KB";
+}
+
+async function refresh() {
+  if (busy.value || uploading.value) return;
+  await loadAdminPlugins();
+  refreshMarketplaceIfLoaded();
+}
+
+async function installCatalog(item) {
+  if (busy.value) return;
+  busy.value = "catalog:" + item.id;
+  try {
+    await installBuiltinPlugin(item.id);
+    toast("已安装「" + item.name + "」", "success");
+    refreshMarketplaceIfLoaded();
+  } catch (err) { toast(err.message || "安装插件失败", "error"); }
+  finally { busy.value = ""; }
+}
+
+async function uninstallRecord(plugin) {
+  if (!plugin || busy.value) return;
+  if (!window.confirm("确定要卸载「" + plugin.name + "」吗？\n\n卸载后所有成员将立即无法使用该插件，已启用的记录也会被清除；原安装包会保留，可以稍后重新安装。")) return;
+  busy.value = "record:" + plugin.id;
+  try {
+    await adminPluginAction(plugin.id, "uninstall");
+    toast("已卸载「" + plugin.name + "」", "success");
+    refreshMarketplaceIfLoaded();
+  } catch (err) { toast(err.message || "卸载插件失败", "error"); }
+  finally { busy.value = ""; }
+}
+
+async function reinstallRecord(plugin) {
+  if (!plugin || busy.value) return;
+  busy.value = "record:" + plugin.id;
+  try {
+    await adminPluginAction(plugin.id, "reinstall");
+    toast("已重新安装「" + plugin.name + "」", "success");
+    refreshMarketplaceIfLoaded();
+  } catch (err) { toast(err.message || "重新安装失败", "error"); }
+  finally { busy.value = ""; }
+}
+
+async function deleteRecord(plugin) {
+  if (!plugin || busy.value) return;
+  if (!window.confirm("确定要彻底删除「" + plugin.name + "」吗？\n\n此操作会删除插件记录和服务器上的原始安装包，之后必须重新上传才能恢复，且无法撤销。")) return;
+  busy.value = "record:" + plugin.id;
+  try {
+    await adminPluginAction(plugin.id, "delete");
+    toast("已彻底删除「" + plugin.name + "」", "success");
+    refreshMarketplaceIfLoaded();
+  } catch (err) { toast(err.message || "删除插件失败", "error"); }
+  finally { busy.value = ""; }
+}
+
+function chooseFile(event) {
+  chosenFile.value = (event.target.files && event.target.files[0]) || null;
+}
+function clearChosenFile() {
+  chosenFile.value = null;
+  if (fileInput.value) fileInput.value.value = "";
+}
+async function uploadPlugin() {
+  if (uploading.value) return;
+  if (!chosenFile.value) { toast("请先选择一个 .tgz 插件包", "info"); return; }
+  if (chosenFile.value.size > 12 * 1024 * 1024) { toast("插件包不能超过 12 MB", "error"); return; }
+  uploading.value = true;
+  try {
+    await uploadAdminPlugin(chosenFile.value);
+    toast("插件包已上传并安装", "success");
+    clearChosenFile();
+    refreshMarketplaceIfLoaded();
+  } catch (err) { toast(err.message || "上传插件包失败", "error"); }
+  finally { uploading.value = false; }
+}
+</script>
+
+<template>
+  <section class="admin-section plugin-admin">
+    <div class="admin-card-head">
+      <div>
+        <h2>服务端插件市场</h2>
+        <p>统一安装、卸载和管理 DSH 工具与提示词技能。只有服务器已安装的插件，成员才能在「插件」页看到并为自己启用。</p>
+      </div>
+      <div class="plugin-admin-head-actions">
+        <button class="btn btn-ghost btn-sm" type="button" :disabled="!!busy || uploading" @click="refresh">
+          <RefreshCw :size="14" :class="{ spin: state.admin.plugins.loading }" /> 刷新
+        </button>
+      </div>
+    </div>
+
+    <div class="plugin-admin-stats">
+      <div class="plugin-admin-stat"><span>插件记录</span><strong>{{ stats.total }}</strong></div>
+      <div class="plugin-admin-stat"><span>服务器已安装</span><strong>{{ stats.installed }}</strong></div>
+      <div class="plugin-admin-stat"><span>成员启用数</span><strong>{{ stats.userInstalls }}</strong></div>
+      <div class="plugin-admin-policy"><ShieldCheck :size="16" /><span>客户端没有安装或上传插件的入口，只能启用这里已安装的插件。</span></div>
+    </div>
+
+    <div v-if="state.admin.plugins.loading && !loaded" class="panel-empty"><Loader2 :size="24" class="spin" /><p>正在加载服务端插件…</p></div>
+
+    <template v-else>
+      <section class="panel plugin-admin-block">
+        <div class="plugin-admin-block-head">
+          <h3><Puzzle :size="17" /> 内置插件目录</h3>
+          <span>由服务器管理员一键安装</span>
+        </div>
+        <div class="plugin-catalog-grid">
+          <article v-for="item in catalog" :key="item.id" class="plugin-catalog-card">
+            <div class="plugin-catalog-top">
+              <span class="plugin-catalog-icon"><component :is="item.kind === 'dsh' ? Wrench : Sparkles" :size="18" /></span>
+              <div>
+                <h3>{{ item.name }}</h3>
+                <div class="plugin-catalog-meta">{{ item.kind === "dsh" ? "DSH 工具" : "提示词技能" }} · v{{ item.version }} · {{ item.category }}</div>
+              </div>
+            </div>
+            <p class="plugin-catalog-desc">{{ item.description }}</p>
+            <div class="plugin-catalog-foot">
+              <span v-if="item.installed" class="plugin-admin-chip on"><CheckCircle2 :size="12" /> 已安装</span>
+              <template v-else>
+                <span v-if="recordFor(item)" class="plugin-admin-chip off">已卸载，可重装</span>
+                <button v-if="recordFor(item)" class="btn btn-ghost btn-sm" type="button" :disabled="!!busy" @click="reinstallRecord(recordFor(item))">
+                  <Loader2 v-if="busy === 'record:' + recordFor(item).id" :size="14" class="spin" /><RotateCcw v-else :size="14" /> 重新安装
+                </button>
+                <button v-else class="btn btn-primary btn-sm" type="button" :disabled="!!busy" @click="installCatalog(item)">
+                  <Loader2 v-if="busy === 'catalog:' + item.id" :size="14" class="spin" /><Package v-else :size="14" /> 安装到服务器
+                </button>
+              </template>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel plugin-admin-block">
+        <div class="plugin-admin-block-head">
+          <h3><Server :size="17" /> 已管理的插件</h3>
+          <span>卸载会立即对全部客户端生效</span>
+        </div>
+        <div v-if="!records.length" class="plugin-admin-empty">
+          <Puzzle :size="22" /><p>还没有插件记录。可以安装内置插件，或在下方上传自定义插件包。</p>
+        </div>
+        <div v-else class="plugin-admin-records">
+          <article v-for="plugin in records" :key="plugin.id" class="plugin-admin-record" :class="{ off: !plugin.installed }">
+            <div class="plugin-admin-record-main">
+              <div class="plugin-admin-record-title">
+                <h4>{{ plugin.name }}</h4>
+                <span class="plugin-admin-chip" :class="plugin.installed ? 'on' : 'off'">{{ plugin.installed ? "已安装" : "已卸载" }}</span>
+                <span class="plugin-admin-source">{{ plugin.source === "builtin" ? "内置" : "管理员上传" }}</span>
+              </div>
+              <p>{{ plugin.description || "暂无说明" }}</p>
+              <div class="plugin-admin-record-meta">
+                <span>v{{ plugin.version }}</span><span>{{ plugin.size }}</span><span>{{ plugin.category }}</span><span><Users :size="12" /> {{ plugin.userCount }} 人已启用</span>
+              </div>
+            </div>
+            <div class="plugin-admin-record-actions">
+              <template v-if="plugin.installed">
+                <button class="btn btn-ghost btn-sm danger" type="button" :disabled="!!busy" @click="uninstallRecord(plugin)">
+                  <Loader2 v-if="busy === 'record:' + plugin.id" :size="14" class="spin" /><PowerOff v-else :size="14" /> 卸载
+                </button>
+              </template>
+              <template v-else>
+                <button class="btn btn-primary btn-sm" type="button" :disabled="!!busy" @click="reinstallRecord(plugin)">
+                  <Loader2 v-if="busy === 'record:' + plugin.id" :size="14" class="spin" /><RotateCcw v-else :size="14" /> 重新安装
+                </button>
+                <button class="btn btn-ghost btn-sm danger" type="button" :disabled="!!busy" @click="deleteRecord(plugin)">
+                  <Loader2 v-if="busy === 'record:' + plugin.id" :size="14" class="spin" /><Trash2 v-else :size="14" /> 彻底删除
+                </button>
+              </template>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="panel plugin-admin-block plugin-upload-block">
+        <div class="plugin-admin-block-head">
+          <h3><FileArchive :size="17" /> 上传自定义插件包</h3>
+          <span>上传后立即在服务器安装，对所有成员可见</span>
+        </div>
+        <div class="plugin-upload-layout">
+          <div class="plugin-upload-main">
+            <label class="plugin-file-pick" :class="{ chosen: chosenFile }">
+              <Upload :size="19" />
+              <span class="plugin-file-pick-text">
+                <strong>{{ chosenFile ? chosenFile.name : "选择插件包（.tgz）" }}</strong>
+                <small>{{ chosenFile ? fmtSize(chosenFile.size) : "支持 .tgz / .tar.gz，最大 12 MB" }}</small>
+              </span>
+              <input ref="fileInput" type="file" accept=".tgz,.tar.gz,application/gzip" @change="chooseFile" />
+            </label>
+            <div class="plugin-upload-actions">
+              <button class="btn btn-primary" type="button" :disabled="!chosenFile || uploading" @click="uploadPlugin">
+                <Loader2 v-if="uploading" :size="15" class="spin" /><Upload v-else :size="15" /> {{ uploading ? "正在安装…" : "上传并安装" }}
+              </button>
+              <button v-if="chosenFile" class="btn btn-ghost" type="button" :disabled="uploading" @click="clearChosenFile">清除</button>
+            </div>
+            <p class="plugin-upload-hint"><Info :size="14" /> 管理员上传的插件会立刻出现在所有成员的插件市场中；成员只能选择是否为自己启用，不能上传或安装任意插件。</p>
+          </div>
+          <details class="plugin-format-help">
+            <summary>插件包格式说明</summary>
+            <p>压缩包根目录需要 <code>lanlink-plugin.json</code>（或 package.json 的 lanlink 字段）。支持 skill 提示词技能与 dsh 工具插件；dsh 还需要入口 .mjs 文件。</p>
+            <pre>{{ '{\n  "id": "weekly-report",\n  "name": "周报助手",\n  "version": "1.0.0",\n  "kind": "skill",\n  "category": "办公",\n  "description": "辅助整理项目周报",\n  "prompt": "请根据以下素材，按本周进展、风险、下周计划整理周报。"\n}' }}</pre>
+            <p>原生 DSH 插件包需要补充 lanlink-plugin.json 清单；不支持直接解析带 !!js 标签的 YAML 补丁。单包上限 12 MB、解压后上限 32 MB、最多 1200 个文件。</p>
+          </details>
+        </div>
+      </section>
+    </template>
+  </section>
+</template>

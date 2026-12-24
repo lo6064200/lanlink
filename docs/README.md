@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | [README](../README.md) | 所有用户 | 项目简介、下载与启动、功能清单、管理后台、服务端参数、安全边界 |
 | [AI](AI.md) | 管理员 / 成员 / 运维 | AI 助手人格、公司/个人 API Key、**内置 DSH 运行时**、图片理解/联网搜索/深度思考、设备主机、跨设备续作与安全边界 |
+| [PLUGINS](PLUGINS.md) | 管理员 / 成员 / 插件作者 | v1.3.0 服务端插件市场：管理员安装/上传/卸载插件、成员市场与启用、DSH 工具与提示词技能、manifest 契约和信任边界 |
 | [FEATURES](FEATURES.md) | 用户 / 产品 | 已实现的完整功能范围，明确未交付或未验证的能力 |
 | [ARCHITECTURE](ARCHITECTURE.md) | 开发者 / 运维 | 模块关系、服务端路由生命周期、数据表、权限、WebSocket、通话信令、前后端与 Electron、安全边界 |
 | [API](API.md) | 集成 / 前端 / 测试 | REST 接口、DTO、错误码、文件上传与 Range、WebSocket 事件和通话信令 |
@@ -18,13 +19,13 @@
 
 - **只想用起来**：README “下载与启动 → 功能一览”，或完整 [FEATURES.md](FEATURES.md)。到 Releases 下载 exe 或自行构建。
 - **想集成或写脚本**：README 的“服务端参数与环境变量” + [API.md](API.md)。默认服务端 `http://<服务器>:3210`，登录接口换取 token，JSON + Bearer。
-- **想用 AI 助手**：[AI.md](AI.md) 的内置 DSH 说明 → 管理员人格/公司 Key/深度思考强度 → 成员个人 Key 与工作主机选择 → 发文字或图片、使用联网搜索。
+- **想用 AI 助手**：[AI.md](AI.md) 的内置 DSH 说明 → 管理员人格/公司 Key/深度思考强度 → 成员个人 Key 与工作主机选择 → 发文字或图片、使用联网搜索。需要扩展工具或技能时读 [PLUGINS.md](PLUGINS.md)：先由管理员安装，再由成员在我的 AI 启用。
 - **想改代码**：[DEVELOPMENT.md](DEVELOPMENT.md) 的环境与命令 → [ARCHITECTURE.md](ARCHITECTURE.md) 的数据流与权限 → [API.md](API.md) → 对应源码。
 - **想评估能不能上生产**：先读 [SECURITY.md](../SECURITY.md) 和 [VERIFICATION.md](VERIFICATION.md) 的边界；LANLink 定位为可信局域网内的小团队工具，不是公网安全 IM。
 
 ## 文档约定
 
-- 当前文档与 **v1.2.0** 源码对应（仓库 tag `v1.2.0`）；v1.1.0、v1.0.0 的历史验证记录保留在 [VERIFICATION.md](VERIFICATION.md)。
+- 当前文档与 **v1.3.0** 源码对应（仓库 tag `v1.3.0`）；v1.2.0、v1.1.0、v1.0.0 的历史验证记录保留在 [VERIFICATION.md](VERIFICATION.md)。
 - 版本号、接口、磁盘数据表可能随版本变化；以仓库文件为准并查看 Release Notes / `git log`。
 - README 的架构图使用 GitHub 原生支持的 Mermaid 代码块（不参与本地构建）；其他文档使用纯文本图。
 - 文档中涉及的具体测试结果只代表 [VERIFICATION.md](VERIFICATION.md) 所记环境，不是对所有部署的保证。

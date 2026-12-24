@@ -1,6 +1,46 @@
 # 邻语 LANLink 验证记录
 
-## v1.2.0 — 当前版本（2026-12-24）
+## v1.3.0 — 当前版本（2026-12-24）
+
+验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、happy-dom 21.0.4。
+
+### 结论
+
+- `bun run test:all` 退出码 0：**31 个测试通过、0 失败、523 条断言**（13 API/WS + 4 AI + 3 AI 主机 + 4 v1.2 内置 DSH 能力 + 7 服务端插件）；随后 **18 步 UI 冒烟全部通过**，0 条 console.error。`bun run test:client` 的 first/saved 两个分支通过。
+- `bun run runtime:verify` 退出 0：**真实内置 DSH 0.3.0-rc.4** 使用 `PluginService` 中安装并启用的团队时钟 DSH 工具与会议纪要提示词技能，在发往本地 mock Messages API 的请求里声明 `lanlink_server_time`、把会议纪要技能加入 system；随后用真实绑定后的 `@deepseek-ai/dsh-tools` 执行团队时钟：Asia/Shanghai 返回带时区与 ISO 8601 的当前时间，`Not/A_Real_Zone` 得到“无效的 IANA 时区”提示。单次验证约 6.0 秒。
+- v1.3.0 两个 exe 已构建。服务端 exe 尾部 `LLDSH001` 归档 150,161,868 字节、SHA-256 `04CF6F8BFE9F2606FEBEF4F53A8A76811B428419D179233474EE4EC816D02841`，与 `runtime/dsh-runtime.tar.gz` 相同；客户端资源中的归档哈希也一致，`app.asar` 的 package version 为 1.3.0 且含插件感知的 `shared/dsh-proc.mjs`。
+- 用构建后的 `LANLink-Server.exe` 单独启动在 `127.0.0.1:3237`（隔离目录 `.tools/verify-v130-data`）：内嵌首页与 `/assets/app.js` 可访问且 JS 哈希与 dist 相同；管理员 API 安装团队时钟后，成员市场恰为该 1 项；启用后生成绝对路径的服务器运行时补丁；管理员卸载后市场为空、启用清零，对已卸载插件启用返回 404，之后彻底删除成功。临时进程与数据目录已清理。
+- **仍未验证**：真实可用 LLM Key 的在线回答与模型自主工具调用；真实 Chromium/Electron 窗口；真实麦克风/摄像头、WebRTC、系统通知；真实第二台设备/双机网络；真实公网或恶意插件包效果。运行时验证用本地 mock Messages API，UI 结论来自 happy-dom + 生产 bundle；两个 exe 均未签名。
+
+### v1.3 新增自动化覆盖
+
+- `tests/plugins.test.mjs`（7 个用例）：空市场与管理员权限、未安装插件不能启用；管理员安装内置团队时钟触发 `plugins:update`、生成绝对路径 patch、成员逐项启用/停用及启用后被 AI 主机选择强制为服务器；服务器卸载清除工具与全部用户启用、已安装时拒绝删除、重装、上传提示词技能后注入 system prompt；上传包卸载/从归档重装/永久删除；畸形归档、原生 DSH bundle、缺入口、越界 patch 引用被拒绝；自定义 DSH patch 的绝对路径改写与依赖链接；启用插件对应的 patch 或模块目录缺失时在启动 DSH 前抛出 `DSH_PLUGIN_MISSING`（不再静默忽略），以及内置标识卸载并彻底删除后仍拒绝上传包占用。
+- `tests/ui-smoke.mjs` 14–18 步：初始市场为空；管理员在“服务端插件”安装内置团队时钟；成员只看到已安装的 1 项并可启停（上下文立即生效）；管理员卸载后全市场隐藏且启用清零、重装不自动恢复个人启用；上传提示词 `.tgz` 后成员立即可见；彻底删除后重新登录仍不存在；成员页没有上传/任意安装入口。
+- `scripts/verify-dsh-runtime.mjs` 扩展到真实插件加载：验证 `toolNames` 包含 `lanlink_server_time`、`web_search`、`web_fetch`，system 含会议纪要技能；真实 `Intl.DateTimeFormat('zh-CN', … Asia/Shanghai)` 输出与无效时区提示被记录到 `.tools/dsh-runtime-verify.json`。过程中实际捕获并修复了可选参数字段 `required:false` 触发的 DSH `JsonSchemaError`（该字段已省略），然后重新通过。此检查不代表真实模型一定会调用工具。
+
+### v1.3.0 构建与产物
+
+最终构建：`bun run build`（web:build → web:embed → build:server → build:client），退出 0。前端：`web/dist/assets/app.js` 487,772 字节（SHA-256 `8F4665C92065AE0836A52B7EA75CCC86D4696D449A82C16CF807F189C63BCD71`）、`web/dist/assets/app.css` 113,311 字节（`A527F68C251791E150B4DC5F5F65BB67A256DA60933AACA9974E38607E2334EB`）、`index.html` 519 字节（`9D820D61EA77205E3080BC97CF947E751FA8AC9D8DB4B840DE3C947653726930`）；嵌入 3 个文件、601,602 字节（`embedded-web.mjs` 802,587 字节，SHA-256 `46E97E8B44718302CB094642362C9A69D19BABF0F03143B96D8ACCB91ED3E66C`）。`runtime/dsh-runtime.tar.gz` 150,161,868 字节，SHA-256 `04CF6F8BFE9F2606FEBEF4F53A8A76811B428419D179233474EE4EC816D02841`。
+
+| 产物 | 字节数 | SHA-256 | FileVersion |
+| --- | ---: | --- | --- |
+| `release\LANLink-Server.exe` | 313,423,868 | `A4BAECBAE9DD9C55D9E2870C59B6A6AA4B547B5754D40FE416026F622537A232` | 1.3.0.0 |
+| `release\LANLink-Client.exe` | 259,137,248 | `9D57924420DB32974A1BCCE77A1581F82E8558A10E2ACDEF968A03D07393FDF3` | 1.3.0 |
+| `release\SHA256SUMS.txt` | 170 | `5172F60049E097F00D4B138ED55733809D16D16A54AE1D7F499DDFFEF1C22E57` | — |
+
+- 服务端 `--version` 输出 `LANLink Server 1.3.0`；`/api/health` 与 `/api/public/config` 均返回 version 1.3.0。最终构建服务端的尾部归档边界：offset 163,261,952 + length 150,161,868 + 48 = 313,423,868；`inspectBundledRuntime` 返回 `kind:"appended"` 且哈希一致。
+- 客户端 `build-out/win-unpacked/resources/app.asar` 77,062 字节、9 个条目，package.json version 1.3.0；提取的 `shared/dsh-proc.mjs` 含 `ensurePluginDependencyLink`、`pluginPatchPaths` 与 `job.skillPrompt`。客户端 `resources/dsh-runtime.tar.gz` 哈希与服务端归档相同。插件界面由服务器嵌入并下发，不依赖客户端额外打包。
+- 构建后的服务端实测：管理员初始登录→改密→`GET /api/admin/plugins` 看到 3 个内置目录且 installed=0→安装 `ll-clock`→市场恰为已安装 1 项→成员级启用→运行时 patch 首个 insert 的 name 为存在的绝对路径→管理员卸载→市场为空、userInstalls=0→再启用返回 404→删除成功、stats 清零。
+
+### 边界
+
+- 插件是管理员审阅后上传并执行的**受信任服务端代码**，以服务器进程用户权限运行；无签名、无恶意代码扫描、无权限清单、无 OS 沙箱。上传限制 12 MB（压缩后）/32 MB（解压后）/1200 文件；不自动 npm 安装依赖；仅支持 JSON `--patch`，不支持 DSH 原生 YAML `!!js` 包或 `.tgz` 内预编译原生模块的额外检查。
+- DSH 插件与提示词技能只在用户主动启用后加入该用户 AI 任务；强制服务器内置主机（忙时排队）；不改变基础安全 patch、模型、Key 或联网权限。插件扩展仅覆盖 AI 任务，不在普通 IM 消息中执行。
+- 无真实在线模型工具调用验证：本地 mock API 只验证了 DSH 声明工具、技能注入和直接执行；模型是否按需选用团队时钟取决于模型。无真实 Chromium/Electron 像素级 UI/双机/语音视频/签名验证；v1.2.0 及更早版本的历史边界仍适用。
+
+---
+
+## v1.2.0 — 历史验证记录（2026-12-24）
 
 验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、happy-dom 21.0.4。
 

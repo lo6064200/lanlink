@@ -9,8 +9,9 @@ import {
 import { hashPassword, verifyPassword, newToken, hashToken, newId } from "./security.mjs";
 import { AiService } from "./ai-service.mjs";
 import { AiVault } from "./ai-vault.mjs";
+import { PluginService } from "./plugins.mjs";
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -234,8 +235,10 @@ export async function createLanLinkServer(options = {}) {
     sendToConversation(convId, { type: "message:new", message: msg });
     return msg;
   }
+  const pluginService = new PluginService({ db, dataDir, broadcast });
   const aiService = new AiService({
     db, dataDir, vault: new AiVault(dataDir),
+    plugins: pluginService,
     sendToUser, broadcast, sendToConversation,
     insertMessage: insertAssistantMessage, insertSystemMessage,
   });
@@ -452,6 +455,12 @@ export async function createLanLinkServer(options = {}) {
   add("POST", "/api/ai/hosts", ({ user, body }) => json(aiService.registerHost(user.id, body)));
   add("DELETE", "/api/ai/hosts/:id", ({ user, params }) => json(aiService.deleteHost(user.id, String(params.id))));
 
+  // ---------- Server-managed plugin marketplace ----------
+  // Members only choose from (and enable) plugins the administrator installed.
+  add("GET", "/api/plugins/marketplace", ({ user }) => json(pluginService.marketplace(user.id)));
+  add("POST", "/api/plugins/:id/install", ({ user, params }) => json(pluginService.installForUser(user.id, String(params.id))));
+  add("DELETE", "/api/plugins/:id/install", ({ user, params }) => json(pluginService.uninstallForUser(user.id, String(params.id))));
+
   // ---------- Admin ----------
   add("GET", "/api/admin/settings", ({ user }) => json(adminSettings(db)), { admin: true });
   add("PUT", "/api/admin/settings", ({ user, body }) => {
@@ -496,6 +505,18 @@ export async function createLanLinkServer(options = {}) {
     const agent = aiService.updateAgent(id, { enabled: false });
     return json({ ok: true, agent });
   }, { admin: true });
+
+  add("GET", "/api/admin/plugins", () => json(pluginService.adminList()), { admin: true });
+  add("POST", "/api/admin/plugins/install", ({ user, body }) => json(pluginService.installBuiltin(String(body.key || ""), user.id)), { admin: true });
+  add("POST", "/api/admin/plugins/upload", async ({ req, user }) => {
+    const declared = Number(req.headers.get("content-length") || 0);
+    if (declared > 12 * 1024 * 1024 + 1024) throw new HttpError(413, "插件包过大（上限 12 MB）", "PLUGIN_TOO_LARGE");
+    const body = Buffer.from(await req.arrayBuffer());
+    return json(await pluginService.installArchive(user.id, req.headers.get("x-file-name") || "plugin.tgz", body));
+  }, { admin: true, parseBody: false });
+  add("POST", "/api/admin/plugins/:id/reinstall", async ({ user, params }) => json(await pluginService.reinstall(String(params.id), user.id)), { admin: true });
+  add("POST", "/api/admin/plugins/:id/uninstall", ({ user, params }) => json(pluginService.uninstall(String(params.id), user.id)), { admin: true });
+  add("DELETE", "/api/admin/plugins/:id", ({ params }) => json(pluginService.deletePlugin(String(params.id))), { admin: true });
 
   add("POST", "/api/admin/users", ({ user, body }) => {
     const username = validateUsername(body.username);
@@ -1196,5 +1217,5 @@ export async function createLanLinkServer(options = {}) {
     process.once("SIGINT", () => { stop().then(() => process.exit(0)); });
     process.once("SIGTERM", () => { stop().then(() => process.exit(0)); });
   }
-  return { server, db, port: server.port, hostname: server.hostname, dataDir, uploadDir, bootstrap, stop, version: VERSION };
+  return { server, db, port: server.port, hostname: server.hostname, dataDir, uploadDir, bootstrap, stop, version: VERSION, pluginService, aiService };
 }

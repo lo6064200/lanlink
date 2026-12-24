@@ -1,6 +1,6 @@
 # HTTP 与 WebSocket API
 
-本文件描述邻语 LANLink v1.2.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)。
+本文件描述邻语 LANLink v1.3.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)。
 
 ## 约定
 
@@ -176,6 +176,39 @@ AIRun = { id, conversationId, agentId, userId, promptMessageId, status, detail, 
 - `GET /api/conversations/:id` 的响应为 `{ conversation, members, myRole, aiRun }`，`aiRun` 是 `AIRun | null`（该会话最近一次运行）。
 - AI 会话及历史消息和其他会话一样持久化在 SQLite；任何设备使用同账号登录都可以从 `GET /api/conversations`、`GET /api/conversations/:id/messages` 取回。
 
+## 服务端插件（v1.3.0）
+
+服务器管理员统一安装插件，普通登录用户只在已安装目录中启用/停用。客户端不需要上传接口；下面的管理员路由对非管理员返回 403。插件代码和完整提示词只保存在服务端，不会下发到 Electron 设备主机。
+
+~~~text
+Plugin = { id, slug, name, version, description, category, kind, source,
+           installed, installedAt, createdAt, updatedAt, userCount,
+           installedForMe, canReinstall, size }
+  // id 是 "ll-*" 或 "plg_*" 记录 id；slug 是上传清单中的公开标识；kind = dsh | skill
+  // source = builtin | upload；size = "DSH 工具" | "提示词技能"；未安装时 installedAt = null
+AdminPluginList = { version: 1, plugins: Plugin[], catalog: CatalogEntry[],
+                    stats: { total, installed, userInstalls } }
+CatalogEntry = { id, name, version, kind, category, description, installed, recordId }
+Marketplace = { plugins: Plugin[], enabledCount }
+~~~
+
+| 方法与路径（普通登录用户） | 请求 body | 响应 / 说明 |
+| --- | --- | --- |
+| GET /api/plugins/marketplace | — | `Marketplace`；仅含服务器 `installed=true` 的记录，`installedForMe` 表示当前账号是否启用 |
+| POST /api/plugins/:id/install | — | `Marketplace`；为该账号启用。插件不存在或未在服务器安装返回 404 `PLUGIN_NOT_AVAILABLE`；重复启用幂等 |
+| DELETE /api/plugins/:id/install | — | `Marketplace`；停用该账号的个人启用，不改变服务器安装状态；重复停用幂等 |
+
+| 方法与路径（全局管理员） | 请求 | 响应 / 说明 |
+| --- | --- | --- |
+| GET /api/admin/plugins | — | `AdminPluginList`；含未安装记录、内置 `catalog` 和统计 |
+| POST /api/admin/plugins/install | `{ key }`，如 `ll-clock`、`ll-meeting-minutes`、`ll-doc-polish` | `AdminPluginList`；安装内置插件。404 `PLUGIN_NOT_FOUND`；已安装 409 `PLUGIN_INSTALLED` |
+| POST /api/admin/plugins/upload | **原始二进制 body**（gzip tar `.tgz`），不是 multipart/JSON；可带 `X-File-Name`。压缩包 ≤12 MB，解压 ≤32 MB / 1200 文件 | `AdminPluginList`；校验通过即服务器已安装。400 `PLUGIN_BAD_ARCHIVE` / `PLUGIN_MANIFEST`，409 `PLUGIN_DUPLICATE`，413 `PLUGIN_TOO_LARGE`，500 `PLUGIN_INSTALL_FAILED` |
+| POST /api/admin/plugins/:id/reinstall | — | `AdminPluginList`；从未安装状态重新物化：内置按内建清单重建，上传从服务器存档恢复。404 `PLUGIN_NOT_FOUND`；已安装 409 `PLUGIN_INSTALLED`；无存档 409 `PLUGIN_ARCHIVE_MISSING` |
+| POST /api/admin/plugins/:id/uninstall | — | `AdminPluginList`；移除服务器安装、物化文件和运行时补丁，**删除该插件的所有 `plugin_user_installs`**。未安装 409 `PLUGIN_NOT_INSTALLED`；不删归档，不自动恢复旧启用 |
+| DELETE /api/admin/plugins/:id | — | `AdminPluginList`；仅能彻底删除**未安装**记录（并删上传存档）。已安装 409 `PLUGIN_INSTALLED` |
+
+上述成功写入路由都会广播 `plugins:update`（带 `at` 时间戳，不含插件包内容）。插件清单（`lanlink-plugin.json` 或 `package.json.lanlink`）、上传路径/大小校验和 DSH `--patch` 规则见 [PLUGINS.md](PLUGINS.md)。用户启用任意插件时，AI 调度强制用服务器内置主机；对应 `host:run` 的 `job` 不包含插件补丁、模块或提示词路径。
+
 ## 好友
 
 | 方法与路径 | 请求 | 响应 / 说明 |
@@ -305,6 +338,7 @@ AIRun = { id, conversationId, agentId, userId, promptMessageId, status, detail, 
 | `call:invite` / `call:ringing` / `call:accepted` / `call:declined` / `call:ended` | 通话邀请、振铃、接听、拒绝、结束；发给参与者的定向信令 |
 | `ai:update` | AI 设置、Agent、凭据状态或工作主机上线变化（广播给已登录用户）；客户端会重新拉取 `/api/ai/status` |
 | `ai:run` | 该会话的 AI 运行状态：`{ run: AIRun }`，发给会话成员；状态 status transition 时更新 |
+| `plugins:update` | 服务器插件目录、服务器安装状态或个人启用发生变化；`{ type, at }`。已加载插件页或管理页的客户端重新拉取相应列表（v1.3.0） |
 
 WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会重连并重新同步。`session:revoked` 和关闭连接由服务端在登出/改密/封禁时触发。
 
@@ -343,6 +377,6 @@ WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会
 
 ## 限制与版本
 
-- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version` 和两个 exe 的文件版本中。当前为 `1.2.0`；API 尚无独立版本前缀。
+- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version` 和两个 exe 的文件版本中。当前为 `1.3.0`；API 尚无独立版本前缀。
 - 服务端为单进程本地服务，无外部数据库、无 Redis。所有状态以本机 SQLite 与 uploads 文件为准；通话表是内存态。
 - 文件下载鉴权、无 HTTPS/TLS、无速率限制等已知边界请见 [ARCHITECTURE.md](ARCHITECTURE.md) 与根目录 [README.md](../README.md) 的“安全边界与已知限制”。

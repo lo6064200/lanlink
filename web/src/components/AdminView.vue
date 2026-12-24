@@ -2,9 +2,10 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { state, loadAdmin, loadDirectory, refreshMe, saveAdminSettings, openConversation, toast, isOnline } from "../store/index.js";
 import { api } from "../utils/http.js";
-import { LayoutDashboard, Settings, Users, Network, MessagesSquare, ShieldCheck, UserPlus, Search, RefreshCw, Save, Pencil, Trash2, Ban, KeyRound, Loader2, ChevronRight, Building2, RadioTower, Megaphone, VolumeX, ShieldAlert, X, Check, Info, UserCheck, Plus, Bot } from "lucide-vue-next";
+import { LayoutDashboard, Settings, Users, Network, MessagesSquare, ShieldCheck, UserPlus, Search, RefreshCw, Save, Pencil, Trash2, Ban, KeyRound, Loader2, ChevronRight, Building2, RadioTower, Megaphone, VolumeX, ShieldAlert, X, Check, Info, UserCheck, Plus, Bot, Puzzle } from "lucide-vue-next";
 import UserAvatar from "./UserAvatar.vue";
 import AdminAiPanel from "./AdminAiPanel.vue";
+import AdminPluginsPanel from "./AdminPluginsPanel.vue";
 import { avatarBackground, fmtListTime, fmtLastSeen } from "../utils/format.js";
 
 const sections = [
@@ -14,6 +15,7 @@ const sections = [
   { key: "departments", label: "部门架构", icon: Network },
   { key: "groups", label: "群聊管理", icon: MessagesSquare },
   { key: "ai", label: "AI 助手", icon: Bot },
+  { key: "plugins", label: "服务端插件", icon: Puzzle },
 ];
 const section = ref(sections.some((s) => s.key === state.admin.sub) ? state.admin.sub : "overview");
 watch(section, (v) => { state.admin.sub = v; });
@@ -383,6 +385,7 @@ async function viewGroup(g) {
         </section>
 
         <AdminAiPanel v-else-if="section === 'ai'" />
+        <AdminPluginsPanel v-else-if="section === 'plugins'" />
       </div>
     </div>
 

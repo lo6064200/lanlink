@@ -28,7 +28,8 @@ export const state = reactive({
   online: {},
   wsStatus: "offline",
   ai: { loaded: false, loading: false, status: null, error: "", desktopHosts: [], runs: {} },
-  admin: { loaded: false, sub: "overview", settings: null, groups: [], loading: false, ai: { loaded: false, loading: false, settings: null, agents: [], companyKey: null } },
+  plugins: { loaded: false, loading: false, items: [], enabledCount: 0 },
+  admin: { loaded: false, sub: "overview", settings: null, groups: [], loading: false, ai: { loaded: false, loading: false, settings: null, agents: [], companyKey: null }, plugins: { loaded: false, loading: false, items: [], catalog: [], stats: { total: 0, installed: 0, userInstalls: 0 } } },
   ui: { profileOpen: false, profileTab: "profile", newChatOpen: false, newChatMode: "direct", userCard: null, groupInfoOpen: false, mobileChat: false, lightbox: null, filePreview: null, highlightId: null, replyTo: null },
   toasts: [],
   isNearBottom: true,
@@ -106,6 +107,55 @@ export async function loadAdmin() {
     state.admin.loaded = true;
   } catch (err) { toast(err.message || "加载管理后台失败", "error"); }
   finally { state.admin.loading = false; }
+}
+function applyAdminPluginList(data) {
+  state.admin.plugins.items = data.plugins || [];
+  state.admin.plugins.catalog = data.catalog || [];
+  state.admin.plugins.stats = data.stats || { total: 0, installed: 0, userInstalls: 0 };
+  state.admin.plugins.loaded = true;
+  return data;
+}
+export async function loadAdminPlugins() {
+  if (!state.me || state.me.role !== "admin") return;
+  state.admin.plugins.loading = true;
+  try { applyAdminPluginList(await api("/api/admin/plugins")); }
+  catch (err) { toast(err.message || "加载服务端插件失败", "error"); }
+  finally { state.admin.plugins.loading = false; }
+}
+export async function loadMarketplace() {
+  state.plugins.loading = true;
+  try {
+    const data = await api("/api/plugins/marketplace");
+    state.plugins.items = data.plugins || [];
+    state.plugins.enabledCount = data.enabledCount || 0;
+    state.plugins.loaded = true;
+  } catch (err) { toast(err.message || "加载插件市场失败", "error"); }
+  finally { state.plugins.loading = false; }
+}
+export async function setMyPluginEnabled(pluginId, enabled) {
+  const data = await api("/api/plugins/" + encodeURIComponent(pluginId) + "/install", { method: enabled ? "POST" : "DELETE" });
+  state.plugins.items = data.plugins || [];
+  state.plugins.enabledCount = data.enabledCount || 0;
+  state.plugins.loaded = true;
+  return data;
+}
+export async function adminPluginAction(pluginId, action = "uninstall") {
+  const base = "/api/admin/plugins/" + encodeURIComponent(pluginId);
+  const isDelete = action === "delete";
+  return applyAdminPluginList(await api(isDelete ? base : base + "/" + action, { method: isDelete ? "DELETE" : "POST" }));
+}
+export async function installBuiltinPlugin(key) {
+  return applyAdminPluginList(await api("/api/admin/plugins/install", { method: "POST", json: { key } }));
+}
+export async function uploadAdminPlugin(file) {
+  // Send raw bytes instead of the File object: some embedded WebViews and test DOMs
+  // cannot hand a File directly to fetch, while ArrayBuffer is universally supported.
+  const buffer = await file.arrayBuffer();
+  const data = await api("/api/admin/plugins/upload", {
+    method: "POST", body: buffer,
+    headers: { "X-File-Name": encodeURIComponent(file.name || "plugin.tgz") },
+  });
+  return applyAdminPluginList(data);
 }
 export function selectTab(tab) {
   state.tab = tab;
@@ -411,7 +461,7 @@ export function clearSessionState() {
   state.me = null; state.conversations = []; state.activeId = null; state.activeDetail = null; state.messages = []; state.members = [];
   state.hasMoreBefore = false; state.hasMoreAfter = false; state.loadingConversation = false; state.loadingOlder = false;
   state.users = []; state.departments = []; state.friends = { friends: [], incoming: [], outgoing: [] };
-  state.tab = "chats"; state.online = {}; state.admin = { loaded: false, sub: "overview", settings: null, groups: [], loading: false, ai: { loaded: false, loading: false, settings: null, agents: [], companyKey: null } };
+  state.tab = "chats"; state.online = {}; state.plugins = { loaded: false, loading: false, items: [], enabledCount: 0 }; state.admin = { loaded: false, sub: "overview", settings: null, groups: [], loading: false, ai: { loaded: false, loading: false, settings: null, agents: [], companyKey: null }, plugins: { loaded: false, loading: false, items: [], catalog: [], stats: { total: 0, installed: 0, userInstalls: 0 } } };
   state.ai = { loaded: false, loading: false, status: null, error: "", desktopHosts: [], runs: {} };
   state.ui.profileOpen = false; state.ui.newChatOpen = false; state.ui.userCard = null; state.ui.groupInfoOpen = false; state.ui.mobileChat = false;
   state.isNearBottom = true; state.wsStatus = "offline";
@@ -495,6 +545,8 @@ async function resyncAfterReconnect() {
     }
     await loadDirectory(); await loadFriends();
     if (state.me.role === "admin" && state.admin.loaded) loadAdmin();
+    if (state.plugins.loaded) loadMarketplace();
+    if (state.me.role === "admin" && state.admin.plugins.loaded) loadAdminPlugins();
   } catch {}
 }
 function handleWsMessage(msg) {
@@ -547,6 +599,11 @@ function handleWsMessage(msg) {
     case "ai:update": {
       loadAiStatus().catch(() => {});
       if (state.me && state.me.role === "admin" && state.admin.ai.loaded) loadAdminAi().catch(() => {});
+      break;
+    }
+    case "plugins:update": {
+      if (state.plugins.loaded) loadMarketplace();
+      if (state.me && state.me.role === "admin" && state.admin.plugins.loaded) loadAdminPlugins();
       break;
     }
     case "ai:run": if (msg.run) state.ai.runs[msg.run.conversationId] = msg.run; break;

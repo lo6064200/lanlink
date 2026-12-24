@@ -418,6 +418,149 @@ try {
     await waitFor(() => !!doc.querySelector(".ai-chat-banner"), 3000, "AI banner shows again on second device");
     assert(state.activeId === agentConv.id, "same server conversation id is restored across devices");
   });
+
+
+  function navByText(text) {
+    return [...doc.querySelectorAll(".nav-item")].find((b) => b.textContent.replace(/\s+/g, " ").trim() === text);
+  }
+  async function settlePlugins() {
+    await sleep(180);
+    await waitFor(() => !state.plugins.loading && !state.admin.plugins.loading, 5000, "plugin requests settle");
+    await sleep(80);
+  }
+  async function openPluginMarketAs(username, password, device) {
+    click(doc.querySelector('[aria-label="退出登录"]'));
+    await waitFor(() => state.me === null && !!doc.querySelector("#login-username"), 5000, "logout before plugin check");
+    await loginAs(username, password, device);
+    await waitFor(() => state.wsStatus === "connected", 5000, "plugin websocket connected");
+    const nav = navByText("插件");
+    assert(!!nav, "sidebar exposes a plugin marketplace tab");
+    click(nav);
+    await waitFor(() => state.tab === "plugins" && state.plugins.loaded && !state.plugins.loading, 6000, "plugin marketplace loaded");
+    await settlePlugins();
+  }
+  async function openAdminPluginsAs(username, password, device) {
+    click(doc.querySelector('[aria-label="退出登录"]'));
+    await waitFor(() => state.me === null && !!doc.querySelector("#login-username"), 5000, "logout before admin plugin check");
+    await loginAs(username, password, device);
+    await waitFor(() => state.wsStatus === "connected", 5000, "admin plugin websocket connected");
+    click(navByText("管理"));
+    await waitFor(() => state.tab === "admin" && !!doc.querySelector(".admin-nav-item"), 5000, "admin view rendered");
+    const adminTab = [...doc.querySelectorAll(".admin-nav-item")].find((b) => b.textContent.includes("服务端插件"));
+    assert(!!adminTab, "admin navigation exposes the server plugin console");
+    click(adminTab);
+    await waitFor(() => state.admin.sub === "plugins" && !!doc.querySelector(".plugin-admin"), 5000, "server plugin console rendered");
+    await waitFor(() => state.admin.plugins.loaded && !state.admin.plugins.loading, 6000, "admin plugin list loaded");
+    await settlePlugins();
+  }
+
+  await step("14. Member plugin market is empty until the server installs a plugin", async () => {
+    assert(state.me.username === "alice", "Alice session is active before plugin checks");
+    click(navByText("插件"));
+    await waitFor(() => state.tab === "plugins" && state.plugins.loaded && !state.plugins.loading, 6000, "empty marketplace loaded");
+    assert(state.plugins.items.length === 0, "no server-installed plugins are listed initially");
+    const market = doc.querySelector(".plugin-market");
+    assert(!!market && market.textContent.includes("插件市场暂时为空"), "marketplace shows an explicit empty state");
+    assert(market.textContent.includes("只展示服务器已经安装的插件"), "marketplace explains server-managed consistency");
+    assert(market.textContent.includes("仅服务端已安装"), "marketplace displays its server-only trust marker");
+    assert(!market.querySelector('input[type="file"]') && !buttonByText("上传", market), "member marketplace has no upload or arbitrary install control");
+  });
+
+  await step("15. Admin installs a built-in DSH tool from the server plugin console", async () => {
+    await openAdminPluginsAs("admin", "Admin#456", "UI Smoke Plugin Admin");
+    assert(state.admin.plugins.catalog.length === 3, "admin console lists the three built-in plugins");
+    assert(state.admin.plugins.stats.installed === 0, "no plugin is installed before the admin action");
+    assert(doc.querySelector(".plugin-admin").textContent.includes("还没有插件记录"), "admin records start empty");
+    const card = [...doc.querySelectorAll(".plugin-catalog-card")].find((c) => c.textContent.includes("团队时钟"));
+    assert(!!card, "team clock built-in catalog card is rendered");
+    click(buttonByText("安装到服务器", card));
+    await waitFor(() => state.admin.plugins.stats.installed === 1 && state.admin.plugins.items.some((p) => p.slug === "ll-clock" && p.installed), 6000, "built-in plugin installed through UI");
+    await settlePlugins();
+    const marketAfter = await api("/api/plugins/marketplace", "GET", undefined, state.token);
+    assert(marketAfter.plugins.length === 1 && marketAfter.plugins[0].slug === "ll-clock", "server-installed plugin appears in the member marketplace API");
+    assert(doc.body.textContent.includes("已卸载，可重装") === false, "installed catalog card is no longer offering install");
+  });
+
+  await step("16. Member sees only that plugin and enables or disables it for their own AI", async () => {
+    await openPluginMarketAs("alice", "Alice#456", "UI Smoke Alice Plugin");
+    assert(state.plugins.items.length === 1 && state.plugins.items[0].slug === "ll-clock", "member sees exactly the server-installed plugin");
+    let market = doc.querySelector(".plugin-market");
+    assert(market.textContent.includes("团队时钟"), "installed plugin card is visible to the member");
+    assert(!market.textContent.includes("会议纪要"), "an uninstalled built-in plugin is absent from the member market");
+    click(buttonByText("为我的 AI 启用", market));
+    await waitFor(() => state.plugins.items[0]?.installedForMe && state.plugins.enabledCount === 1, 6000, "plugin enabled for Alice via UI");
+    await settlePlugins();
+    assert(server.pluginService.hasForUser(alice.id), "server records Alice's per-user enablement");
+    const context = server.pluginService.runContextForUser(alice.id);
+    assert(context.patchPaths.length === 1 && context.patchPaths[0].endsWith("ll-clock.json"), "enabled tool plugin generates an absolute server-side DSH patch path");
+    market = doc.querySelector(".plugin-market");
+    click(buttonByText("停用", market));
+    await waitFor(() => state.plugins.items[0]?.installedForMe === false && state.plugins.enabledCount === 0, 6000, "plugin disabled for Alice via UI");
+    await settlePlugins();
+    assert(!server.pluginService.hasForUser(alice.id), "disabling immediately removes Alice's plugin context on the server");
+    market = doc.querySelector(".plugin-market");
+    click(buttonByText("为我的 AI 启用", market));
+    await waitFor(() => state.plugins.items[0]?.installedForMe, 6000, "plugin enabled again for the uninstall test");
+    await settlePlugins();
+    assert(server.pluginService.hasForUser(alice.id), "second enable is immediately effective server-side");
+  });
+
+  await step("17. Admin uninstall hides the tool and clears opt-ins; reinstall, upload and delete work from the console", async () => {
+    await openAdminPluginsAs("admin", "Admin#456", "UI Smoke Plugin Admin 2");
+    let record = [...doc.querySelectorAll(".plugin-admin-record")].find((el) => el.textContent.includes("团队时钟"));
+    assert(!!record, "installed team clock record is listed for the admin");
+    assert(record.textContent.includes("1 人已启用"), "admin record reports the member enablement count");
+    click(buttonByText("卸载", record));
+    await waitFor(() => state.admin.plugins.stats.installed === 0 && state.admin.plugins.items.find((p) => p.slug === "ll-clock")?.installed === false, 6000, "plugin uninstalled via admin UI");
+    await settlePlugins();
+    assert(server.pluginService.marketplace(alice.id).plugins.length === 0, "uninstalled plugin is hidden from every member marketplace");
+    assert(!server.pluginService.hasForUser(alice.id), "global uninstall clears Alice's enabled context");
+    record = [...doc.querySelectorAll(".plugin-admin-record")].find((el) => el.textContent.includes("团队时钟"));
+    assert(record.textContent.includes("已卸载"), "admin record reflects the uninstalled state");
+    click(buttonByText("重新安装", record));
+    await waitFor(() => state.admin.plugins.stats.installed === 1 && state.admin.plugins.items.some((p) => p.slug === "ll-clock" && p.installed), 6000, "plugin reinstalled through admin UI");
+    await settlePlugins();
+    assert(!server.pluginService.hasForUser(alice.id), "reinstall does not silently restore member opt-in");
+
+    const bundlePath = path.join(dataDir, "ui-weekly-plugin.tgz");
+    await Bun.Archive.write(bundlePath, {
+      "lanlink-plugin.json": JSON.stringify({ id: "ui-weekly", name: "界面周报助手", version: "1.2.0", kind: "skill", category: "办公", description: "UI 冒烟测试上传的提示词技能", prompt: "UI_WEEKLY_PLUGIN_PROMPT：请将输入整理为周报，分为进展、风险、下周计划。" }),
+      "README.md": "# UI weekly skill\n",
+    });
+    const fileInput = doc.querySelector('.plugin-upload-block input[type="file"]');
+    assert(!!fileInput, "admin plugin console exposes a plugin package file input");
+    const archiveFile = new win.File([fs.readFileSync(bundlePath)], "ui-weekly-plugin.tgz", { type: "application/gzip" });
+    Object.defineProperty(fileInput, "files", { configurable: true, value: [archiveFile] });
+    fileInput.dispatchEvent(new win.Event("change", { bubbles: true }));
+    await waitFor(() => doc.querySelector(".plugin-upload-block").textContent.includes("ui-weekly-plugin.tgz"), 4000, "chosen upload filename is displayed");
+    click(buttonByText("上传并安装", doc.querySelector(".plugin-upload-block")));
+    await waitFor(() => state.admin.plugins.items.some((p) => p.slug === "ui-weekly" && p.installed), 8000, "uploaded prompt skill installed through admin UI");
+    await settlePlugins();
+    assert(state.admin.plugins.stats.installed === 2, "uploaded skill joins the installed server catalog");
+    const marketAfterUpload = await api("/api/plugins/marketplace", "GET", undefined, state.token);
+    assert(marketAfterUpload.plugins.length === 2 && marketAfterUpload.plugins.some((p) => p.slug === "ui-weekly"), "uploaded prompt skill becomes visible to members immediately");
+
+    let uploadedRecord = [...doc.querySelectorAll(".plugin-admin-record")].find((el) => el.textContent.includes("界面周报助手"));
+    assert(!!uploadedRecord, "uploaded plugin record is rendered in the admin console");
+    click(buttonByText("卸载", uploadedRecord));
+    await waitFor(() => state.admin.plugins.items.find((p) => p.slug === "ui-weekly")?.installed === false, 6000, "uploaded skill uninstalled via UI");
+    await settlePlugins();
+    uploadedRecord = [...doc.querySelectorAll(".plugin-admin-record")].find((el) => el.textContent.includes("界面周报助手"));
+    assert(!!uploadedRecord && buttonByText("彻底删除", uploadedRecord), "uninstalled upload offers permanent deletion");
+    click(buttonByText("彻底删除", uploadedRecord));
+    await waitFor(() => !state.admin.plugins.items.some((p) => p.slug === "ui-weekly"), 6000, "uploaded skill deleted through UI");
+    await settlePlugins();
+    assert(!server.pluginService.marketplace(alice.id).plugins.some((p) => p.slug === "ui-weekly"), "deleted skill is no longer available to members");
+  });
+
+  await step("18. Member sees the final server state: only the reinstalled plugin remains, with opt-in cleared", async () => {
+    await openPluginMarketAs("alice", "Alice#456", "UI Smoke Alice Final Plugin");
+    assert(state.plugins.items.length === 1 && state.plugins.items[0].slug === "ll-clock", "member market matches exactly the server's installed plugin list");
+    assert(state.plugins.items[0].installedForMe === false && state.plugins.enabledCount === 0, "uninstall cleared Alice's previous enablement");
+    const market = doc.querySelector(".plugin-market");
+    assert(market.textContent.includes("团队时钟") && !market.textContent.includes("界面周报助手"), "deleted upload is absent from the member market after relogin");
+    assert(market.textContent.includes("仅服务端已安装"), "server-only trust marker remains visible after relogin");
+  });
   assert(errors.length === 0, "no Vue/app console.error calls during UI flow (got " + errors.length + ")");
   console.log("\nUI SMOKE PASSED: " + results.length + " steps");
   for (const s of results) console.log("  ✓ " + s);
