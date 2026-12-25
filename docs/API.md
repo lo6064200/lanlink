@@ -1,12 +1,12 @@
 # HTTP 与 WebSocket API
 
-本文件描述邻语 LANLink v1.3.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)。
+本文件描述邻语 LANLink v1.4.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)。
 
 ## 约定
 
 - 默认服务地址：`http://<服务器>:3210`。REST 前缀为 `/api`；Web UI 与 API 同源，无 CORS 配置、无需单独配置前端地址。
 - JSON 请求使用 `Content-Type: application/json`。普通 JSON body 最大 2 MB；上传接口另算（默认 50 MB，可配 1–200 MB）。
-- 除“公开接口”外，REST 请求需要 `Authorization: Bearer <token>`。登录/注册返回的 `token` 即此处令牌。`?token=<token>` 仅限于文件内容 `GET /api/files/:id/content` 和 WebSocket `/ws`。
+- 除“公开接口”外，REST 请求需要 `Authorization: Bearer <token>`。登录/注册返回的 `token` 即此处令牌。`?token=<token>` 仅限于文件内容 `GET /api/files/:id/content` 和 WebSocket `/ws`、`/ws/remote`。
 - 所有时间字段均为 **Unix 毫秒时间戳**（数字）；没有时间时可能为 `null` 或 `0`（如 `mutedUntil`、`lastSeenAt`）。
 - 普通 ID（用户、会话、消息、部门、申请）为数字；文件 ID 是 UUID 字符串。
 - 成功响应直接是 JSON 对象，不包裹 `data`。错误响应统一为：
@@ -306,6 +306,70 @@ Marketplace = { plugins: Plugin[], enabledCount }
 
 无 body，返回 `{ message }`，向相关成员广播 `message:update`。发送者本人总能撤回自己的消息；群聊的群主/群管理员和全局管理员能撤回归属群聊的成员消息。系统消息不能撤回（400 `BAD_MESSAGE`）；已撤回再次撤回 409 `ALREADY_REVOKED`；无权 403 `FORBIDDEN`。
 
+## 远程桌面（v1.4.0）
+
+远程桌面使用**独立的** `/ws/remote?token=<登录 token>` 通道（不占主 `/ws`）；发起请求、同意、拒绝、结束、输入与画面都在这里。只有已登录用户能连接；agent 与封禁用户不能注册设备或作为目标。REST 历史接口使用普通 Bearer token：
+
+| 方法与路径 | 请求 | 响应 / 说明 |
+| --- | --- | --- |
+| GET /api/remote/sessions | — | `{ sessions: RemoteSession[] }`；只返回当前用户是请求方或目标方的历史，不含 pending/active，按结束时间倒序最多 20 条 |
+
+~~~text
+RemoteDevice = { userId, nickname, username, avatar, deviceId, name, platform,
+                 appVersion, capable, allowAssist, allowControl, online,
+                 lastSeenAt, createdAt, self }
+RemoteSession = { id, requesterUserId, requesterNickname, requesterUsername, requesterAvatar,
+                  requesterDeviceId, requesterDeviceName, targetUserId, targetNickname,
+                  targetUsername, targetAvatar, targetDeviceId, targetDeviceName,
+                  requestedMode, grantedMode, status, note, createdAt, expiresAt,
+                  acceptedAt, endedAt, endedBy, endReason }
+  // mode = assist | control；status = pending | active | rejected | expired | cancelled | ended
+  // grantedMode = null | assist | control；endedBy 是用户 ID 或 null
+~~~
+
+### 连接与消息
+
+连接 `ws://<host>:3210/ws/remote?token=<token>` 后，**必须先发送 `remote:hello`**；未注册前其他消息返回 `REMOTE_NOT_READY`。一个 `deviceId` 同时只保留最新连接：同设备再次 hello 会用关闭码 `4003` 替换旧连接；登出/会话撤销/封禁会关闭其远程连接（`4002`）。`deviceId` 由客户端按当前用户生成并持久化，格式 `^u<userId>_[A-Za-z0-9_-]{6,80}$`；不能占用别人的 ID（`REMOTE_BAD_DEVICE`）。`capable` 是客户端自报能力，浏览器/手机为 false；只有 Windows Electron 客户端实际提供屏幕采集和输入注入。
+
+客户端 → 服务端：
+
+| type | 字段 / 说明 |
+| --- | --- |
+| `remote:hello` | `{ deviceId, name, platform, appVersion, capable }`；登记/更新设备并取得欢迎快照 |
+| `remote:preferences` | `{ allowAssist?, allowControl? }`；只更新传入项，按设备持久化，默认均为 true。只表示允许别人发请求，不代替逐次同意 |
+| `remote:request` | `{ targetDeviceId, mode: "assist"/"control", note? }`；note ≤200。目标须在线、capable 且对应 allow 开关打开，不能请求当前自己的设备 |
+| `remote:respond` | `{ id, accept, grantedMode? }`；只有目标设备能回应 pending 请求。`accept:false` 为拒绝。`grantedMode:"control"` 仅在原请求为 control 时生效，否则只能是 assist（可降级、不可升级） |
+| `remote:cancel` | `{ id }`；仅请求方，仅 pending |
+| `remote:end` | `{ id, reason? }`；任一参与设备可结束。pending 由请求方结束等同取消，由目标方结束等同拒绝；active 结束 reason ≤40，缺省 `ended` |
+| `remote:input` | `{ id, event }`；仅 active 会话的请求设备（控制方）可发，且 `grantedMode` 必须为 control；详见下方事件格式 |
+
+服务端 → 客户端（均为 JSON 文本）：
+
+| type | 字段 / 说明 |
+| --- | --- |
+| `remote:welcome` | `{ deviceId, device: RemoteDevice, devices: RemoteDevice[], pending: RemoteSession[], active: RemoteSession[], history: RemoteSession[] }`；hello 后的快照 |
+| `remote:devices` | `{ devices: RemoteDevice[] }`；设备上下线、偏好或资料变化时广播给所有已连接设备 |
+| `remote:request:created` | `{ request: RemoteSession }`；发给请求设备 |
+| `remote:request:new` | `{ request: RemoteSession }`；发给目标设备，等待确认 |
+| `remote:request:update` | `{ request: RemoteSession }`；拒绝、取消、超时或对方断线后的终态，发给双方 |
+| `remote:session:started` | `{ session: RemoteSession }`；目标同意后 status=active，双方都收到，grantedMode 可能低于 requestedMode |
+| `remote:session:ended` | `{ session: RemoteSession }`；主动结束或断线后的终态，发给双方 |
+| `remote:input` | `{ id, event }`；仅转发给目标设备，已清洗字段 |
+| `remote:error` | `{ code, message, action }`；action 为 hello / request / respond / cancel / end / input 等操作名 |
+
+输入事件 `event` 仅接受三种（服务端截断/夹取，不合法返回 `REMOTE_BAD_INPUT`）：`{kind:"mouse", action:"move"|"down"|"up"|"wheel", x, y, button?:"left"|"right"|"middle", deltaY?}`（x/y 归一化 0..1，滚轮 deltaY 夹取 ±2000）；`{kind:"key", action:"down"|"up", vk}`（整数 1..254，Windows 虚拟键码）；`{kind:"text", text}`（≤512 字符，Unicode 文本输入）。仅查看会话发送 input 得到 `REMOTE_VIEW_ONLY`。
+
+### 截屏二进制帧
+
+目标设备把**二进制 WebSocket 消息**发送到服务端，服务端只向同一 active 会话的请求设备原样转发；不是目标设备的连接或非 active 会话的帧会被静默丢弃。帧头 12 字节大端：`sessionId:uint32 | seq:uint32 | width:uint16 | height:uint16`，随后是 JPEG（必须以 `FF D8` 开头）。宽高 1..8192，整帧 12 字节至 12+4 MiB；seq 由客户端递增，服务端不校验。服务端若控制端 socket 的 `bufferedAmount > 8 MiB` 会丢帧以限制积压。当前客户端约 5 fps，把屏幕缩放至最大 1600×1000、JPEG 质量约 0.55；无音频。
+
+### 授权、生命周期与错误
+
+- 请求 60 秒过期；同一请求方对同一目标已有 active 会话（`REMOTE_ALREADY`）或 pending 请求（`REMOTE_PENDING`）时拒绝；每个请求设备最多 3 个待确认请求（`REMOTE_RATE`），每个目标设备最多 5 个（`REMOTE_BUSY`）。
+- `pending → active | rejected | expired | cancelled`；`active → ended`。拒绝 reason=`rejected`，取消=`cancelled`，超时=`timeout`；目标断线使 pending 过期（`target_disconnected`）或 active 结束（`device_disconnected`），请求方断线使 pending 取消（`requester_disconnected`）。服务端重启把 active 记 ended、pending 记 expired，reason=`server_restart`；正常停止为 `server_stop`。客户端主动结束可带 `host_stopped` / `capture_failed` / `capture_stopped` 等文本。
+- 常见错误 code：`REMOTE_UNSUPPORTED`（客户端/目标不支持）、`REMOTE_SELF`、`REMOTE_OFFLINE`、`REMOTE_DISABLED`（目标关闭对应请求偏好）、`REMOTE_NOT_FOUND`、`REMOTE_FORBIDDEN`、`REMOTE_NOT_PENDING`、`REMOTE_NOT_ACTIVE`、`REMOTE_VIEW_ONLY`、`REMOTE_BAD_INPUT`、`REMOTE_BAD_DEVICE`、`REMOTE_BAD_MODE`。
+- 画面与输入均为**服务器明文转发**；协议本身不提供 TLS、端到端加密、录制或访问审批 UI 之外的权限系统。详细安全边界与客户端行为见 [REMOTE.md](REMOTE.md)。
+
 ## WebSocket 实时协议
 
 连接 `ws://<host>:3210/ws?token=<token>`。HTTP 升级前会验证 token；失败返回 HTTP 400 JSON。单账号可同时建立多条连接（多设备）。
@@ -377,6 +441,6 @@ WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会
 
 ## 限制与版本
 
-- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version` 和两个 exe 的文件版本中。当前为 `1.3.0`；API 尚无独立版本前缀。
+- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version` 和两个 exe 的文件版本中。当前为 `1.4.0`；API 尚无独立版本前缀。
 - 服务端为单进程本地服务，无外部数据库、无 Redis。所有状态以本机 SQLite 与 uploads 文件为准；通话表是内存态。
 - 文件下载鉴权、无 HTTPS/TLS、无速率限制等已知边界请见 [ARCHITECTURE.md](ARCHITECTURE.md) 与根目录 [README.md](../README.md) 的“安全边界与已知限制”。

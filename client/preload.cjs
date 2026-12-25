@@ -20,4 +20,16 @@ contextBridge.exposeInMainWorld('lanlinkDesktop', {
     ipcRenderer.on('lanlink:ai-host-status', listener);
     return () => ipcRenderer.removeListener('lanlink:ai-host-status', listener);
   },
+  remoteDesktop: {
+    supported: process.platform === 'win32',
+    listSources: () => ipcRenderer.invoke('lanlink:remote-list-sources'),
+    selectSource: (id) => ipcRenderer.invoke('lanlink:remote-select-source', id),
+    setInputAllowed: (sessionId, allowed) => ipcRenderer.invoke('lanlink:remote-set-input-allowed', sessionId, !!allowed),
+    sendInput: (sessionId, event) => ipcRenderer.invoke('lanlink:remote-send-input', sessionId, event),
+    onSourcesChanged: (callback) => {
+      const listener = () => { try { callback(); } catch {} };
+      ipcRenderer.on('lanlink:remote-sources-changed', listener);
+      return () => ipcRenderer.removeListener('lanlink:remote-sources-changed', listener);
+    },
+  },
 });

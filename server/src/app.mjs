@@ -10,8 +10,9 @@ import { hashPassword, verifyPassword, newToken, hashToken, newId } from "./secu
 import { AiService } from "./ai-service.mjs";
 import { AiVault } from "./ai-vault.mjs";
 import { PluginService } from "./plugins.mjs";
+import { RemoteService } from "./remote-service.mjs";
 
-export const VERSION = "1.3.0";
+export const VERSION = "1.4.0";
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -88,6 +89,7 @@ export async function createLanLinkServer(options = {}) {
         try { ws.close(4002, "logout"); } catch {}
       }
     }
+    try { remoteService.closeSession(sessionId, reason); } catch {}
   }
   function closeUserSockets(userId, reason, exceptSessionId = null) {
     for (const [ws, meta] of [...wsMeta.entries()]) {
@@ -96,6 +98,7 @@ export async function createLanLinkServer(options = {}) {
         try { ws.close(reason === "banned" ? 4001 : 4002, reason === "banned" ? "banned" : "logout"); } catch {}
       }
     }
+    try { remoteService.closeUser(userId, reason, exceptSessionId); } catch {}
   }
 
   function getUserRow(id) {
@@ -242,6 +245,7 @@ export async function createLanLinkServer(options = {}) {
     sendToUser, broadcast, sendToConversation,
     insertMessage: insertAssistantMessage, insertSystemMessage,
   });
+  const remoteService = new RemoteService({ db });
   function isGroupManager(conv, member, user) {
     return user.role === "admin" || (conv.type === "group" && member && (member.role === "owner" || member.role === "admin"));
   }
@@ -460,6 +464,7 @@ export async function createLanLinkServer(options = {}) {
   add("GET", "/api/plugins/marketplace", ({ user }) => json(pluginService.marketplace(user.id)));
   add("POST", "/api/plugins/:id/install", ({ user, params }) => json(pluginService.installForUser(user.id, String(params.id))));
   add("DELETE", "/api/plugins/:id/install", ({ user, params }) => json(pluginService.uninstallForUser(user.id, String(params.id))));
+  add("GET", "/api/remote/sessions", ({ user }) => json({ sessions: remoteService.historyForUser(user.id) }));
 
   // ---------- Admin ----------
   add("GET", "/api/admin/settings", ({ user }) => json(adminSettings(db)), { admin: true });
@@ -1107,6 +1112,17 @@ export async function createLanLinkServer(options = {}) {
           return new Response("Bad request", { status: 400 });
         }
       }
+      if (url.pathname === "/ws/remote") {
+        try {
+          const auth = authenticate(req, url, true);
+          const ok = srv.upgrade(req, { data: { kind: "remote", userId: auth.user.id, sessionId: auth.session.id } });
+          if (ok) return;
+          return new Response("WebSocket upgrade failed", { status: 400 });
+        } catch (err) {
+          if (err instanceof HttpError) return json({ error: { code: err.code, message: err.message } }, err.status);
+          return new Response("Bad request", { status: 400 });
+        }
+      }
       if (url.pathname === "/api/ai/hosts/ws") {
         const hostToken = url.searchParams.get("token") || "";
         const host = hostToken ? db.query("SELECT h.id, h.user_id, h.name, u.banned, u.is_agent FROM ai_hosts h JOIN users u ON u.id = h.user_id WHERE h.token_hash = ?").get(hashToken(hostToken)) : null;
@@ -1154,6 +1170,7 @@ export async function createLanLinkServer(options = {}) {
           aiService.hostConnected(ws, host);
           return;
         }
+        if (meta.kind === "remote") { remoteService.open(ws, meta); return; }
         wsMeta.set(ws, meta);
         let set = socketsByUser.get(meta.userId);
         const wasOnline = !!set && set.size > 0;
@@ -1163,6 +1180,10 @@ export async function createLanLinkServer(options = {}) {
         if (!wasOnline) broadcast({ type: "presence:update", userId: meta.userId, online: true });
       },
       message(ws, raw) {
+        if (ws.data?.kind === "remote") {
+          try { remoteService.message(ws, raw); } catch (err) { if (!options.quiet) console.error("[LANLink remote]", err); }
+          return;
+        }
         let msg;
         try { msg = JSON.parse(String(raw)); } catch { return; }
         if (!msg || typeof msg !== "object") return;
@@ -1175,6 +1196,7 @@ export async function createLanLinkServer(options = {}) {
       },
       close(ws) {
         if (ws.data?.kind === "aiHost") { aiService.hostDisconnected(ws); return; }
+        if (ws.data?.kind === "remote") { remoteService.close(ws); return; }
         const meta = wsMeta.get(ws);
         if (!meta) return;
         wsMeta.delete(ws);
@@ -1192,6 +1214,7 @@ export async function createLanLinkServer(options = {}) {
   });
 
   const sweep = setInterval(() => {
+    try { remoteService.sweep(); } catch {}
     for (const [id, call] of [...calls.entries()]) {
       if (call.status === "ringing" && now() - call.createdAt > 60000) {
         sendToUser(call.fromUserId, { type: "call:ended", callId: id, reason: "timeout" });
@@ -1208,6 +1231,7 @@ export async function createLanLinkServer(options = {}) {
     stopped = true; closing = true;
     clearInterval(sweep);
     try { aiService.stop(); } catch {}
+    try { remoteService.stop(); } catch {}
     for (const set of socketsByUser.values()) for (const ws of set) { try { ws.close(1001, "server stopping"); } catch {} }
     socketsByUser.clear(); wsMeta.clear(); calls.clear();
     try { await server.stop(true); } catch {}
@@ -1217,5 +1241,5 @@ export async function createLanLinkServer(options = {}) {
     process.once("SIGINT", () => { stop().then(() => process.exit(0)); });
     process.once("SIGTERM", () => { stop().then(() => process.exit(0)); });
   }
-  return { server, db, port: server.port, hostname: server.hostname, dataDir, uploadDir, bootstrap, stop, version: VERSION, pluginService, aiService };
+  return { server, db, port: server.port, hostname: server.hostname, dataDir, uploadDir, bootstrap, stop, version: VERSION, pluginService, aiService, remoteService };
 }

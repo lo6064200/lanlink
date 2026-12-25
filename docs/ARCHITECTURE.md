@@ -29,6 +29,7 @@
 - **桌面外壳**：Electron 45 主进程 + 最小化 preload；页面就是同一个服务端 Web UI。
 - **AI 助手（v1.1.0 引入，v1.2.0 内置 DSH）**：管理员定义的 AI Agent 是隐藏的虚拟 `users` 行，以普通 direct 会话呈现；DeepSeek Harness（DSH）子进程在服务端内置主机或成员的 Electron 设备主机上运行。运行记录、会话与加密 API Key 都保存在服务端，详见 [AI.md](AI.md)。
 - **服务端插件市场（v1.3.0）**：管理员统一安装、暂停和删除服务端插件；客户端插件市场只投影服务器已安装的插件，成员仅可选择为自己启用或停用。启用 DSH 工具或提示词技能的用户，其 AI 任务固定在服务器内置主机运行；服务端不会把插件路径下发给设备主机。详见 [PLUGINS.md](PLUGINS.md)。
+- **远程桌面（v1.4.0）**：已登录的 Windows Electron 客户端在独立 `/ws/remote` 注册设备并设置共享偏好；请求方向同事设备或自己的其他设备发 `assist` / `control` 请求，目标逐次同意后才建立会话。服务器 `RemoteService` 校验授权并中转约 5 fps JPEG 截屏与清洗后的鼠标键盘输入；不直连目标、无音频。详见 [REMOTE.md](REMOTE.md)。
 - 部署形态为一个 Windows x64 可执行文件服务端 LANLink-Server.exe，前端资源已内嵌。
 
 ## 服务端组件
@@ -43,16 +44,16 @@
 | server/src/ai-service.mjs | AiService：AI Agent 虚拟用户、公司/个人 API Key 策略（密文操作委托 vault）、运行队列、服务器内置与设备主机派发、DSH 会话引用 |
 | server/src/ai-vault.mjs | AES-256-GCM 加密公司/个人 API Key（主密钥来自 LANLINK_AI_SECRET 或 ai-master.key），尾号提示 |
 | server/src/plugins.mjs | PluginService：服务端插件目录、管理员安装 / 卸载 / 重装 / 删除、成员启用记录、.tgz 上传校验、DSH patch 与提示词技能运行上下文 |
+| server/src/remote-service.mjs | RemoteService：远程设备注册 / 共享偏好、逐次授权状态机、多控制端会话、JSON 输入与二进制 JPEG 帧中转、历史与断线清理 |
 | shared/dsh-proc.mjs | DSH CLI 的 Node 子进程适配：JSON-RPC 初始化、session/prompt、session/wait、事件收集、超时、退出；生成锁定工具的 patch |
 | shared/ai-host.mjs | Electron 主进程的设备 AI 主机管理器：登记凭据、WebSocket 连接/重连、串行执行 host:run、状态上报 |
 | server/src/embedded-web.mjs | 由 scripts/embed-web.mjs 从 web/dist 生成，不提交到 Git |
 
-createLanLinkServer 返回 { server, db, port, hostname, dataDir, uploadDir, bootstrap, stop, version }；测试使用 port: 0 让系统分配空闲端口。编译产物由 scripts/build-server.mjs 调用 Bun 的 --compile 生成。
-createLanLinkServer 返回 { server, db, port, hostname, dataDir, uploadDir, bootstrap, stop, version, pluginService, aiService }；测试使用 port: 0 让系统分配空闲端口。编译产物由 scripts/build-server.mjs 调用 Bun 的 --compile 生成。
+createLanLinkServer 返回 { server, db, port, hostname, dataDir, uploadDir, bootstrap, stop, version, pluginService, aiService, remoteService }；测试使用 port: 0 让系统分配空闲端口。编译产物由 scripts/build-server.mjs 调用 Bun 的 --compile 生成。
 
 ### 请求生命周期
 
-1. Bun.serve 的 fetch 处理器解析 URL，先匹配 /ws 登录 WebSocket 与 /api/ai/hosts/ws 设备 AI 主机 WebSocket 升级；其余请求按路由表正则匹配 /api/*。
+1. Bun.serve 的 fetch 处理器解析 URL，先匹配 /ws 登录 WebSocket、/ws/remote 远程桌面 WebSocket 与 /api/ai/hosts/ws 设备 AI 主机 WebSocket 升级；其余请求按路由表正则匹配 /api/*。
 2. 除 GET /api/health、GET /api/public/config、POST /api/auth/login、POST /api/auth/register 之外，路由默认要求 Bearer token。普通 JSON 接口会统一读取最多 2 MB 的 JSON body。
 3. authenticate 以 SHA-256(token) 查 sessions 表并连接 users，确认账号未封禁，返回 user / session / token 上下文。
 4. 带 admin: true 的路由会检查全局角色是否为 admin，否则返回 403 ADMIN_ONLY。群相关权限由各处理器检查群成员角色与全局管理员身份。
@@ -94,6 +95,8 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 | ai_user_prefs | user_id 主键、host_id、updated_at；每个用户选择的主机/Key 偏好 |
 | plugins | 服务端插件记录：id、slug（manifest id）、name、version、description、category、kind（skill/dsh）、source（builtin/upload）、installed、installed_at、prompt、manifest_json、archive_name、sha256、error 等；v1.3.0，由 PluginService 创建 |
 | plugin_user_installs | (plugin_id, user_id) 复合主键、installed_at；成员只为服务器已安装的插件保存独立启用选择；v1.3.0 |
+| remote_devices | device_id 主键（客户端为每个用户持久化的 u<userId>_… 标识）、user_id、name、platform、app_version、capable、allow_assist（默认 1）、allow_control（默认 1）、created_at、last_seen_at；v1.4.0，按设备保存共享偏好与在线能力 |
+| remote_sessions | id 自增、requester_user_id、requester_device_id、requester_device_name、target_user_id、target_device_id、target_device_name、requested_mode（assist/control）、granted_mode（NULL/assist/control）、status（pending/active/rejected/expired/cancelled/ended）、note、created_at、expires_at、accepted_at、ended_at、ended_by、end_reason；v1.4.0，不保存截屏或输入 |
 
 ### 消息、未读与分页
 
@@ -139,8 +142,8 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 - socketsByUser: Map<userId, Set<WebSocket>> 支持同一账号多设备；wsMeta 记录每个连接的 userId、sessionId。
 - 首个连接上线时向所有连接广播 presence:update online=true；最后一个连接关闭时写入 last_seen_at 并广播 online=false、lastSeenAt。
 - 每个连接打开时收到 hello { onlineUserIds: [...] }。客户端发送 ping，服务端回 pong。
-- 服务端广播事件包括：message:new、message:update、conversation:new、conversation:update、conversation:read、conversation:deleted、presence:update、directory:update、user:update、settings:update、friend:update、session:revoked，以及 v1.1.0 的 ai:update（AI 设置/凭据/主机状态）与 ai:run（AI 运行状态）。客户端收到事件后局部更新状态，必要时重新拉取。
-- 服务端广播事件包括：message:new、message:update、conversation:new、conversation:update、conversation:read、conversation:deleted、presence:update、directory:update、user:update、settings:update、friend:update、session:revoked，以及 v1.1.0 的 ai:update（AI 设置/凭据/主机状态）与 ai:run（AI 运行状态），v1.3.0 新增 plugins:update（服务端插件目录或启用状态变化，客户端重新拉取对应列表）。客户端收到事件后局部更新状态，必要时重新拉取。
+- 主通道广播事件包括：message:new、message:update、conversation:new、conversation:update、conversation:read、conversation:deleted、presence:update、directory:update、user:update、settings:update、friend:update、session:revoked，以及 v1.1.0 的 ai:update（AI 设置/凭据/主机状态）与 ai:run（AI 运行状态），v1.3.0 新增 plugins:update（服务端插件目录或启用状态变化，客户端重新拉取对应列表）。客户端收到事件后局部更新状态，必要时重新拉取。
+- 远程桌面使用独立的 /ws/remote?token=<token> WebSocket（与主通道隔离，不计入 presence）；由 remoteService 按连接设备处理 remote:* 授权信令、remote:input JSON 与目标端到控制端的 JPEG 二进制帧，不经过主 /ws 广播。断线、登出、会话撤销会关闭连接并清理 pending/active 会话。
 - AI 设备主机使用独立的 /api/ai/hosts/ws，使用登记返回的一次性 host token 鉴权，不计入在线用户 presence；主机连接保存在 aiService.hostConnections 中。协议交易为 server→host:run 与 host→server:host:result；详见 [API.md](API.md)。
 - 退出、退出其他设备、密码修改、封禁等会向被撤销的设备发送 session:revoked 并关闭其 WebSocket（封禁 code 4001，登出 code 4002）。WebSocket 不可用或断开时，客户端重连并做增量 / 全量同步。
 
@@ -154,8 +157,7 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 
 ## Web 前端
 
-- 源码：web/src/main.js、App.vue、components/*.vue、store/index.js、utils/http.js、utils/notify.js、utils/format.js、styles.css、ai.css；v1.1.0 新增 AiView.vue（工作台/个人 Key/主机选择）与 AdminAiPanel.vue（AI 管理）。
-- 源码：web/src/main.js、App.vue、components/*.vue、store/index.js、utils/http.js、utils/notify.js、utils/format.js、styles.css、ai.css；v1.1.0 新增 AiView.vue（工作台/个人 Key/主机选择）与 AdminAiPanel.vue（AI 管理）。 v1.3.0 新增 PluginMarketplaceView.vue（成员插件市场与启用开关）、AdminPluginsPanel.vue（内置安装、上传、卸载/重装/删除）与 plugins.css；Sidebar 增加成员“插件”，Admin 增加“服务端插件”。
+- 源码：web/src/main.js、App.vue、components/*.vue、store/index.js、utils/http.js、utils/notify.js、utils/format.js、styles.css、ai.css；v1.1.0 新增 AiView.vue（工作台 / 个人 Key / 主机选择）与 AdminAiPanel.vue（AI 管理）；v1.3.0 新增 PluginMarketplaceView.vue（成员插件市场与启用开关）、AdminPluginsPanel.vue（内置安装、上传、卸载 / 重装 / 删除）与 plugins.css；v1.4.0 新增 RemoteDesktopView.vue、RemoteRequestDialog.vue、RemoteControlOverlay.vue、RemoteHostBanner.vue 与 remote.css。Sidebar 增加成员“插件”“远程”，Admin 增加“服务端插件”。
 - 用一个 Vue reactive 状态 store（不引入 Vue Router / Pinia）；各组件读取 state 并调用 store 导出的动作。state 中包括会话列表、当前会话与成员、消息、通讯录、好友、管理后台数据、在线表、通知与弹窗 UI 状态。
 - HTTP 封装在 utils/http.js：TOKEN_KEY = lanlink.token，token 存在浏览器 localStorage；附 Bearer 头；文件 URL 携带 ?token= 供图片、音频、视频、下载使用；uploadFile 用 XHR 显示上传进度。
 - 登录后 boot() 拉取设置 / org / conversations / friends 并 connectWS；token 失效处理为清除本地会话回到登录页。
@@ -167,8 +169,9 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 ## Electron 桌面外壳
 
 - client/main.cjs：BrowserWindow、菜单、IPC、服务器地址保存、探测与导航；contextIsolation: true、nodeIntegration: false、sandbox: true，并只通过 contextBridge 暴露受限 API。
-- client/preload.cjs：暴露 window.lanlinkDesktop 的 getConnectState、probeServer、connect、openConnect、openExternal，以及 v1.1.0 的 aiHostsList/aiHostAdd/aiHostRemove/aiHostSetEnabled/aiHostSetRuntime/aiHostResume/onAiHostStatus；不暴露 Node / ipcRenderer 本身。
+- client/preload.cjs：暴露 window.lanlinkDesktop 的 getConnectState、probeServer、connect、openConnect、openExternal，以及 v1.1.0 的 aiHostsList/aiHostAdd/aiHostRemove/aiHostSetEnabled/aiHostSetRuntime/aiHostResume/onAiHostStatus；v1.4.0 还暴露受限的 window.lanlinkDesktop.remoteDesktop 桥（屏幕来源列表 / 选择、输入授权等），仍不暴露 Node / ipcRenderer 本身。
 - Electron 主进程（client/main.cjs）在 userData/ai-hosts.json 保存设备主机 ID/token/服务器/运行时配置（token 不返回渲染进程），启动 shared/ai-host.mjs 的 AiHostManager 连接 /api/ai/hosts/ws 并在后台领取 host:run，调度 shared/dsh-proc.mjs 运行 DSH。主机每次仅运行一个任务，关闭窗口/退出时停止连接。
+- 远程桌面：main.cjs 只为受信任的当前 LANLink 服务器来源允许 display-capture / media 等权限，setDisplayMediaRequestHandler 用 desktopCapturer.getSources({ types: ["screen"] }) 返回渲染进程选中的屏幕；远程 IPC 只接受受信任 frame。目标端仅在 active 且 grantedMode=control 的会话里授权输入，由 client/remote-input.ps1 用 Windows SendInput / keybd_event / mouse_event 注入（DPI 物理坐标、Unicode 中文文本）；断开或结束时释放全部输入授权。
 - client/package.json 的 build.files 包含 shared/**/*，因此两个打包脚本包含主机运行时。`LANLINK_USER_DATA`/`LANLINK_E2E_*` 仅为 E2E 调试开关；不设置时为正常生产行为。
 - client/connect.html：首次连接页面；输入服务器地址（可省略 http://），调用 /api/health 校验 name=LANLink；
 - 服务器地址保存在 Electron userData 下的 lanlink-desktop.json，不保存 LANLink 密码。支持单实例锁、记住服务器、Ctrl+Shift+S 切换服务器。
@@ -197,7 +200,7 @@ client/ + electronDist ──(scripts/build-client.mjs)──▶ release/LANLink
 - 密码使用 scrypt 加盐存储，登录 token 只保存 SHA-256 摘要；但令牌由前端 localStorage 保存，XSS 风险需由部署和代码审查共同管理。
 - 没有登录限流、MFA、单点登录、审计日志或合规报表；安全配置后的公开部署需额外评估。
 - 文件接口的成员校验缺口（见上文“文件”）以及没有 HTTPS，是当前版本的实际边界。
-- 无离线移动推送、无群通话、无 TURN、无屏幕共享；浏览器媒体权限受安全上下文限制。
-- AI 凭据虽然加密存储，但管理员可以配置 AI、修改 DSH 命令并读取所有会话；设备主机会通过明文 ws:// 收到本次调用的解密 API Key（设备必须是用户信任的）。DSH：禁止的是配置中的 shell/文件工具，不是操作系统级沙箱；只使用 sdk-minimal 且无工具，因此当前 AI 只回答文本。未做逐用户配额/计费/审计。
-- AI 凭据虽然加密存储，但管理员可以配置 AI、修改 DSH 命令并读取所有会话；设备主机会通过明文 ws:// 收到本次调用的解密 API Key（设备必须是用户信任的）。DSH：禁止的是配置中的 shell/文件工具，不是操作系统级沙箱；v1.3.0 的管理员安装插件是可选用工具（如只读团队时钟）或提示词技能，当前仍没有终端或文件系统工具。服务端插件没有代码签名或 OS 沙箱，安装即赋予管理员信任的执行能力；只允许可信管理员上传，`.tgz` 限额仅防误操作与资源滥用，不是安全隔离。未做逐用户配额/计费/审计。
-- 真实 Chromium 窗口、双机 WebRTC 或真实外部 LLM 的实网测试未在当前验证环境执行；参见 [VERIFICATION.md](VERIFICATION.md)。
+- 无离线移动推送、无群通话、无 TURN；1:1 WebRTC 通话没有屏幕共享，v1.4.0 的远程桌面是单独的服务器中转截屏 / 输入通道（约 5 fps、无音频、无端到端加密）；浏览器媒体权限受安全上下文限制。
+- AI 凭据虽然加密存储，但管理员可以配置 AI、修改 DSH 命令并读取所有会话；设备主机会通过明文 ws:// 收到本次调用的解密 API Key（设备必须是用户信任的）。DSH：禁止的是配置中的 shell/文件工具，不是操作系统级沙箱；v1.3.0 的管理员安装插件是可选用工具（如只读团队时钟）或提示词技能，当前仍没有终端或文件系统工具。服务端插件没有代码签名或 OS 沙箱，安装即赋予管理员信任的执行能力；只允许可信管理员上传，.tgz 限额仅防误操作与资源滥用，不是安全隔离。未做逐用户配额/计费/审计。
+- 远程桌面：登录用户可以列出全部已注册设备并向在线且开启偏好的 Windows 设备发请求；没有好友或同群限制，安全依赖目标逐次同意。截屏（整块屏幕）与鼠标键盘输入经明文 WS 由服务器转发，管理员或抓包者可看到或篡改；默认允许请求不等于自动同意。capable 由客户端自报；无隐私遮罩、剪贴板/文件/音频/录像/无人值守，未支持 UAC 安全桌面或锁屏。详见 [REMOTE.md](REMOTE.md)。
+- 真实 Chromium 窗口、双机 WebRTC 或真实外部 LLM 的实网测试未在当前验证环境执行；远程桌面的自动化只覆盖协议与 JPEG 头，不是实际屏幕采集、输入注入或双机验证。参见 [VERIFICATION.md](VERIFICATION.md)。

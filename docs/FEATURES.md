@@ -1,6 +1,6 @@
 # 邻语 LANLink 功能清单
 
-本文记录 **v1.2.0** 在服务端、Web/H5 与 Windows 桌面客户端中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
+本文记录截至 **v1.4.0** 在服务端、Web/H5 与 Windows 桌面客户端中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
 
 ## 1. 账号、个人资料与安全
 
@@ -62,7 +62,7 @@
 - 信令通过同一 WebSocket 转发（call:invite、accept、offer、answer、ice、end 等）；媒体 P2P 传输，不经过服务端。
 - 未接来电 60 秒超时；同一账号多端收到来电时，接听其中一端会让其他端结束响铃。
 - 浏览器只有在 HTTPS 或 localhost 下才能调用麦克风和摄像头；局域网 HTTP 请用桌面客户端或反向代理 HTTPS。桌面客户端会自动把所连接 HTTP 局域网地址加入 Chromium 安全上下文开关。
-- 当前仅支持 1:1，仅使用本机网络候选，无 STUN/TURN 中继；不支持群组通话、屏幕共享或电话会议。
+- 当前仅支持 1:1，仅使用本机网络候选，无 STUN/TURN 中继；不支持群组通话或电话会议。v1.4.0 的远程桌面是服务器中转的截屏/输入通道，不是这里的 WebRTC 屏幕共享。
 
 ## 7. 通知、搜索与历史
 
@@ -92,7 +92,7 @@
 
 - 交付形态：单文件 Windows 服务端 LANLink-Server.exe，内嵌 Web UI；Windows 便携桌面客户端 LANLink-Client.exe（Electron）。
 - 服务端一条命令即可启动：HTTP API、WebSocket、SQLite（WAL）、静态 Web 资源在同一个 Bun 进程内。
-- 数据默认保存在可执行文件旁的 lanlink-data/：lanlink.db、uploads/，v1.1.0 的 AI 主密钥 ai-master.key 与 DSH 会话目录 ai/（v1.2.0 起其中还含内置 DSH 运行时的首次解压缓存，约 348 MB、可重建），以及 v1.3.0 的服务端插件 installed/ 物化目录、archives/ 上传包存档和 runtime/ 补丁；可用 --data-dir 指定。
+- 数据默认保存在可执行文件旁的 lanlink-data/：lanlink.db、uploads/，v1.1.0 的 AI 主密钥 ai-master.key 与 DSH 会话目录 ai/（v1.2.0 起其中还含内置 DSH 运行时的首次解压缓存，约 348 MB、可重建），以及 v1.3.0 的服务端插件 installed/ 物化目录、archives/ 上传包存档和 runtime/ 补丁；v1.4.0 的 remote_devices、remote_sessions 表保存远程设备、共享偏好与会话历史（不保存截屏帧或输入内容）；可用 --data-dir 指定。
 - 服务端命令行：--port / -p、--host、--data-dir、--web-dir、--no-open、--quiet、--version、--help；同名环境变量：LANLINK_PORT、LANLINK_HOST、LANLINK_DATA_DIR、LANLINK_WEB_DIR、LANLINK_NO_OPEN。AI 凭据主密钥可用 LANLINK_AI_SECRET 配置。
 - 备份：停止服务端后复制整个数据目录；恢复时放回原位。清空数据后首次启动会重新生成初始管理员。
 - 响应式 Web/H5：桌面与手机浏览器都可访问同一服务端；桌面客户端支持记住服务器地址、切换服务器和首次局域网 HTTP 地址自动重启以启用媒体权限。
@@ -121,11 +121,21 @@
 - **上传约束**：gzip tar 包，压缩后 ≤12 MB、解压后总量 ≤32 MB 且 ≤1200 文件；拒绝绝对路径、`..` 等越界路径。清单可为根目录 `lanlink-plugin.json` 或 `package.json` 的 `lanlink` 对象，要求 `id`/`name`/`version`/`kind`，`skill` 提供 10–12000 字 `prompt`，`dsh` 提供 ESM `entry`（默认 `index.mjs`），可选 JSON 数组 `--patch` 与配置对象。不执行 npm/pnpm 安装、不自动联网下载依赖；原生 DSH YAML bundle 不能直接上传。详见 [PLUGINS.md](PLUGINS.md)。
 - **信任边界与未提供**：上传的 DSH 代码与提示词只应来自管理员审阅过的可信来源；服务端不做签名扫描、权限声明或 OS 级沙箱，插件代码权限与服务端进程相同。DSH 基础安全 patch 仍然生效（shell/文件/终端工具禁用，联网工具仍由既有设置控制）。当前不提供在线插件商店/远程仓库、原地升级、版本选择与回滚、第三方依赖的自动安装、客户端 UI/Electron 扩展，也不在群聊或普通 IM 中执行插件。
 
+## 13. 远程桌面（v1.4.0）
+
+- **登录后经服务器中转请求**：Windows 桌面客户端左侧“远程”页列出已注册的在线设备（同事电脑与“我的其他设备”）；可填写备注并发起“请求协助”（仅查看）或“请求控制”。不能请求当前自己的设备；没有好友/同群限制。浏览器与手机可以查看设备列表，但不能共享或被控制。
+- **目标逐次同意**：本机分别设置“允许请求查看/控制”（按设备保存，默认允许发请求但绝不自动同意）；请求弹窗显示请求人、设备、备注与 60 秒倒计时，可拒绝、允许查看或仅允许查看；控制请求可被降级，不能升级。每次请求独立授权，不设长期信任。
+- **共享屏幕与画面**：目标端选择一块屏幕，用 Electron `desktopCapturer` 仅采集屏幕（不采集窗口或音频），约 5 fps、JPEG 缩放至不超过 1600×1000，经二进制 WebSocket 帧由服务器只转发给该会话的控制端；帧不落盘。共享时本机显示共享提示，可停止共享；结束、断线或退出登录会清理会话。
+- **控制输入**：仅 `grantedMode=control` 的 active 会话允许请求设备发送鼠标移动/按键/滚轮、虚拟键码与 Unicode 文本（支持中文输入法）；仅查看会得到 `REMOTE_VIEW_ONLY` 且客户端不发送输入。目标端用自带的 `client/remote-input.ps1` 通过 Windows `SendInput` 注入；可全屏、收起或结束会话。
+- **多设备与一致性**：多台不同控制设备可同时独立查看/控制同一目标主机；同一请求设备到同一目标同时只允许一个 pending 或 active。pending 最多每请求设备 3 个、每目标 5 个，60 秒超时；拒绝/取消/过期/结束状态与原因写入 `remote_sessions`，历史只对参与者返回最近 20 条，不包含 pending/active。设备、偏好、会话元数据保存在 SQLite。
+- **边界**：仅 Windows Electron 客户端可共享/接受控制；明文 HTTP/WS 下画面与输入由服务器中转、无 TLS/端到端加密；默认允许请求但须逐次确认，无无人值守、隐私遮罩、剪贴板/文件/音频/录像、多屏同时显示、窗口采集、锁屏/UAC 安全桌面或断线续连。共享整块屏幕可能包含敏感窗口，仅向可信的人授权。详见 [REMOTE.md](REMOTE.md)。
+
 ## 尚未包含或已知边界
+
 
 - 没有 Android / iOS 原生应用或微信小程序包；可直接使用响应式 H5 页面。
 - 没有第三方移动推送、离线推送网关；离线消息会在重新上线后从历史接口加载。
 - 没有内置 HTTPS/TLS 证书管理界面，也没有端到端加密；请仅在可信局域网使用或自行放在 HTTPS 反向代理后。
-- 通话是 1:1 且无 TURN；不支持群组通话、屏幕共享、录屏或电话会议。
+- 通话是 1:1 且无 TURN；不支持群组通话、录屏或电话会议。屏幕共享在 v1.4.0 以服务器中转的远程桌面实现（约 5 fps 截屏、无音频），不是 WebRTC 屏幕共享。
 - 没有消息编辑、阅后即焚、全局管理员对单聊的审计面板等未列出的高级功能。
 - AI 仅支持私聊的文字与图片输入，不支持群内 AI 回复；联网搜索/深度思考依赖模型提供商与可用 Key，搜索由服务端/工作主机的 DSH 发起而非 LANLink 自己实现。以上边界及 v1.2.0 验证范围见 [VERIFICATION.md](VERIFICATION.md)。

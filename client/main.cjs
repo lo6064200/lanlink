@@ -3,6 +3,7 @@
 const { app, BrowserWindow, Menu, shell, dialog, ipcMain, session } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const { spawn } = require('node:child_process');
 
 const APP_ID = 'com.lanlink.desktop';
 const DEFAULT_SERVER = 'http://127.0.0.1:3210';
@@ -24,6 +25,11 @@ if (E2E_TRACE_FILE) {
 let mainWindow = null;
 let pendingError = '';
 let aiHostManager = null;
+let remoteSourceId = '';
+let remoteSelectedDisplayId = null;
+let remoteInputProc = null;
+const remoteInputGates = new Map();
+try { remoteSourceId = String(readSettings().remoteSourceId || ''); } catch {}
 
 function broadcastAiHosts(list) {
   for (const w of BrowserWindow.getAllWindows()) {
@@ -195,9 +201,167 @@ function buildMenu() {
 function setupPermissions() {
   const ses = session.defaultSession;
   ses.setPermissionRequestHandler((wc, permission, callback) => {
-    callback(['notifications', 'media', 'fullscreen', 'clipboard-sanitized-write', 'speaker-selection'].includes(permission));
+    callback(['notifications', 'media', 'fullscreen', 'clipboard-sanitized-write', 'speaker-selection', 'display-capture'].includes(permission));
   });
-  ses.setPermissionCheckHandler((wc, permission) => ['notifications', 'media'].includes(permission));
+  ses.setPermissionCheckHandler((wc, permission) => ['notifications', 'media', 'display-capture'].includes(permission));
+  // Remote-desktop hosting uses getDisplayMedia only from the LANLink page; the main process
+  // picks the screen selected in the remote-desktop view instead of showing Chromium's picker.
+  if (typeof ses.setDisplayMediaRequestHandler === 'function') {
+    ses.setDisplayMediaRequestHandler(async (request, callback) => {
+      try {
+        if (!isTrustedRemoteOrigin(request && request.frame && request.frame.url)) { callback({}); return; }
+        const { desktopCapturer, screen } = require('electron');
+        const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+        const primary = screen && screen.getPrimaryDisplay ? screen.getPrimaryDisplay() : null;
+        let source = remoteSourceId ? sources.find((s) => s.id === remoteSourceId) : null;
+        if (!source && primary) source = sources.find((s) => String(s.display_id) === String(primary.id)) || null;
+        if (!source) source = sources[0];
+        if (!source) { callback({}); return; }
+        remoteSelectedDisplayId = source.display_id;
+        callback({ video: source });
+      } catch (e) { console.error('[LANLink remote capture]', e && e.message); callback({}); }
+    });
+  }
+}
+
+function isTrustedRemoteOrigin(frameUrl) {
+  try {
+    const current = mainWindow && mainWindow.webContents && mainWindow.webContents.getURL();
+    if (!current || !frameUrl) return false;
+    return new URL(frameUrl).origin === new URL(current).origin;
+  } catch { return false; }
+}
+
+function remoteDisplayForSelectedSource() {
+  try {
+    const { screen } = require('electron');
+    if (!screen) return null;
+    const displays = screen.getAllDisplays();
+    if (remoteSelectedDisplayId != null) {
+      const found = displays.find((d) => String(d.id) === String(remoteSelectedDisplayId));
+      if (found) return found;
+    }
+    return screen.getPrimaryDisplay();
+  } catch { return null; }
+}
+
+async function listRemoteSources() {
+  const { desktopCapturer, screen } = require('electron');
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 320, height: 180 }, fetchWindowIcons: false });
+  const displays = screen && typeof screen.getAllDisplays === 'function' ? screen.getAllDisplays() : [];
+  const primary = screen && screen.getPrimaryDisplay ? screen.getPrimaryDisplay() : null;
+  const list = (sources || []).map((s) => {
+    const display = displays.find((d) => String(d.id) === String(s.display_id)) || primary;
+    let thumbnail = '';
+    try { thumbnail = s.thumbnail && s.thumbnail.toDataURL ? s.thumbnail.toDataURL() : ''; } catch {}
+    return { id: s.id, name: s.name, displayId: String(s.display_id || ''), thumbnail, width: display ? display.size.width : 0, height: display ? display.size.height : 0, scaleFactor: display ? display.scaleFactor : 1, primary: display ? String(display.id) === String(primary && primary.id) : false };
+  });
+  const selected = list.find((s) => s.id === remoteSourceId);
+  const primarySource = list.find((s) => s.primary) || list[0];
+  const chosen = selected || primarySource;
+  if (chosen && chosen.displayId) remoteSelectedDisplayId = chosen.displayId;
+  return { sources: list, selectedSourceId: chosen ? chosen.id : '', supported: process.platform === 'win32' };
+}
+
+function selectRemoteSource(id) {
+  remoteSourceId = String(id || '');
+  writeSettings({ remoteSourceId });
+  return { sourceId: remoteSourceId };
+}
+
+function ensureRemoteInputProc() {
+  if (remoteInputProc && remoteInputProc.exitCode === null) return remoteInputProc;
+  if (process.platform !== 'win32') return null;
+  let script;
+  try { script = fs.readFileSync(path.join(__dirname, 'remote-input.ps1'), 'utf8'); }
+  catch (e) { console.error('[LANLink remote input] helper missing:', e && e.message); return null; }
+  const exe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  let child;
+  try {
+    child = spawn(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+  } catch (e) { console.error('[LANLink remote input] spawn failed:', e && e.message); return null; }
+  remoteInputProc = child;
+  let stderrText = '';
+  if (child.stderr) child.stderr.on('data', (d) => { stderrText = (stderrText + String(d)).slice(-1200); });
+  child.on('error', (e) => { console.error('[LANLink remote input]', e && e.message); if (remoteInputProc === child) remoteInputProc = null; });
+  child.on('exit', (code) => { if (remoteInputProc === child) remoteInputProc = null; if (code && stderrText) console.error('[LANLink remote input]', stderrText.slice(-600)); });
+  if (child.stdin) child.stdin.on('error', () => {});
+  return child;
+}
+
+function writeRemoteInput(obj) {
+  const child = ensureRemoteInputProc();
+  if (!child || !child.stdin) return false;
+  try { child.stdin.write(JSON.stringify(obj) + '\n'); return true; } catch { return false; }
+}
+
+function clearRemoteInputGate(sessionId) {
+  const id = String(sessionId);
+  const gate = remoteInputGates.get(id);
+  if (!gate) return;
+  for (const vk of gate.keys) writeRemoteInput({ op: 'keyup', vk });
+  for (const button of gate.buttons) writeRemoteInput({ op: 'up', button, x: null, y: null });
+  remoteInputGates.delete(id);
+}
+
+function releaseAllRemoteInput() {
+  for (const id of Array.from(remoteInputGates.keys())) clearRemoteInputGate(id);
+  if (remoteInputProc) { try { remoteInputProc.kill(); } catch {} remoteInputProc = null; }
+}
+
+function remoteInputFromRenderer(event, sessionId, input) {
+  if (!isTrustedRemoteOrigin(event && event.senderFrame && event.senderFrame.url)) return false;
+  const gate = remoteInputGates.get(String(sessionId));
+  if (!gate || !input || typeof input !== 'object') return false;
+  const display = remoteDisplayForSelectedSource();
+  if (!display) return false;
+  if (input.kind === 'mouse') {
+    if (!['move', 'down', 'up', 'wheel'].includes(input.action)) return false;
+    const nx = Number(input.x), ny = Number(input.y);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return false;
+    const x = Math.max(0, Math.min(1, nx)), y = Math.max(0, Math.min(1, ny));
+    const point = { x: display.bounds.x + x * display.bounds.width, y: display.bounds.y + y * display.bounds.height };
+    let physical = point;
+    try { const { screen } = require('electron'); if (screen && typeof screen.dipToScreenPoint === 'function') physical = screen.dipToScreenPoint({ x: Math.round(point.x), y: Math.round(point.y) }); } catch {}
+    const px = Math.round(physical.x), py = Math.round(physical.y);
+    if (input.action === 'wheel') {
+      const dy = Math.max(-1200, Math.min(1200, Math.round(Number(input.deltaY) || 0)));
+      return writeRemoteInput({ op: 'wheel', x: px, y: py, deltaY: -dy });
+    }
+    const button = ['left', 'right', 'middle'].includes(input.button) ? input.button : 'left';
+    if (input.action === 'move') return writeRemoteInput({ op: 'move', x: px, y: py });
+    if (input.action === 'down') gate.buttons.add(button); else gate.buttons.delete(button);
+    return writeRemoteInput({ op: input.action, x: px, y: py, button });
+  }
+  if (input.kind === 'key') {
+    if (!['down', 'up'].includes(input.action)) return false;
+    const vk = Number(input.vk);
+    if (!Number.isInteger(vk) || vk < 1 || vk > 254) return false;
+    if (input.action === 'down') gate.keys.add(vk); else gate.keys.delete(vk);
+    return writeRemoteInput({ op: input.action === 'down' ? 'keydown' : 'keyup', vk });
+  }
+  if (input.kind === 'text') {
+    const text = String(input.text || '');
+    if (!text || text.length > 512) return false;
+    return writeRemoteInput({ op: 'text', text });
+  }
+  return false;
+}
+
+function setupRemoteEvents() {
+  try {
+    const { screen } = require('electron');
+    if (!screen || typeof screen.on !== 'function') return;
+    const notify = () => {
+      for (const w of BrowserWindow.getAllWindows()) {
+        try { if (w.webContents && !w.webContents.isDestroyed()) w.webContents.send('lanlink:remote-sources-changed'); } catch {}
+      }
+    };
+    screen.on('display-added', notify);
+    screen.on('display-removed', notify);
+    screen.on('display-metrics-changed', notify);
+  } catch {}
 }
 
 function registerIpc() {
@@ -218,6 +382,17 @@ function registerIpc() {
   ipcMain.handle('lanlink:ai-host-set-enabled', async (_e, id, enabled) => (await ensureAiHostManager()).setEnabled(String(id || ''), !!enabled));
   ipcMain.handle('lanlink:ai-host-set-runtime', async (_e, id, input) => (await ensureAiHostManager()).setRuntime(String(id || ''), input || {}));
   ipcMain.handle('lanlink:ai-host-resume', async (_e, hostId) => (await ensureAiHostManager()).resume(hostId ? String(hostId) : ''));
+  ipcMain.handle('lanlink:remote-list-sources', (event) => { if (!isTrustedRemoteOrigin(event && event.senderFrame && event.senderFrame.url)) return { sources: [], selectedSourceId: '', supported: false }; return listRemoteSources(); });
+  ipcMain.handle('lanlink:remote-select-source', (event, id) => { if (!isTrustedRemoteOrigin(event && event.senderFrame && event.senderFrame.url)) return null; return selectRemoteSource(id); });
+  ipcMain.handle('lanlink:remote-set-input-allowed', (event, sessionId, allowed) => {
+    if (!isTrustedRemoteOrigin(event && event.senderFrame && event.senderFrame.url)) return false;
+    const id = String(sessionId || '');
+    if (!id) return false;
+    if (allowed) { if (!remoteInputGates.has(id)) remoteInputGates.set(id, { keys: new Set(), buttons: new Set() }); }
+    else clearRemoteInputGate(id);
+    return true;
+  });
+  ipcMain.handle('lanlink:remote-send-input', (event, sessionId, input) => remoteInputFromRenderer(event, sessionId, input));
 }
 
 function createWindow() {
@@ -261,6 +436,7 @@ if (!gotLock) { app.quit(); } else {
     traceE2E('whenReady');
     try { app.setAppUserModelId(APP_ID); } catch {}
     setupPermissions();
+    setupRemoteEvents();
     registerIpc();
     buildMenu();
     traceE2E('menu and ipc registered');
@@ -281,4 +457,4 @@ if (!gotLock) { app.quit(); } else {
   });
 }
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-app.on('before-quit', () => { try { aiHostManager && aiHostManager.stopAll(); } catch {} });
+app.on('before-quit', () => { try { releaseAllRemoteInput(); } catch {} try { aiHostManager && aiHostManager.stopAll(); } catch {} });

@@ -3,6 +3,16 @@ import { api, setToken, getToken } from "../utils/http.js";
 import { playPing, showDesktopNotification, unlockAudio } from "../utils/notify.js";
 import { sortConversations, msgPreview, conversationPreview, fmtClock } from "../utils/format.js";
 
+function emptyRemoteState() {
+  return {
+    connected: false, status: "offline", error: "",
+    deviceId: "", deviceName: "", platform: "", capable: false,
+    devices: [], pending: [], active: [], history: [],
+    sources: [], selectedSourceId: "", sourcesLoading: false, captureError: "",
+    requestBusy: false, respondingId: null, overlaySessionId: null, sharing: false,
+  };
+}
+
 export const state = reactive({
   token: getToken(),
   me: null,
@@ -35,6 +45,7 @@ export const state = reactive({
   isNearBottom: true,
   forceLogout: "",
   call: null,
+  remote: emptyRemoteState(),
 });
 
 export const localStream = shallowRef(null);
@@ -50,6 +61,17 @@ let toastSeq = 0;
 let readTimer = null;
 let pc = null;
 let pendingIce = [];
+let rws = null;
+let rReconnectTimer = null;
+let rReconnectAttempts = 0;
+let rSeq = 0;
+let remoteLastFrame = null;
+const remoteFrameHandlers = new Set();
+let hostCapture = null;
+let hostCaptureStarting = false;
+let hostGateIds = new Set();
+let controllerGateId = null;
+let remoteBridgeBound = false;
 
 export function toast(message, type = "info", duration = 3600) {
   const id = ++toastSeq;
@@ -455,9 +477,12 @@ async function afterLogin() {
   state.tab = "chats"; state.ui.mobileChat = false;
   await Promise.all([loadConversations(), loadDirectory(), loadFriends(), loadAiStatus()]);
   connectWS();
+  connectRemote();
 }
 export function clearSessionState() {
   if (state.call) endCallLocal();
+  disconnectRemote();
+  state.remote = emptyRemoteState();
   state.me = null; state.conversations = []; state.activeId = null; state.activeDetail = null; state.messages = []; state.members = [];
   state.hasMoreBefore = false; state.hasMoreAfter = false; state.loadingConversation = false; state.loadingOlder = false;
   state.users = []; state.departments = []; state.friends = { friends: [], incoming: [], outgoing: [] };
@@ -495,6 +520,329 @@ export async function boot() {
 }
 export function handleForceLogout(message) {
   disconnectWS(); setToken(""); state.token = ""; clearSessionState(); state.loginNotice = message || "登录状态已失效，请重新登录"; state.forceLogout = message || ""; state.booted = true;
+}
+
+// ---------- WebSocket ----------
+function remoteBridge() { try { return window.lanlinkDesktop && window.lanlinkDesktop.remoteDesktop ? window.lanlinkDesktop.remoteDesktop : null; } catch { return null; } }
+function ensureRemoteDeviceId() {
+  const userId = state.me && state.me.id;
+  if (!userId) return "";
+  const key = "lanlink.remote.device." + userId;
+  let id = "";
+  try { id = localStorage.getItem(key) || ""; } catch {}
+  if (!new RegExp("^u" + userId + "_[A-Za-z0-9_-]{6,80}$").test(id)) {
+    const bytes = new Uint8Array(12);
+    try { crypto.getRandomValues(bytes); } catch { for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256); }
+    id = "u" + userId + "_" + Array.from(bytes).map((b) => b.toString(36).padStart(2, "0")).join("").slice(0, 24);
+    try { localStorage.setItem(key, id); } catch {}
+  }
+  return id;
+}
+function remotePlatformLabel() {
+  try { if (window.lanlinkDesktop && window.lanlinkDesktop.platform) return window.lanlinkDesktop.platform; } catch {}
+  return (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "web";
+}
+function bindRemoteBridge() {
+  if (remoteBridgeBound) return;
+  const b = remoteBridge();
+  if (!b || typeof b.onSourcesChanged !== "function") return;
+  remoteBridgeBound = true;
+  try { b.onSourcesChanged(() => { if (state.remote.sources.length || state.remote.sharing) loadRemoteSources().catch(() => {}); }); } catch {}
+}
+function sendRemote(obj) {
+  if (rws && rws.readyState === 1) { try { rws.send(JSON.stringify(obj)); return true; } catch {} }
+  return false;
+}
+export function connectRemote() {
+  if (!state.token || !state.me) return;
+  if (rws && (rws.readyState === 0 || rws.readyState === 1)) return;
+  if (rReconnectTimer) { clearTimeout(rReconnectTimer); rReconnectTimer = null; }
+  bindRemoteBridge();
+  const b = remoteBridge();
+  state.remote.deviceId = ensureRemoteDeviceId();
+  try { state.remote.deviceName = localStorage.getItem("lanlink.device") || "LANLink 桌面端"; } catch { state.remote.deviceName = "LANLink 桌面端"; }
+  state.remote.platform = remotePlatformLabel();
+  state.remote.capable = !!(b && b.supported);
+  state.remote.status = "connecting"; state.remote.error = "";
+  let socket;
+  try { socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws/remote?token=" + encodeURIComponent(state.token)); }
+  catch { scheduleRemoteReconnect(); return; }
+  socket.binaryType = "arraybuffer";
+  rws = socket;
+  socket.onopen = () => {
+    if (rws !== socket) return;
+    rReconnectAttempts = 0; state.remote.status = "registering";
+    sendRemote({ type: "remote:hello", deviceId: state.remote.deviceId, name: state.remote.deviceName, platform: state.remote.platform, appVersion: state.config.version || "", capable: state.remote.capable });
+  };
+  socket.onmessage = (ev) => {
+    if (rws !== socket) return;
+    if (typeof ev.data === "string") { let msg; try { msg = JSON.parse(ev.data); } catch { return; } handleRemoteMessage(msg); }
+    else handleRemoteBinary(ev.data).catch(() => {});
+  };
+  socket.onerror = () => {};
+  socket.onclose = () => {
+    if (rws !== socket) return;
+    rws = null; state.remote.connected = false; state.remote.status = state.token ? "reconnecting" : "offline";
+    releaseAllRemoteGates(); stopHostCapture(); remoteLastFrame = null;
+    state.remote.active = []; state.remote.pending = []; state.remote.overlaySessionId = null; state.remote.sharing = false;
+    if (state.token && state.me) scheduleRemoteReconnect();
+  };
+}
+function scheduleRemoteReconnect() {
+  if (rReconnectTimer || !state.token) return;
+  const delay = Math.min(8000, Math.round(800 * Math.pow(1.6, rReconnectAttempts++)));
+  rReconnectTimer = setTimeout(() => { rReconnectTimer = null; if (state.token && state.me) connectRemote(); }, delay);
+}
+export function disconnectRemote() {
+  if (rReconnectTimer) { clearTimeout(rReconnectTimer); rReconnectTimer = null; }
+  const socket = rws; rws = null; rReconnectAttempts = 0;
+  releaseAllRemoteGates(); stopHostCapture(); remoteLastFrame = null; remoteFrameHandlers.clear();
+  if (socket) { try { socket.onclose = null; socket.onmessage = null; socket.onerror = null; socket.onopen = null; socket.close(); } catch {} }
+  state.remote.connected = false; state.remote.status = "offline";
+}
+function upsertRemoteItem(key, item) {
+  const list = state.remote[key];
+  const i = list.findIndex((x) => x.id === item.id);
+  if (i >= 0) list.splice(i, 1, item); else list.unshift(item);
+}
+function addRemoteHistory(item) {
+  state.remote.history = [item, ...state.remote.history.filter((x) => x.id !== item.id)].slice(0, 20);
+}
+function remoteEndText(session) {
+  if (!session) return "远程会话已结束";
+  if (session.endReason === "capture_failed") return "对方无法开始屏幕共享，远程会话已结束";
+  if (session.endReason === "capture_stopped" || session.endReason === "host_stopped") return "对方已停止屏幕共享";
+  if (session.endReason === "device_disconnected") return "对方设备已离线，远程会话已结束";
+  return "远程会话已结束";
+}
+function handleRemoteMessage(msg) {
+  if (!msg || !msg.type) return;
+  const selfId = state.remote.deviceId;
+  switch (msg.type) {
+    case "remote:welcome": {
+      state.remote.connected = true; state.remote.status = "connected"; state.remote.error = "";
+      state.remote.devices = msg.devices || []; state.remote.pending = msg.pending || [];
+      state.remote.active = msg.active || []; state.remote.history = msg.history || [];
+      syncRemoteAfterChange(); break;
+    }
+    case "remote:devices": state.remote.devices = msg.devices || []; break;
+    case "remote:request:created": {
+      upsertRemoteItem("pending", msg.request); state.remote.requestBusy = false;
+      toast("远程请求已发送，等待对方确认", "info"); break;
+    }
+    case "remote:request:new": {
+      upsertRemoteItem("pending", msg.request); state.remote.respondingId = null;
+      toast((msg.request.requesterNickname || "有人") + " 请求" + (msg.request.requestedMode === "control" ? "远程控制" : "远程协助"), "info", 5000);
+      try { playPing(); } catch {}
+      break;
+    }
+    case "remote:request:update": {
+      const req = msg.request; if (!req) break;
+      state.remote.pending = state.remote.pending.filter((x) => x.id !== req.id);
+      if (req.status !== "pending") {
+        addRemoteHistory(req);
+        if (req.requesterDeviceId === selfId && req.status === "rejected") toast("对方拒绝了远程请求", "info");
+        else if (req.requesterDeviceId === selfId && req.status === "expired") toast("远程请求已超时", "info");
+      }
+      state.remote.requestBusy = false; state.remote.respondingId = null; break;
+    }
+    case "remote:session:started": {
+      const s = msg.session; if (!s) break;
+      state.remote.pending = state.remote.pending.filter((x) => x.id !== s.id);
+      upsertRemoteItem("active", s); state.remote.requestBusy = false; state.remote.respondingId = null;
+      toast(s.requesterDeviceId === selfId ? ("已建立与 " + (s.targetDeviceName || s.targetNickname) + " 的" + (s.grantedMode === "control" ? "远程控制" : "远程协助") + "连接") : (s.requesterNickname + " 已连接此设备（" + (s.grantedMode === "control" ? "允许控制" : "仅查看") + "）"), "success");
+      syncRemoteAfterChange(); break;
+    }
+    case "remote:session:ended": {
+      const s = msg.session; if (!s) break;
+      state.remote.active = state.remote.active.filter((x) => x.id !== s.id);
+      state.remote.pending = state.remote.pending.filter((x) => x.id !== s.id);
+      addRemoteHistory(s);
+      if (state.remote.overlaySessionId === s.id) state.remote.overlaySessionId = null;
+      if (remoteLastFrame && remoteLastFrame.sessionId === s.id) remoteLastFrame = null;
+      if (s.requesterDeviceId === selfId || s.targetDeviceId === selfId) toast(remoteEndText(s), "info");
+      syncRemoteAfterChange(); break;
+    }
+    case "remote:input": applyRemoteInput(msg.id, msg.event); break;
+    case "remote:error": {
+      state.remote.error = msg.message || "远程桌面操作失败";
+      toast(state.remote.error, "error"); state.remote.requestBusy = false; state.remote.respondingId = null; break;
+    }
+  }
+}
+async function handleRemoteBinary(data) {
+  let buf = data;
+  if (!(buf instanceof ArrayBuffer)) { if (buf && typeof buf.arrayBuffer === "function") buf = await buf.arrayBuffer(); else return; }
+  if (buf.byteLength < 14) return;
+  const dv = new DataView(buf);
+  const sessionId = dv.getUint32(0, false), seq = dv.getUint32(4, false), width = dv.getUint16(8, false), height = dv.getUint16(10, false);
+  if (!width || !height || !state.remote.active.some((s) => s.id === sessionId && s.requesterDeviceId === state.remote.deviceId)) return;
+  remoteLastFrame = { sessionId, seq, width, height, bytes: buf };
+  for (const fn of remoteFrameHandlers) { try { fn(remoteLastFrame); } catch {} }
+}
+export function registerRemoteFrameListener(fn) {
+  remoteFrameHandlers.add(fn);
+  if (remoteLastFrame) { try { fn(remoteLastFrame); } catch {} }
+  return () => remoteFrameHandlers.delete(fn);
+}
+function syncRemoteAfterChange() {
+  const selfId = state.remote.deviceId;
+  if (!state.remote.overlaySessionId) {
+    const outgoing = state.remote.active.find((s) => s.requesterDeviceId === selfId);
+    if (outgoing) state.remote.overlaySessionId = outgoing.id;
+  }
+  if (state.remote.overlaySessionId && !state.remote.active.some((s) => s.id === state.remote.overlaySessionId)) state.remote.overlaySessionId = null;
+  syncRemoteGates(); syncHostCapture();
+}
+function syncRemoteGates() {
+  const b = remoteBridge(); if (!b) return;
+  const selfId = state.remote.deviceId;
+  const wantHost = new Set(state.remote.active.filter((s) => s.targetDeviceId === selfId && s.grantedMode === "control").map((s) => s.id));
+  for (const id of Array.from(hostGateIds)) if (!wantHost.has(id)) { try { b.setInputAllowed(id, false); } catch {} hostGateIds.delete(id); }
+  for (const id of wantHost) if (!hostGateIds.has(id)) { Promise.resolve(b.setInputAllowed(id, true)).catch(() => {}); hostGateIds.add(id); }
+  const overlay = state.remote.active.find((s) => s.id === state.remote.overlaySessionId);
+  const wantController = overlay && overlay.requesterDeviceId === selfId && overlay.grantedMode === "control" ? overlay.id : null;
+  if (controllerGateId !== wantController) {
+    if (controllerGateId != null) { try { b.setInputAllowed(controllerGateId, false); } catch {} }
+    if (wantController != null) Promise.resolve(b.setInputAllowed(wantController, true)).catch(() => {});
+    controllerGateId = wantController;
+  }
+}
+function releaseAllRemoteGates() {
+  const b = remoteBridge();
+  if (b) { for (const id of hostGateIds) { try { b.setInputAllowed(id, false); } catch {} } if (controllerGateId != null) { try { b.setInputAllowed(controllerGateId, false); } catch {} } }
+  hostGateIds = new Set(); controllerGateId = null;
+}
+function applyRemoteInput(sessionId, event) {
+  const b = remoteBridge(); if (!b) return;
+  const s = state.remote.active.find((x) => x.id === sessionId);
+  if (!s || s.targetDeviceId !== state.remote.deviceId || s.grantedMode !== "control") return;
+  Promise.resolve(b.sendInput(sessionId, event)).catch(() => {});
+}
+export function requestRemoteAccess(targetDeviceId, mode = "assist", note = "") {
+  if (!state.token) { toast("请先登录后再请求远程协助", "error"); return false; }
+  if (state.remote.requestBusy) return false;
+  state.remote.requestBusy = true; state.remote.error = "";
+  const ok = sendRemote({ type: "remote:request", targetDeviceId, mode, note: String(note || "").slice(0, 200) });
+  if (!ok) { state.remote.requestBusy = false; toast("远程桌面连接尚未就绪，请稍后重试", "error"); }
+  return ok;
+}
+export function respondRemoteRequest(id, accept, grantedMode) {
+  state.remote.respondingId = id;
+  const ok = sendRemote({ type: "remote:respond", id, accept: !!accept, grantedMode: grantedMode || undefined });
+  if (!ok) { state.remote.respondingId = null; toast("远程桌面连接尚未就绪，请稍后重试", "error"); }
+  return ok;
+}
+export function cancelRemoteRequest(id) { return sendRemote({ type: "remote:cancel", id }); }
+export function endRemoteSession(id, reason = "user_ended") { return sendRemote({ type: "remote:end", id, reason }); }
+export function setRemotePreferences(patch) {
+  const self = state.remote.devices.find((d) => d.deviceId === state.remote.deviceId);
+  const ok = sendRemote({ type: "remote:preferences", allowAssist: patch.allowAssist !== undefined ? !!patch.allowAssist : self ? self.allowAssist : true, allowControl: patch.allowControl !== undefined ? !!patch.allowControl : self ? self.allowControl : true });
+  if (!ok) toast("远程桌面连接尚未就绪", "error");
+  return ok;
+}
+export function openRemoteControl(sessionId) {
+  const s = state.remote.active.find((x) => x.id === sessionId);
+  if (!s || s.requesterDeviceId !== state.remote.deviceId) return false;
+  state.remote.overlaySessionId = sessionId; syncRemoteGates(); return true;
+}
+export function closeRemoteControl() { state.remote.overlaySessionId = null; syncRemoteGates(); }
+function activeHostSessions() { return state.remote.active.filter((s) => s.targetDeviceId === state.remote.deviceId); }
+function sendHostFrame(buf, width, height) {
+  if (!rws || rws.readyState !== 1) return;
+  for (const s of activeHostSessions()) {
+    if (s.grantedMode !== "assist" && s.grantedMode !== "control") continue;
+    rSeq = (rSeq + 1) >>> 0;
+    const packet = new Uint8Array(12 + buf.byteLength);
+    const dv = new DataView(packet.buffer);
+    dv.setUint32(0, s.id, false); dv.setUint32(4, rSeq, false); dv.setUint16(8, width, false); dv.setUint16(10, height, false);
+    packet.set(new Uint8Array(buf), 12);
+    try { rws.send(packet.buffer); } catch {}
+  }
+}
+function captureHostFrame(hc) {
+  if (!hostCapture || hostCapture !== hc || hc.busy) return;
+  const v = hc.video; if (!v.videoWidth || !v.videoHeight) return;
+  const scale = Math.min(1, 1600 / v.videoWidth, 1000 / v.videoHeight);
+  const width = Math.max(1, Math.round(v.videoWidth * scale)), height = Math.max(1, Math.round(v.videoHeight * scale));
+  if (hc.canvas.width !== width) hc.canvas.width = width;
+  if (hc.canvas.height !== height) hc.canvas.height = height;
+  try { hc.ctx.drawImage(v, 0, 0, width, height); } catch { return; }
+  hc.busy = true;
+  hc.canvas.toBlob((blob) => {
+    if (!blob) { hc.busy = false; return; }
+    blob.arrayBuffer().then((buf) => { if (hostCapture === hc) sendHostFrame(buf, width, height); }).catch(() => {}).finally(() => { hc.busy = false; });
+  }, "image/jpeg", 0.55);
+}
+async function startHostCapture() {
+  if (hostCapture || hostCaptureStarting) return;
+  hostCaptureStarting = true;
+  try {
+    if (!remoteBridge() || !remoteBridge().supported) throw new Error("仅 Windows 桌面客户端可以共享屏幕");
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== "function") throw new Error("当前客户端不支持屏幕共享");
+    if (!state.remote.sources.length) { try { await loadRemoteSources(); } catch {} }
+    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: false });
+    if (!state.remote.connected || !activeHostSessions().length) { try { stream.getTracks().forEach((t) => t.stop()); } catch {} return; }
+    const video = document.createElement("video"); video.muted = true; video.playsInline = true; video.srcObject = stream;
+    await video.play();
+    const canvas = document.createElement("canvas");
+    const hc = { stream, video, canvas, ctx: canvas.getContext("2d"), timer: null, busy: false };
+    hostCapture = hc; state.remote.sharing = true; state.remote.captureError = "";
+    const track = stream.getVideoTracks()[0];
+    if (track) track.addEventListener("ended", () => { if (hostCapture === hc) hostCaptureEnded(); });
+    hc.timer = setInterval(() => captureHostFrame(hc), 200);
+    setTimeout(() => captureHostFrame(hc), 80);
+  } catch (err) {
+    state.remote.captureError = (err && err.message) || "无法开始屏幕共享";
+    state.remote.sharing = false; toast(state.remote.captureError, "error");
+    for (const s of activeHostSessions()) sendRemote({ type: "remote:end", id: s.id, reason: "capture_failed" });
+  } finally { hostCaptureStarting = false; }
+}
+function stopHostCapture() {
+  if (hostCapture) {
+    clearInterval(hostCapture.timer);
+    try { hostCapture.stream.getTracks().forEach((t) => t.stop()); } catch {}
+    try { hostCapture.video.srcObject = null; } catch {}
+    hostCapture = null;
+  }
+  state.remote.sharing = false;
+}
+function hostCaptureEnded() {
+  stopHostCapture(); toast("屏幕共享已停止", "info");
+  const b = remoteBridge();
+  if (b) for (const id of hostGateIds) { try { b.setInputAllowed(id, false); } catch {} }
+  hostGateIds = new Set();
+  for (const s of activeHostSessions()) sendRemote({ type: "remote:end", id: s.id, reason: "capture_stopped" });
+}
+export function stopHostSharing() {
+  const b = remoteBridge();
+  if (b) for (const id of hostGateIds) { try { b.setInputAllowed(id, false); } catch {} }
+  hostGateIds = new Set();
+  for (const s of activeHostSessions()) sendRemote({ type: "remote:end", id: s.id, reason: "host_stopped" });
+  stopHostCapture();
+}
+function syncHostCapture() {
+  const need = activeHostSessions().length > 0;
+  if (need && !hostCapture && !hostCaptureStarting) startHostCapture();
+  else if (!need && hostCapture) stopHostCapture();
+}
+export async function loadRemoteSources() {
+  const b = remoteBridge();
+  if (!b || !b.supported) { state.remote.sources = []; state.remote.captureError = "仅 Windows 桌面客户端支持共享屏幕与远程控制"; return; }
+  state.remote.sourcesLoading = true;
+  try {
+    const res = await b.listSources();
+    state.remote.sources = res.sources || [];
+    state.remote.selectedSourceId = res.selectedSourceId || "";
+    state.remote.captureError = "";
+  } catch (err) { state.remote.captureError = (err && err.message) || "读取屏幕列表失败"; }
+  finally { state.remote.sourcesLoading = false; }
+}
+export async function selectRemoteScreen(id) {
+  const b = remoteBridge(); if (!b) return false;
+  if (hostCapture) { toast("屏幕共享进行中，暂时不能切换屏幕", "info"); return false; }
+  state.remote.selectedSourceId = id;
+  try { await b.selectSource(id); return true; } catch (err) { toast((err && err.message) || "切换屏幕失败", "error"); return false; }
 }
 
 // ---------- WebSocket ----------

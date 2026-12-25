@@ -5,9 +5,9 @@
 
 **在局域网里，把即时通讯和 AI 同事一起握在自己手里。**
 
-邻语 LANLink 是一套**局域网内自托管**的即时通讯工具：一台电脑运行服务端的“母 exe”，同事用“子 exe”桌面客户端或浏览器连上来，就能单聊、群聊、发文件、语音/视频通话。**从 v1.2.0 起，AI 助手已内置 DeepSeek Harness（DSH）运行时**，无需另装 Node 或 DSH：管理员创建不同职责的 Agent 与人格，公司统一下发 API Key，或让成员使用自己的 Key；Agent 能**识别图片、联网搜索与读取网页、按可调强度深度思考**。对话保存在服务器，换设备或切换工作主机仍可继续。**v1.3.0 新增服务端插件市场**：管理员统一安装/卸载内置 AI 插件或上传审核后的 `.tgz`，成员只看到服务器已安装的目录并逐项启用，客户端没有上传或任意安装入口。不需要公网，不需要云账号，不需要另装数据库或第三方 IM SDK。账号、消息和上传文件全部保存在服务端自己的 `lanlink-data` 目录中。
+邻语 LANLink 是一套**局域网内自托管**的即时通讯工具：一台电脑运行服务端的“母 exe”，同事用“子 exe”桌面客户端或浏览器连上来，就能单聊、群聊、发文件、语音/视频通话。**从 v1.2.0 起，AI 助手已内置 DeepSeek Harness（DSH）运行时**，无需另装 Node 或 DSH：管理员创建不同职责的 Agent 与人格，公司统一下发 API Key，或让成员使用自己的 Key；Agent 能**识别图片、联网搜索与读取网页、按可调强度深度思考**。对话保存在服务器，换设备或切换工作主机仍可继续。**v1.3.0 新增服务端插件市场**：管理员统一安装/卸载内置 AI 插件或上传审核后的 `.tgz`，成员只看到服务器已安装的目录并逐项启用，客户端没有上传或任意安装入口。**v1.4.0 新增服务器中转的远程桌面**：登录后向同事或其他设备发起请求，对方逐次授权后可以仅查看或控制鼠标键盘，支持多设备控制，不依赖第三方远控软件。不需要公网，不需要云账号，不需要另装数据库或第三方 IM SDK。账号、消息和上传文件全部保存在服务端自己的 `lanlink-data` 目录中。
 
-> **English:** LANLink is a self-hosted LAN instant messenger for Windows x64 — chat, files, WebRTC calls, and DeepSeek Harness powered AI agents bundled in both executables. Admins define personas; a company or personal API key unlocks image understanding, web search/fetch and adjustable deep reasoning. Conversations are server-persisted across devices and can run on the server or a chosen Electron device host. Server-managed AI plugins let an admin install or remove built-in skills/tools or reviewed `.tgz` packages; members can only enable plugins from that installed catalog. Built with Bun, SQLite, Vue 3 and Electron.
+> **English:** LANLink is a self-hosted LAN instant messenger for Windows x64 — chat, files, WebRTC calls, and DeepSeek Harness powered AI agents bundled in both executables. Admins define personas; a company or personal API key unlocks image understanding, web search/fetch and adjustable deep reasoning. Conversations are server-persisted across devices and can run on the server or a chosen Electron device host. Server-managed AI plugins let an admin install or remove built-in skills/tools or reviewed `.tgz` packages; members can only enable plugins from that installed catalog. Version 1.4.0 adds server-relayed remote desktop: signed-in users request a colleague's computer or another of their own devices, and the host explicitly approves view-only or mouse-and-keyboard control per session. Built with Bun, SQLite, Vue 3 and Electron.
 
 ## 下载与启动
 
@@ -79,6 +79,14 @@ New-NetFirewallRule -DisplayName "LANLink Server" -Direction Inbound -Protocol T
 2. 成员 → 左侧 **插件**：这里只显示服务器已安装的插件。点“为我的 AI 启用”后，该账号的 AI 任务才带上对应工具或提示词技能；可随时停用。每个成员的选择独立，跨设备同步。客户端没有上传、从 URL/本地安装或执行任意插件的入口，直接调用管理 API 会得到 403。
 3. 管理员 **卸载** 会使插件从所有成员市场消失，并清除大家的个人启用；**重新安装** 不会恢复旧启用。上传插件只在卸载后才能 **彻底删除**。自定义包清单、上传限制、执行路径与信任边界见 [docs/PLUGINS.md](docs/PLUGINS.md)。
 
+### 6. 远程桌面（v1.4.0）
+
+1. 在 Windows 桌面客户端登录，左侧 **远程 → 本机共享设置** 决定是否允许别人“请求查看 / 请求控制”（默认允许，仍须逐次确认），再选择要共享的**屏幕**。只采集屏幕，不采集窗口或音频。
+2. 在“请求远程协助”选择在线且允许请求的同事电脑，或“我的其他设备”，发送 **请求协助**（仅查看）或 **请求控制**。被请求端必须在 60 秒内点“允许查看 / 允许控制”；控制请求也可只允许查看。对方拒绝、取消、离线或超时都会结束本次请求。
+3. 同意后自动打开远程窗口：仅查看时鼠标键盘被禁用；允许控制后点击画面即可发送鼠标和键盘输入，支持中文输入。可以全屏、收起或结束会话；每次请求都要重新同意，没有无人值守模式。画面由 **LANLink 服务器经 WebSocket 中转**（JPEG 截图约 5 fps，无音频），不要求目标电脑可被直连。浏览器/手机可以查看在线设备，但只有 Windows Electron 客户端能共享屏幕或接受远程操作。
+
+操作步骤、授权规则、协议与安全边界见 [docs/REMOTE.md](docs/REMOTE.md)。
+
 ## 功能一览
 
 | 模块 | 已实现的能力 |
@@ -96,6 +104,7 @@ New-NetFirewallRule -DisplayName "LANLink Server" -Direction Inbound -Protocol T
 | 多端界面 | Windows Electron 桌面客户端；桌面/手机浏览器响应式 H5 界面；同账号多设备实时同步（WebSocket） |
 | AI 助手（v1.2.0） | **内置 DeepSeek Harness + Node 运行时**（服务端 exe 与服务端主机 / 客户端资源），无需另装；管理员创建多个 AI Agent 并分别配置人格；公司 API Key 加密下发或成员自带个人 Key；**图片理解（PNG/JPEG/WebP/GIF）、`web_search` 联网搜索 + `web_fetch` 读取网页、可调深度思考 off/low/high/max**；普通私聊界面内直接对话；聊天记录保存在服务器，换设备可继续；可选服务器内置或已登记 Electron 设备工作主机，同一主机上的 DSH 会话可恢复；AI 运行状态和多端同步 |
 | 服务端插件市场（v1.3.0） | 管理员统一安装内置插件（团队时钟 DSH 工具，会议纪要、文字润色提示词技能）或上传 `.tgz`；成员只能看到并启用服务器已安装插件；服务器权限校验、`plugins:update` 实时同步；卸载清除全部个人启用，上传包可重新安装，卸载后可彻底删除；客户端没有上传或任意安装入口 |
+| 远程桌面（v1.4.0） | 登录后经服务器中转请求同事电脑或“我的其他设备”；本机可设置是否允许查看/控制并选择共享屏幕；对方逐次同意、拒绝或降级为仅查看；仅查看禁止输入，获准后可发送鼠标键盘并支持中文输入；多台控制端可同时查看/控制同一主机；60 秒超时、取消、结束会话、断线自动清理与仅参与者可查历史 |
 
 ## 架构
 
@@ -109,10 +118,11 @@ flowchart LR
 ```
 
 - 服务端基于 **Bun**（编译为单文件 exe），使用内置 **`bun:sqlite`**，没有外部服务依赖；
-- 所有业务接口在 `/api/*`，实时同步和通话信令走 `/ws?token=…`，详细契约见 [docs/API.md](docs/API.md)；
+- 所有业务接口在 `/api/*`，实时同步和通话信令走 `/ws?token=…`，远程桌面的设备、授权与输入信令走独立鉴权的 `/ws/remote?token=…`（与主聊天通道隔离），详细契约见 [docs/API.md](docs/API.md)；
 - Web 前端是 **Vue 3 + lucide 图标**，经 `bun build` 打包后嵌入服务端 exe；在浏览器和 Electron 中运行的是同一套界面；
 - 媒体文件保存在上传目录，数据库只存元数据；默认 50 MB 上限可在管理后台调整；
 - AI 助手是带 `isAgent` 标记的虚拟用户，以普通私聊会话呈现；AI 工作主机通过 `/api/ai/hosts/ws` WebSocket 领取任务并回传结果。服务端持久化会话、运行记录与加密的 API Key。`shared/dsh-bundle.mjs` 管理内置 DSH 归档：服务端 exe 尾部追加 `LLDSH001` 归档尾标，Electron 打包到 `resources/dsh-runtime.tar.gz`，首次运行按 SHA-256 校验后解压到内容寻址缓存；`shared/dsh-proc.mjs` 通过 DSH SDK JSON-RPC 传入人格、图片 content block、`reasoningEffort` 与联网工具 patch。`server/src/plugins.mjs` 管服务器插件记录、上传校验、个人启用和服务端运行上下文；启用任意插件的用户一律在服务器内置主机执行（服务器忙则排队），不把插件代码或提示词下发给设备主机。详细流程见 [docs/AI.md](docs/AI.md) 与 [docs/PLUGINS.md](docs/PLUGINS.md)。
+- `server/src/remote-service.mjs` 是远程桌面的授权状态机：设备经 `/ws/remote` 注册在线/能力/共享偏好，登录用户发起请求，目标设备逐次同意后才建立会话；画面是目标 Electron 端 `desktopCapturer` 截屏并缩为 JPEG（12 字节头 + 帧），服务器只向本会话控制端转发。控制输入（鼠标、滚轮、键盘、Unicode 文本）经同一 WebSocket 到目标客户端，再由 `client/remote-input.ps1` 调用 Windows `SendInput`；输入只接受当前设备是控制端且授权为“控制”的会话。`remote_devices` 与 `remote_sessions` 保存设备、偏好和会话历史。详细说明见 [docs/REMOTE.md](docs/REMOTE.md)。
 
 更完整的数据表、权限模型与消息流程见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
@@ -148,7 +158,7 @@ flowchart LR
 
 ### 数据目录与备份
 
-- `lanlink-data/lanlink.db`：SQLite 数据库（用户、会话、消息、设置、好友、群组等）。
+- `lanlink-data/lanlink.db`：SQLite 数据库（用户、会话、消息、设置、好友、群组等；v1.4.0 的 `remote_devices`、`remote_sessions` 保存远程桌面设备、共享偏好与会话历史）。
 - `lanlink-data/uploads/`：上传的图片、语音、视频与文件。
 - `lanlink-data/ai-master.key`：未设置 `LANLINK_AI_SECRET` 时自动生成的 AI 密钥加密主密钥；`lanlink-data/ai/`：DSH 本地会话（`homes/`、`workspaces/`）以及首次运行时解压的**内置 DSH 运行时缓存**（`homes/runtime/dsh-<sha前12位>/`，约 348 MB，可重建）；`lanlink-data/lanlink.db` 中还存有 `ai_agents`、`ai_credentials`、`ai_sessions`、`ai_runs`、`ai_hosts` 等表。客户端内置运行时解压到 Electron userData 下 `ai-host/homes/runtime/`。
 - `lanlink-data/plugins/`：服务端插件的物化目录（`installed/`）、上传包存档（`archives/`）、生成的 DSH 运行时补丁（`runtime/`）与暂存目录；`lanlink.db` 中的 `plugins`、`plugin_user_installs` 记录全局安装和个人启用状态。请与数据库一起备份，不要手改补丁或链接。
@@ -160,13 +170,14 @@ flowchart LR
 
 - **仅适合可信局域网**。服务端使用明文 HTTP/WS，未提供 TLS 配置界面或端到端加密，管理员可读取服务器上的消息。不要直接暴露到公网；如需要请自行加 HTTPS 反向代理并做好访问控制。详见 [SECURITY.md](SECURITY.md)。
 - **浏览器安全上下文**：普通局域网 HTTP 地址下，录音、音视频通话、系统通知可能被浏览器拒绝；桌面客户端会自动为该局域网来源启用安全上下文。HTTPS 反向代理是浏览器场景的另一种方式。
-- **通话为 1 对 1、无 TURN 中继**：WebRTC 媒体流在客户端之间 P2P，需双方在同一网络且能互通 UDP；不支持群组通话、屏幕共享或电话会议。
+- **通话为 1 对 1、无 TURN 中继**：WebRTC 媒体流在客户端之间 P2P，需双方在同一网络且能互通 UDP；不支持群组通话或电话会议。v1.4.0 的远程桌面是另外一条由服务器中转的截屏/输入通道，不是 WebRTC 屏幕共享。
 - **移动端**：没有生成 Android/iOS 原生包或微信小程序包，手机通过响应式 H5 使用；未接入 UniPush / APNs / FCM 等推送，应用或浏览器关闭后不会收到推送。
 - **发布包仅 Windows x64**：exe 未签名，SmartScreen 可能提示；请用 Release 中的 `SHA256SUMS.txt` 核对。
 - 图片/视频/音频预览依赖浏览器支持的格式，没有转码服务；不支持预览的格式请下载后查看。
 - **AI 助手边界**：AI 仅支持与单个 Agent 的私聊，可输入**文字与图片**（PNG/JPEG/WebP/GIF、≤12 MB、单次最多 4 张），不支持群聊 @AI、语音/文件输入；不做流式输出，不支持在运行中取消，也没有逐用户 token 配额/计费统计。**DSH 运行时已随两个 exe 分发**，但仍需联网并使用有效的模型 API Key；工具方面只启用 `web_search` / `web_fetch`（搜索并读取网页），DSH 的 shell、文件与终端工具显式停用，未做操作系统级隔离。模型若不是 DSH 内置图片模型（默认 `deepseek-flash`），可能忽略图片；自定义 Base URL 需兼容 DeepSeek Messages API。设备主机代跑时解密的 API Key 与本次图片会经明文 WebSocket 下发给该设备，详见 [docs/AI.md](docs/AI.md)。
 - **服务端插件边界**：插件只能由管理员安装到服务器，成员只能启用目录里已安装的项；上传压缩包上限 12 MB、解压上限 32 MB / 1200 文件，并拒绝越界路径和原生 DSH YAML bundle。**上传的 DSH 插件是受信任的服务端代码，不做签名、沙箱或恶意代码扫描，权限与服务端进程相同**；提示词技能也能改变 AI 行为，所以只应安装可信且审阅过的包。插件功能只影响 AI 助手，不扩展普通 IM 或客户端 Electron。详见 [docs/PLUGINS.md](docs/PLUGINS.md)。
-- **验证边界**：v1.2.0 完成 API/WebSocket 集成测试（24 个测试 / 380 断言）、happy-dom UI 冒烟测试（13 步）、AI 主机协议测试、Electron 主进程逻辑 mock 检查与打包；并用**真实内置 DSH 运行时 + 本机模拟 DeepSeek Messages API**验证了图片块、`web_search`/`web_fetch` 工具声明、`reasoningEffort=max` 与最终回复收集。没有用真实可用 LLM Key 做在线回答/搜索质量测试，也未做真实 Chromium 像素级 UI E2E 或真机多台设备摄像头/麦克风/WebRTC 通话测试。详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+- **远程桌面边界**：只有已登录且已注册为 Windows Electron 客户端的设备可共享；受信任的局域网 HTTP 明文下，**截屏画面与键盘鼠标输入都经服务器转发，管理员或能抓包的人能看到**，没有端到端加密。目标端可看到共享提示，授权仅对本次会话有效，60 秒内未确认即过期；默认允许“查看/控制”仅表示**允许别人发请求**，不会自动同意。控制端能操作目标端当前桌面，因此只应向认识并信任的人授权；不需要时请在本机共享设置关闭允许开关。当前仅全屏截图约 5 fps、无音频/文件传输/剪贴板同步/多显示器单屏切换或无人值守。详见 [docs/REMOTE.md](docs/REMOTE.md)。
+- **验证边界**：v1.4.0 有 40 个服务端 API/WebSocket 集成测试（608 个断言）与 20 步 happy-dom UI 冒烟，0 个控制台错误；远程桌面覆盖登录要求、设备注册、capable 与共享偏好门禁、拒绝/取消/过期、仅查看时阻断输入但仍转发 JPEG、控制模式鼠标/键盘/中文文本转发、双控制端、断线和历史隔离。Electron 主进程安全来源/连接逻辑通过 Node mock 检查；v1.4.0 的 `bun run runtime:verify` 仍用真实内置 DSH + 本地 mock Messages API 通过插件工具、图片块、`web_search`/`web_fetch` 与 `effort=max` 检查。没有用真实可用 LLM Key 做在线回答/搜索质量测试，也未做真实 Chromium 像素级 UI E2E、真实 Electron 屏幕采集/Windows 输入注入或真机多台设备摄像头/麦克风/WebRTC 通话/远程桌面验证。详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
 
 ## 开发、测试与构建
 
@@ -196,19 +207,20 @@ node scripts/build-dsh-runtime.mjs   # 从开发机 node_modules 重建内置 DS
 bun run runtime:verify   # 真实内置 DSH + 本地 mock API：图片、联网工具、推理强度与已安装插件
 ```
 
-当前测试基线（v1.3.0）：`bun test tests` 共 31 个测试、523 个断言通过（13 个 API/WS、4 个 AI、3 个 AI 主机、4 个 v1.2 内置 DSH 能力、7 个服务端插件）；`bun run test:ui` 18 步真实业务流通过，0 个控制台错误，在原有登录/改密/IM/AI/设备主机流程后增加管理员插件安装与上传、成员启用/停用、卸载/重装、跨用户同步和管理员权限隔离检查。v1.3.0 的 `bun run runtime:verify` 用真实内置 DSH 加载管理员内置的团队时钟与会议纪要插件：确认 `lanlink_server_time` 已向模型声明、技能进入 system prompt，并直接执行时区输入；同时仍检查图片块、`web_search`/`web_fetch` 与 `effort=max`。它使用本地 mock Messages API，不代表真实在线模型会主动调用工具，也没有真实 Chromium/Electron 窗口或双机验证。发布产物由维护者在 Windows 本地构建并上传到 GitHub Releases。
+当前测试基线（v1.4.0）：`bun test tests` 共 40 个测试、608 个断言通过（13 个 API/WS、4 个 AI、3 个 AI 主机、4 个内置 DSH 能力、7 个服务端插件、9 个远程桌面）；`bun run test:ui` 20 步真实业务流通过，0 个控制台错误，在登录/改密/IM/AI/设备主机/插件流程后增加 mock Windows 桌面 bridge 的远程页、屏幕来源选择、共享偏好、控制请求与逐次同意/仅查看降级/拒绝、overlay 输入门禁、收起/结束和历史检查。v1.4.0 的 `bun run runtime:verify` 用真实内置 DSH 加载管理员内置插件，确认工具声明、技能进入 system prompt、图片块、`web_search`/`web_fetch` 与 `effort=max`；使用本地 mock Messages API，不代表真实在线模型会主动调用工具，也没有真实 Chromium/Electron 窗口、真实屏幕采集/输入注入或双机验证。发布产物由维护者在 Windows 本地构建并上传到 GitHub Releases。
 
 ### 仓库结构
 
 ```text
 server/src/            app.mjs（API/WS）、db.mjs（SQLite schema）、index.mjs（CLI）、security.mjs、
-                       ai-service.mjs（Agent/密钥/运行队列）、ai-vault.mjs（API Key 加密）、plugins.mjs（服务端插件目录/校验/启用）
+                       ai-service.mjs（Agent/密钥/运行队列）、ai-vault.mjs（API Key 加密）、plugins.mjs（服务端插件目录/校验/启用）、
+                       remote-service.mjs（远程桌面设备/授权/中转）
 shared/                dsh-proc.mjs（DSH JSON-RPC 进程适配）、dsh-bundle.mjs（内置运行时定位/校验/解压）、ai-host.mjs（设备 AI 主机）
-web/src/               Vue 3 源码：components/（含 AiView、AdminAiPanel、PluginMarketplaceView、AdminPluginsPanel）、store/、utils/、styles.css、ai.css、plugins.css
-client/                Electron main.cjs、preload.cjs、connect.html
+web/src/               Vue 3 源码：components/（含 AiView、AdminAiPanel、PluginMarketplaceView、AdminPluginsPanel、RemoteDesktopView、RemoteRequestDialog、RemoteControlOverlay）、store/、utils/、styles.css、ai.css、plugins.css、remote.css
+client/                Electron main.cjs、preload.cjs、connect.html、remote-input.ps1（Windows 输入注入辅助）
 scripts/               构建 Web、嵌入资源、打包 exe、生成内置 DSH 运行时（build-dsh-runtime.mjs）、verify-dsh-runtime.mjs、生成图标
 runtime/               生成的 dsh-runtime.tar.gz 与清单（约 150 MB；不入库，由构建脚本生成）
-tests/                 api.test.mjs、ai.test.mjs、ai-host.test.mjs、ai-v120.test.mjs（图片/推理/内置归档）、plugins.test.mjs、ui-smoke.mjs
+tests/                 api.test.mjs、ai.test.mjs、ai-host.test.mjs、ai-v120.test.mjs（图片/推理/内置归档）、plugins.test.mjs、remote.test.mjs、ui-smoke.mjs
 assets/                icon.ico、icon.png
 docs/                  架构、API、AI 指南、开发、验证、安全等文档
 ```
@@ -219,6 +231,7 @@ docs/                  架构、API、AI 指南、开发、验证、安全等文
 | --- | --- |
 | [docs/AI.md](docs/AI.md) | AI 助手：管理员人格配置、Key 策略、**内置 DSH 运行时**、图片识别/联网搜索/深度思考、设备主机与安全边界 |
 | [docs/PLUGINS.md](docs/PLUGINS.md) | 服务端插件市场：管理员安装/上传/卸载，成员启用，清单格式、运行路径与信任边界 |
+| [docs/REMOTE.md](docs/REMOTE.md) | 远程桌面：逐次授权、设备与共享设置、WebSocket 协议、截屏与输入注入、多设备控制及安全边界 |
 | [docs/FEATURES.md](docs/FEATURES.md) | 完整功能清单与明确未交付/未验证的能力 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构图、模块、数据表、权限、实时通道与打包流水线 |
 | [docs/API.md](docs/API.md) | REST API、DTO、WebSocket 事件与通话信令 |

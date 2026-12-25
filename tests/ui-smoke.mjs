@@ -74,6 +74,7 @@ async function api(pathname, method = "GET", body, token) {
   return data;
 }
 let aiHostSocket = null;
+let remoteUiSocket = null;
 function connectAiHost(hostToken) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(BASE.replace(/^http/, "ws") + "/api/ai/hosts/ws?token=" + encodeURIComponent(hostToken));
@@ -97,6 +98,35 @@ function connectAiHost(hostToken) {
     let opened = false; ws.addEventListener("open", () => { opened = true; resolve(client); });
     ws.addEventListener("error", () => { if (!opened) reject(new Error("AI host websocket failed to connect")); });
     setTimeout(() => { if (!opened) reject(new Error("AI host websocket connect timeout")); }, 5000);
+  });
+}
+
+function connectRemoteUiTest(token) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(BASE.replace(/^http/, "ws") + "/ws/remote?token=" + encodeURIComponent(token));
+    remoteUiSocket = ws;
+    const inbox = []; const waiters = [];
+    ws.addEventListener("message", (ev) => {
+      if (typeof ev.data !== "string") return;
+      let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+      const i = waiters.findIndex((w) => w.pred(msg));
+      if (i >= 0) { const w = waiters.splice(i, 1)[0]; clearTimeout(w.timer); w.resolve(msg); } else inbox.push(msg);
+    });
+    const client = {
+      ws,
+      next(pred, timeout = 5000, label = "remote websocket message") {
+        const fn = typeof pred === "string" ? (m) => m.type === pred : pred;
+        const i = inbox.findIndex(fn);
+        if (i >= 0) return Promise.resolve(inbox.splice(i, 1)[0]);
+        return new Promise((res, rej) => { const w = { pred: fn, resolve: res }; w.timer = setTimeout(() => { const j = waiters.indexOf(w); if (j >= 0) waiters.splice(j, 1); rej(new Error("TIMEOUT waiting for " + label)); }, timeout); waiters.push(w); });
+      },
+      send(obj) { ws.send(JSON.stringify(obj)); },
+      close() { try { ws.close(); } catch {} },
+    };
+    let opened = false;
+    ws.addEventListener("open", () => { opened = true; resolve(client); });
+    ws.addEventListener("error", () => { if (!opened) reject(new Error("Remote websocket failed to connect")); });
+    setTimeout(() => { if (!opened) reject(new Error("Remote websocket connect timeout")); }, 5000);
   });
 }
 
@@ -561,6 +591,149 @@ try {
     assert(market.textContent.includes("团队时钟") && !market.textContent.includes("界面周报助手"), "deleted upload is absent from the member market after relogin");
     assert(market.textContent.includes("仅服务端已安装"), "server-only trust marker remains visible after relogin");
   });
+
+  const bridgeCalls = { selected: [], inputAllowed: [], input: [] };
+
+  await step("19. Desktop bridge enables remote page, screen source selection and server-backed preferences", async () => {
+    const sources = [
+      { id: "screen:1", name: "主屏幕", displayId: "1", thumbnail: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", width: 1920, height: 1080, scaleFactor: 1, primary: true },
+      { id: "screen:2", name: "扩展屏幕", displayId: "2", thumbnail: "", width: 1280, height: 720, scaleFactor: 1, primary: false },
+    ];
+    win.lanlinkDesktop = {
+      platform: "win32",
+      remoteDesktop: {
+        supported: true,
+        async listSources() { return { sources, selectedSourceId: "screen:1" }; },
+        async selectSource(id) { bridgeCalls.selected.push(id); return { sourceId: id }; },
+        setInputAllowed(id, allowed) { bridgeCalls.inputAllowed.push([id, allowed]); return true; },
+        sendInput(id, event) { bridgeCalls.input.push({ id, event }); return true; },
+        onSourcesChanged(cb) { bridgeCalls.sourcesChanged = cb; return () => {}; },
+      },
+    };
+    click(doc.querySelector('[aria-label="退出登录"]'));
+    await waitFor(() => state.me === null && !!doc.querySelector("#login-username"), 5000, "logout before remote UI test");
+    await loginAs("alice", "Alice#456", "UI Smoke Alice Remote");
+    await waitFor(() => state.wsStatus === "connected", 5000, "remote UI websocket connected");
+    await waitFor(() => state.remote.connected === true && state.remote.capable === true, 8000, "capable desktop bridge registers with remote relay");
+    const navRemote = [...doc.querySelectorAll(".nav-item")].find((b) => b.textContent.includes("远程"));
+    assert(!!navRemote, "sidebar exposes the remote desktop tab");
+    click(navRemote);
+    await waitFor(() => state.tab === "remote" && !!doc.querySelector(".remote-page"), 5000, "remote desktop page rendered");
+    await waitFor(() => state.remote.sources.length === 2, 5000, "screen sources loaded through the desktop bridge");
+    assert(state.remote.devices.some((d) => d.deviceId === state.remote.deviceId && d.self && d.capable), "current capable device is registered with the server");
+    assert(doc.querySelectorAll(".remote-source-card").length === 2, "both screen sources render as cards");
+    assert(doc.querySelector(".remote-source-card.selected").textContent.includes("主屏幕"), "primary screen is selected initially");
+    const secondSource = [...doc.querySelectorAll(".remote-source-card")].find((c) => c.textContent.includes("扩展屏幕"));
+    click(secondSource);
+    await waitFor(() => state.remote.selectedSourceId === "screen:2" && bridgeCalls.selected.includes("screen:2"), 3000, "selecting the extension screen reaches the desktop bridge");
+    let prefs = [...doc.querySelectorAll(".remote-prefs input[type=checkbox]")];
+    assert(prefs.length === 2 && !prefs[0].disabled && !prefs[1].disabled, "assist and control preferences are enabled for a capable client");
+    prefs[0].checked = false; prefs[0].dispatchEvent(new win.Event("change", { bubbles: true }));
+    await waitFor(() => state.remote.devices.find((d) => d.deviceId === state.remote.deviceId)?.allowAssist === false, 4000, "preference change reaches the server");
+    prefs = [...doc.querySelectorAll(".remote-prefs input[type=checkbox]")];
+    prefs[0].checked = true; prefs[0].dispatchEvent(new win.Event("change", { bubbles: true }));
+    await waitFor(() => state.remote.devices.find((d) => d.deviceId === state.remote.deviceId)?.allowAssist === true, 4000, "preference restored");
+    assert(!doc.querySelector(".remote-browser-note"), "web-only capability notice is hidden on the mock Windows desktop bridge");
+  });
+
+  await step("20. Member requests control from the UI; peer accepts; overlay input is gated and ending cleans up", async () => {
+    const bobLogin = await api("/api/auth/login", "POST", { username: "bob", password: "Bob#12345", deviceName: "UI Smoke Bob Remote" });
+    assert(typeof bobLogin.token === "string" && bobLogin.token.length > 20, "Bob has a separate logged-in remote session token");
+    remoteUiSocket = (await connectRemoteUiTest(bobLogin.token)).ws;
+    const bobRemote = { ws: remoteUiSocket };
+    const inbox = []; const waiters = [];
+    remoteUiSocket.addEventListener("message", (ev) => {
+      if (typeof ev.data !== "string") return;
+      let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+      const i = waiters.findIndex((w) => w.pred(msg));
+      if (i >= 0) { const w = waiters.splice(i, 1)[0]; clearTimeout(w.timer); w.resolve(msg); } else inbox.push(msg);
+    });
+    bobRemote.next = (pred, timeout = 5000, label = "remote websocket message") => {
+      const fn = typeof pred === "string" ? (m) => m.type === pred : pred;
+      const i = inbox.findIndex(fn);
+      if (i >= 0) return Promise.resolve(inbox.splice(i, 1)[0]);
+      return new Promise((res, rej) => { const w = { pred: fn, resolve: res }; w.timer = setTimeout(() => { const j = waiters.indexOf(w); if (j >= 0) waiters.splice(j, 1); rej(new Error("TIMEOUT waiting for " + label)); }, timeout); waiters.push(w); });
+    };
+    bobRemote.send = (obj) => remoteUiSocket.send(JSON.stringify(obj));
+    const bobDeviceId = "u" + bob.id + "_uismokebob01";
+    bobRemote.send({ type: "remote:hello", deviceId: bobDeviceId, name: "Bob 的冒烟工作站", platform: "win32", appVersion: "1.4.0", capable: true });
+    const welcome = await bobRemote.next("remote:welcome", 5000, "Bob remote welcome");
+    assert(welcome.device.deviceId === bobDeviceId, "Bob desktop device registered over remote WebSocket");
+    await waitFor(() => state.remote.devices.some((d) => d.deviceId === bobDeviceId && d.online && d.capable && !d.self), 6000, "Bob's online capable device appears in Alice UI");
+    const bobCard = [...doc.querySelectorAll(".remote-device-card")].find((c) => c.textContent.includes("Bob 的冒烟工作站"));
+    assert(!!bobCard, "Bob device card is rendered for Alice");
+    const requestControlButton = buttonByText("请求控制", bobCard);
+    assert(!!requestControlButton && !requestControlButton.disabled, "request control action enabled for an online capable peer");
+    setValue(doc.querySelector("#remote-note"), "UI 冒烟远程协助");
+    click(requestControlButton);
+    const incoming = await bobRemote.next((m) => m.type === "remote:request:new" && m.request.requesterUserId === alice.id, 5000, "Bob receives remote request");
+    const requestId = incoming.request.id;
+    assert(incoming.request.requestedMode === "control" && incoming.request.note === "UI 冒烟远程协助", "request mode and note reach the peer");
+    await waitFor(() => state.remote.pending.some((p) => p.id === requestId), 4000, "pending request shown in Alice UI");
+    assert(doc.body.textContent.includes("等待对方确认") && doc.body.textContent.includes("UI 冒烟远程协助"), "pending panel shows the request and its note");
+    bobRemote.send({ type: "remote:respond", id: requestId, accept: true, grantedMode: "control" });
+    const started = await bobRemote.next((m) => m.type === "remote:session:started" && m.session.id === requestId, 5000, "Bob receives session started");
+    assert(started.session.grantedMode === "control", "host grants control to Alice");
+    await waitFor(() => state.remote.active.some((s) => s.id === requestId) && state.remote.overlaySessionId === requestId, 6000, "active remote session opens the control overlay");
+    await waitFor(() => !!doc.querySelector(".remote-overlay"), 4000, "remote control overlay is rendered");
+    let overlay = doc.querySelector(".remote-overlay");
+    assert(overlay.textContent.includes("正在控制") && overlay.textContent.includes("Bob 李"), "overlay identifies control mode and peer");
+    assert(overlay.textContent.includes("可控制"), "overlay shows the granted control mode");
+    await waitFor(() => bridgeCalls.inputAllowed.some(([id, allowed]) => id === requestId && allowed === true), 4000, "desktop input gate opens for the active control session");
+    let composition = new win.Event("compositionend", { bubbles: true });
+    Object.defineProperty(composition, "data", { value: "远程文字" });
+    doc.querySelector(".remote-ime-input").dispatchEvent(composition);
+    await waitFor(() => bridgeCalls.input.some((x) => x.id === requestId && x.event.kind === "text" && x.event.text === "远程文字"), 4000, "IME text goes to the Electron input bridge for the active control session");
+    win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }));
+    await waitFor(() => bridgeCalls.input.some((x) => x.id === requestId && x.event.kind === "text" && x.event.text === "a"), 4000, "keyboard text goes to the Electron input bridge");
+    click(doc.querySelector('.remote-overlay-tool[title*="收起"]'));
+    await waitFor(() => state.remote.overlaySessionId === null && !doc.querySelector(".remote-overlay"), 3000, "minimize closes the overlay but keeps the active session");
+    assert(state.remote.active.some((s) => s.id === requestId), "session remains active after minimize");
+    await waitFor(() => bridgeCalls.inputAllowed.some(([id, allowed]) => id === requestId && allowed === false), 3000, "minimize closes the controller input gate");
+    click(buttonByText("打开远程窗口", doc.querySelector(".remote-session")));
+    await waitFor(() => !!doc.querySelector(".remote-overlay"), 3000, "active session can be reopened from the page");
+    composition = new win.Event("compositionend", { bubbles: true });
+    Object.defineProperty(composition, "data", { value: "重开后仍可控制" });
+    doc.querySelector(".remote-ime-input").dispatchEvent(composition);
+    await waitFor(() => bridgeCalls.input.some((x) => x.event.text === "重开后仍可控制"), 3000, "reopened overlay restores input and sends text");
+    overlay = doc.querySelector(".remote-overlay");
+    click(buttonByText("结束会话", overlay));
+    const ended = await bobRemote.next((m) => m.type === "remote:session:ended" && m.session.id === requestId, 5000, "Bob receives session end");
+    assert(ended.session.status === "ended", "remote session is ended on the server");
+    await waitFor(() => !state.remote.active.some((s) => s.id === requestId) && !state.remote.overlaySessionId, 5000, "ended session is cleared from active list and overlay");
+    await waitFor(() => state.remote.history.some((s) => s.id === requestId && s.status === "ended"), 4000, "ended session is recorded in recent history");
+    assert(doc.body.textContent.includes("最近远程记录") && doc.querySelectorAll(".remote-history-row").length >= 1, "history list is rendered");
+    await waitFor(() => bridgeCalls.inputAllowed.some(([id, allowed]) => id === requestId && allowed === false), 3000, "ending the session closes the input gate");
+
+    bobRemote.send({ type: "remote:request", targetDeviceId: state.remote.deviceId, mode: "control", note: "请帮我查看打印机" });
+    const created = await bobRemote.next((m) => m.type === "remote:request:created" && m.request.note === "请帮我查看打印机", 5000, "Bob request created");
+    const rejectId = created.request.id;
+    await waitFor(() => !!doc.querySelector(".remote-dialog-layer"), 4000, "incoming remote request dialog appears");
+    const dialog = doc.querySelector(".remote-dialog-layer");
+    assert(dialog.textContent.includes("请求控制你的电脑"), "dialog states the control request clearly");
+    assert(dialog.textContent.includes("请帮我查看打印机"), "dialog shows the requester's note");
+    assert(dialog.textContent.includes("拒绝") && dialog.textContent.includes("仅允许查看") && dialog.textContent.includes("允许控制"), "dialog offers reject, view-only and allow-control decisions");
+    click(buttonByText("拒绝", dialog));
+    await waitFor(() => !doc.querySelector(".remote-dialog-layer") && !state.remote.pending.some((p) => p.id === rejectId), 4000, "reject closes the dialog and clears pending");
+    const rejected = await bobRemote.next((m) => m.type === "remote:request:update" && m.request.id === rejectId, 4000, "Bob receives rejection");
+    assert(rejected.request.status === "rejected", "server records the rejection");
+    await waitFor(() => state.remote.history.some((s) => s.id === rejectId && s.status === "rejected"), 4000, "rejected request enters history");
+
+    bobRemote.send({ type: "remote:request", targetDeviceId: state.remote.deviceId, mode: "control", note: "只看屏幕即可" });
+    const created2 = await bobRemote.next((m) => m.type === "remote:request:created" && m.request.note === "只看屏幕即可", 5000, "Bob second request created");
+    const assistId = created2.request.id;
+    await waitFor(() => !!doc.querySelector(".remote-dialog-layer") && state.remote.pending.some((p) => p.id === assistId), 4000, "second incoming dialog opens");
+    click(buttonByText("仅允许查看", doc.querySelector(".remote-dialog-layer")));
+    const started2 = await bobRemote.next((m) => m.type === "remote:session:started" && m.session.id === assistId, 5000, "Bob sees view-only session started");
+    assert(started2.session.grantedMode === "assist", "view-only choice grants assist instead of control");
+    assert(started2.session.requesterUserId === bob.id, "Bob remains the requesting user");
+    await waitFor(() => state.remote.history.some((s) => s.id === assistId && s.status === "ended"), 5000, "headless host capture failure ends the view-only session");
+    const endedRecord = state.remote.history.find((s) => s.id === assistId);
+    assert(endedRecord && endedRecord.endReason === "capture_failed", "session ends explicitly with capture_failed when screen capture is unavailable");
+    await waitFor(() => (state.remote.captureError || "").includes("当前客户端不支持屏幕共享"), 4000, "UI explains the capture failure");
+    assert(!state.remote.active.some((s) => s.id === assistId) && !doc.querySelector(".remote-dialog-layer"), "no active or pending session remains after the capture failure");
+    assert(doc.body.textContent.includes("共享失败"), "history labels the capture failure");
+  });
   assert(errors.length === 0, "no Vue/app console.error calls during UI flow (got " + errors.length + ")");
   console.log("\nUI SMOKE PASSED: " + results.length + " steps");
   for (const s of results) console.log("  ✓ " + s);
@@ -570,6 +743,7 @@ try {
   process.exitCode = 1;
 } finally {
   try { aiHostSocket?.close(); } catch {}
+  try { remoteUiSocket?.close(); } catch {}
   try { await server.stop(); } catch {}
   try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
   await sleep(100);

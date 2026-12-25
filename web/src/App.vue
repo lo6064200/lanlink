@@ -10,12 +10,16 @@ import FriendsView from "./components/FriendsView.vue";
 import AdminView from "./components/AdminView.vue";
 import AiView from "./components/AiView.vue";
 import PluginMarketplaceView from "./components/PluginMarketplaceView.vue";
+import RemoteDesktopView from "./components/RemoteDesktopView.vue";
 import ProfileDialog from "./components/ProfileDialog.vue";
 import NewChatDialog from "./components/NewChatDialog.vue";
 import UserCardDialog from "./components/UserCardDialog.vue";
 import CallOverlay from "./components/CallOverlay.vue";
 import ImageLightbox from "./components/ImageLightbox.vue";
 import FilePreviewDialog from "./components/FilePreviewDialog.vue";
+import RemoteRequestDialog from "./components/RemoteRequestDialog.vue";
+import RemoteHostBanner from "./components/RemoteHostBanner.vue";
+import RemoteControlOverlay from "./components/RemoteControlOverlay.vue";
 import ToastStack from "./components/ToastStack.vue";
 
 const mobilePane = computed(() => state.tab !== "chats" || state.ui.mobileChat);
@@ -72,6 +76,7 @@ onBeforeUnmount(() => { window.removeEventListener("keydown", onKey); document.b
       <FriendsView v-else-if="state.tab === 'friends'" />
       <AiView v-else-if="state.tab === 'ai'" />
       <PluginMarketplaceView v-else-if="state.tab === 'plugins'" />
+      <RemoteDesktopView v-else-if="state.tab === 'remote'" />
       <AdminView v-else-if="state.tab === 'admin'" />
     </main>
     <ProfileDialog v-if="state.ui.profileOpen" />
@@ -80,6 +85,9 @@ onBeforeUnmount(() => { window.removeEventListener("keydown", onKey); document.b
     <CallOverlay v-if="state.call" />
     <ImageLightbox v-if="state.ui.lightbox" />
     <FilePreviewDialog v-if="state.ui.filePreview" />
+    <RemoteRequestDialog />
+    <RemoteHostBanner />
+    <RemoteControlOverlay v-if="state.remote.overlaySessionId" :key="state.remote.overlaySessionId" />
   </div>
   <ToastStack />
 </template>

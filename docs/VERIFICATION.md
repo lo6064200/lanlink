@@ -1,6 +1,47 @@
 # 邻语 LANLink 验证记录
 
-## v1.3.0 — 当前版本（2026-12-24）
+## v1.4.0 — 当前版本（2026-12-25）
+
+验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、happy-dom 21.0.4。
+
+### 结论
+
+- `bun test tests` 退出码 0：**40 个测试通过、0 失败、608 条断言**（13 API/WS + 4 AI + 3 AI 主机 + 4 v1.2 内置 DSH 能力 + 7 服务端插件 + 9 远程桌面）。随后 `bun run test:ui` 退出 0：**20 步 UI 冒烟全部通过，0 条 console.error**。`bun run test:client` 的 first/saved 两个分支通过（仍为既有首次连接保存与已保存服务器检查）。
+- `bun run runtime:verify` 退出 0：真实内置 DSH 0.3.0-rc.4 加载管理员启用的团队时钟与会议纪要插件，向本地 mock Messages API 声明 `lanlink_server_time`、`web_search`、`web_fetch`，`thinking` 启用且 `effort=max`；收到 19,872 字节 PNG 图片块并完成回复，约 15.5 秒。该验证仍用本地 mock，不代表真实在线模型会主动调用工具。
+- v1.4.0 两个 exe 已构建。服务端尾部 `LLDSH001` 归档 150,161,868 字节、SHA-256 `04CF6F8BFE9F2606FEBEF4F53A8A76811B428419D179233474EE4EC816D02841`，与 `runtime/dsh-runtime.tar.gz` 及客户端资源中的归档一致；客户端 `app.asar` 的 package version 为 1.4.0，包含 `client/remote-input.ps1`。
+- 用构建后的 `LANLink-Server.exe` 单独启动在 `127.0.0.1:3238`（隔离目录 `.tools/verify-v140-data`）：`/api/health` 与 `/api/public/config` 返回 1.4.0；内嵌首页与 `/assets/app.js` 可访问且 JS 哈希与 dist 相同；未登录访问 `/api/remote/sessions` 返回 401。登录、改密并创建 bob 后，两台 capable Windows 设备分别通过 `/ws/remote` 注册，管理员请求控制 Bob PC，Bob 同意后会话 active/control，管理员发送文本“你好”并由 Bob 收到转发，结束会话后双方收到 ended、历史含该会话。临时进程与数据目录已清理。
+- **仍未验证**：真实 Chromium/Electron 窗口、真实桌面屏幕采集与 Windows 输入注入、真实第二台设备/双机网络、真实可用 LLM Key 的在线回答或模型自主工具调用、真实麦克风/摄像头、WebRTC 或系统通知。远程桌面 UI 结论来自 happy-dom + mock 桌面 bridge + 生产 bundle；后端测试只使用 WebSocket 与 JPEG 文件头夹具；两个 exe 均未签名。
+
+### v1.4 新增自动化覆盖
+
+- `tests/remote.test.mjs`（9 个用例）：`/api/remote/sessions` 与 `/ws/remote` 需要登录；设备注册、capable、跨用户设备 ID 占用与共享偏好门禁；拒绝 / 取消 / 过期 / 陈旧响应；仅查看会阻断输入但仍转发主机 JPEG 帧；控制模式转发清洗后的鼠标 / 滚轮 / 键 / 中文文本输入，并允许两台控制设备同时查看 / 控制同一主机；待确认 60 秒超时；历史只返回参与者且不包含 pending/active；登出 / 断线结束会话并把设备标为离线。
+- `tests/ui-smoke.mjs` 第 19–20 步：mock Windows 桌面 bridge 下打开远程页，设备注册、两块 mock 屏幕来源与主屏选择、共享偏好保存；Bob 以独立账号登录后出现 Alice 的设备卡，发起控制请求并带备注，Alice 的逐次授权弹窗显示请求 / 备注并支持拒绝、仅允许查看、允许控制；同意后 overlay 显示模式与 peer，输入仅在 control 放行，收起不结束会话，结束后清理 active/pending 并显示历史。还验证拒绝、仅查看降级、`capture_failed` 结束与 0 条 console.error。
+- 现有 `bun run test:client` 覆盖 Electron 主进程安全来源 / 连接分支；本轮未新增真实 Electron 窗口、屏幕采集、`remote-input.ps1` 注入或双机自动化。远程桌面流程由上面的真实 HTTP/WS 集成测试和编译后 exe 冒烟覆盖。
+
+### v1.4.0 构建与产物
+
+最终构建：`bun run build`（web:build → web:embed → build:server → build:client），退出 0。前端：`web/dist/assets/app.js` 539,616 字节（SHA-256 `5F79C58DF6D239FA46F42EF159BC6780A080A9EB7E1C064C29BF8DBEE09A829A`）、`web/dist/assets/app.css` 134,373 字节（`8C5953191F9EA8DB6588DD29E3903662C2959D0D0678AEFC2C1BED5414B90E74`）、`index.html` 519 字节（`9D820D61EA77205E3080BC97CF947E751FA8AC9D8DB4B840DE3C947653726930`）；嵌入 3 个文件、674,508 字节（`embedded-web.mjs` 899,791 字节，SHA-256 `A35324D9AA23C4D118F22417ECA666549D5E736503E5CE2EF46355106CF4974A`）。`runtime/dsh-runtime.tar.gz` 150,161,868 字节，SHA-256 `04CF6F8BFE9F2606FEBEF4F53A8A76811B428419D179233474EE4EC816D02841`。
+
+| 产物 | 字节数 | SHA-256 | FileVersion |
+| --- | ---: | --- | --- |
+| `release\LANLink-Server.exe` | 313,542,140 | `26B6620B7C99BED7F44B05BE3C6EB8AE20CD05C19AAE7E4F432734D09CA269D9` | 1.4.0.0 |
+| `release\LANLink-Client.exe` | 259,144,168 | `B9CF099E9EB6C39A22BF55FAA6FECE8147AE777F2E7FE5B06D2AD339A760F2E6` | 1.4.0 |
+| `release\SHA256SUMS.txt` | 170 | `76578190DF0930D3816ADEA82C37665CE4FF9841DD06A29FAA70857C5FB0B6D0` | — |
+
+- 服务端 `--version` 输出 `LANLink Server 1.4.0`；`/api/health` 与 `/api/public/config` 均返回 version 1.4.0。最终构建服务端尾部归档边界：offset 163,380,224 + length 150,161,868 + 48 = 313,542,140；`inspectBundledRuntime` 返回 `kind:"appended"` 且哈希一致，客户端资源 `dsh-runtime.tar.gz` 哈希相同。
+- 客户端 `build-out/win-unpacked/resources/app.asar` 91,131 字节（SHA-256 `86E8FDBB186C51420F7CD2C44476BE07D4BCA541F64B875A148AFABFD0958AE1`），10 个列表条目，package.json version 1.4.0；含 `client/remote-input.ps1`（3387 字节）以及带远程 bridge 的 `client/main.cjs` / `client/preload.cjs`。
+- 编译后服务端冒烟结果保存在 `.tools/verify-v140-result.json`：服务端实际返回的 `/assets/app.js` 为 539,616 字节、SHA-256 `5f79c58df6d239fa46f42ef159bc6780a080a9eb7e1c064c29bf8dbee09a829a`，与 dist 一致且包含远程 UI 字符串；远程请求 / 同意 / 文本输入 / 结束 / 历史链路成功。`SHA256SUMS.txt` 已按新 exe 哈希重建（170 字节，LF）。
+
+### 边界
+
+- 远程桌面只要求登录，不按好友或群隔离：所有登录用户可见全部已注册设备；默认 `allowAssist` / `allowControl` 开启仅表示允许别人发请求，每次仍需目标用户同意。设备能力由客户端自报，只有 Windows Electron 客户端支持采集与输入；浏览器 / 手机仅显示设备列表。
+- 屏幕与输入都经明文服务器中转，无端到端加密；主机共享整块屏幕，无隐私幕布、窗口限定、水印、音频、剪贴板、文件传输或录制。控制输入经 `client/remote-input.ps1` 以当前 Windows 用户权限调用 SendInput，不绕过 UAC；`capable` 为客户端自报，token 位于 WebSocket 查询参数。
+- 远程桌面的自动化只覆盖服务器协议、状态机与 mock 桌面 bridge UI；没有真实屏幕内容、实际鼠标键盘效果、GPU/DPI/输入法、高延迟丢帧、长时间运行或双机 NAT/防火墙验证。管理员或能抓包的人可看到并注入远程会话。
+- v1.3.0 及更早版本的边界仍适用：插件为受信任服务端代码、无 OS 沙箱；AI 无真实在线模型工具调用验证；无真实 Chromium/Electron 像素级 UI、真实音视频/摄像头、系统通知或双机 WebRTC 验证；exe 未签名。
+
+---
+
+## v1.3.0 — 历史验证记录（2026-12-24）
 
 验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、happy-dom 21.0.4。
 
