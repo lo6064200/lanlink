@@ -22,10 +22,14 @@ export function json(data, status = 200, headers = {}) {
 export function publicSettings(db) {
   const rows = db.query("SELECT key, value FROM settings").all();
   const raw = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  const registrationMode = ["closed", "approval", "open"].includes(raw.registration_mode)
+    ? raw.registration_mode
+    : (raw.allow_registration === "1" ? "open" : "closed");
   return {
     siteName: raw.site_name || "邻语 LANLink",
     mode: raw.mode === "community" ? "community" : "enterprise",
-    allowRegistration: raw.allow_registration === "1",
+    registrationMode,
+    allowRegistration: registrationMode === "open",
     allowUserCreateGroup: raw.allow_user_create_group === "1",
     friendOnlyGroupMembers: raw.friend_only_group_members === "1",
     maxUploadMb: Math.max(1, Math.min(200, Number(raw.max_upload_mb) || 50)),
@@ -37,6 +41,7 @@ export function adminSettings(db) {
   const raw = Object.fromEntries(rows.map((r) => [r.key, r.value]));
   return {
     ...publicSettings(db),
+    registrationMode: publicSettings(db).registrationMode,
     sensitiveWords: raw.sensitive_words || "",
     maxUploadMb: Math.max(1, Math.min(200, Number(raw.max_upload_mb) || 50)),
   };

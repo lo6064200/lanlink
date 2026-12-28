@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
-import { state, loadAdminAi, saveAdminAiSettings, saveAdminAiCompanyKey, createAiAgent, updateAiAgent, disableAiAgent, toast } from "../store/index.js";
+import { state, loadAdminAi, saveAdminAiSettings, saveAdminAiCompanyKey, createAiAgent, updateAiAgent, disableAiAgent, saveEmployeeHost, removeEmployeeBinding, toast } from "../store/index.js";
 import { Bot, KeyRound, ShieldCheck, Cpu, Loader2, Save, CircleAlert, Info, Check, Sparkles, Plus, Pencil, Power, Trash2, RefreshCw, X, Server, Laptop, UserCheck } from "lucide-vue-next";
 import UserAvatar from "./UserAvatar.vue";
 import { fmtListTime } from "../utils/format.js";
@@ -98,6 +98,34 @@ async function toggleAgent(a) {
     if (a.enabled) await disableAiAgent(a.id);
     else await updateAiAgent(a.id, { enabled: true });
   } catch {} finally { togglingAgentId.value = null; }
+}
+/* ---------- Employee computer agents ---------- */
+const employeeOpen = ref(false);
+const employeeHost = ref(null);
+const savingEmployee = ref(false);
+const unbindingHostId = ref(null);
+const emptyEmployee = { name: "", description: "", greeting: "", persona: "", skills: "", enabled: true };
+const employeeForm = ref({ ...emptyEmployee });
+function openEmployee(h) {
+  employeeHost.value = h;
+  const agent = h.employeeAgentId ? ai.value.agents.find((a) => a.id === h.employeeAgentId) : null;
+  employeeForm.value = agent ? { name: agent.name || "", description: agent.description || "", greeting: agent.greeting || "", persona: agent.persona || "", skills: agent.skills || "", enabled: !!agent.enabled } : { ...emptyEmployee };
+  employeeOpen.value = true;
+}
+async function submitEmployee() {
+  const f = employeeForm.value;
+  if (!String(f.name || "").trim()) { toast("请填写员工 Agent 名称", "error"); return; }
+  if (!String(f.persona || "").trim()) { toast("请填写员工 Agent 的人格提示词", "error"); return; }
+  savingEmployee.value = true;
+  try {
+    await saveEmployeeHost(employeeHost.value.id, { name: String(f.name).trim(), description: String(f.description || "").trim(), greeting: String(f.greeting || "").trim(), persona: String(f.persona).trim(), skills: String(f.skills || "").trim(), enabled: !!f.enabled });
+    employeeOpen.value = false;
+  } catch {} finally { savingEmployee.value = false; }
+}
+async function unbindEmployee(h) {
+  if (!window.confirm("确定解除「" + (h.employeeName || h.name) + "」与这台电脑的绑定吗？员工 Agent 会被停用。")) return;
+  unbindingHostId.value = h.id;
+  try { await removeEmployeeBinding(h.id); } catch {} finally { unbindingHostId.value = null; }
 }
 </script>
 
@@ -198,6 +226,27 @@ async function toggleAgent(a) {
           </article>
         </div>
       </section>
+
+      <section class="panel ai-admin-employees">
+        <div class="ai-admin-list-head">
+          <div><h3><Laptop :size="18" /> 电脑员工 Agent <span>{{ ai.hosts.length }}</span></h3><p>桌面客户端登录后会自动把本机登记为 AI 工作主机。管理员可把任意一台已登记电脑标注为员工 Agent，设置姓名、岗位人格和技能；之后只有这台电脑在线时，该员工才会执行组织指令。</p></div>
+        </div>
+        <div v-if="ai.hosts.length === 0" class="panel-empty ai-admin-agents-empty"><Laptop :size="30" /><p>还没有已登记的电脑。请让成员使用 LANLink 桌面客户端登录，客户端会自动登记本机；也可以在「AI 助手」页手动登记。</p></div>
+        <div v-else class="employee-host-list">
+          <article v-for="h in ai.hosts" :key="h.id" class="employee-host-row" :class="{ bound: !!h.employeeAgentId }">
+            <span class="employee-host-icon"><Laptop :size="20" /></span>
+            <div class="employee-host-main">
+              <h3>{{ h.employeeName || h.name }}<span v-if="h.employeeAgentId" class="employee-chip"><UserCheck :size="12" /> 员工 Agent</span><span class="employee-online" :class="{ online: h.online }">{{ h.online ? "在线" : "离线" }}</span></h3>
+              <p>电脑：{{ h.name }} · 归属 {{ h.ownerName || h.ownerUsername }}（@{{ h.ownerUsername }}）· {{ h.platform || "未知平台" }} {{ h.version ? "v" + h.version : "" }}</p>
+              <p class="employee-host-meta">{{ h.online ? "主机已连接，可以接收组织指令" : (h.lastSeenAt ? "最后在线：" + fmtListTime(h.lastSeenAt) : "尚未连接") }}</p>
+            </div>
+            <div class="employee-host-actions">
+              <button class="btn btn-primary btn-sm" type="button" @click="openEmployee(h)"><UserCheck :size="14" /> {{ h.employeeAgentId ? "编辑人格与技能" : "设为员工 Agent" }}</button>
+              <button v-if="h.employeeAgentId" class="btn btn-ghost btn-sm danger" type="button" :disabled="unbindingHostId === h.id" @click="unbindEmployee(h)"><Loader2 v-if="unbindingHostId === h.id" :size="14" class="spin" /><Trash2 v-else :size="14" /> 解除绑定</button>
+            </div>
+          </article>
+        </div>
+      </section>
     </template>
 
     <div v-if="editorOpen" class="modal-layer" @click.self="editorOpen = false">
@@ -218,6 +267,30 @@ async function toggleAgent(a) {
           <input id="ai-agent-greeting" v-model="agentForm.greeting" class="input" maxlength="1000" placeholder="在新对话的助手卡片上向成员打招呼（可选）" />
           <label class="setting-toggle"><div><strong>启用这位 AI 助手</strong><p>停用后仍保留历史记录，成员无法再选择它开始新的对话。</p></div><span class="switch-wrap"><input v-model="agentForm.enabled" type="checkbox" /><span class="switch-track"></span></span></label>
           <div class="modal-actions"><button class="btn btn-ghost" type="button" @click="editorOpen = false">取消</button><button class="btn btn-primary" type="submit" :disabled="savingAgent"><Loader2 v-if="savingAgent" :size="15" class="spin" /><Save v-else :size="15" /> {{ editingAgent ? "保存修改" : "创建 AI 助手" }}</button></div>
+        </form>
+      </div>
+    </div>
+
+    <div v-if="employeeOpen" class="modal-layer" @click.self="employeeOpen = false">
+      <div class="modal-card ai-agent-editor">
+        <header class="modal-head">
+          <div><h2>{{ employeeHost?.employeeAgentId ? "编辑电脑员工 Agent" : "设为电脑员工 Agent" }}</h2><p>绑定电脑：{{ employeeHost?.name }}。绑定后该员工只在这台电脑在线时执行指令，不会跑到其他电脑上。</p></div>
+          <button class="icon-btn" type="button" title="关闭" aria-label="关闭" @click="employeeOpen = false"><X :size="18" /></button>
+        </header>
+        <form class="modal-body" @submit.prevent="submitEmployee">
+          <label class="field-label" for="employee-name">员工 Agent 名称</label>
+          <input id="employee-name" v-model="employeeForm.name" class="input" maxlength="40" placeholder="例如：销售助理·小陈" />
+          <label class="field-label" for="employee-description">岗位职责</label>
+          <input id="employee-description" v-model="employeeForm.description" class="input" maxlength="1000" placeholder="例如：整理客户线索、起草跟进邮件、维护销售日报" />
+          <label class="field-label" for="employee-persona">人格提示词（Persona）</label>
+          <textarea id="employee-persona" v-model="employeeForm.persona" class="input textarea" rows="6" maxlength="8000" placeholder="描述这位员工是谁、负责什么、用什么口吻与原则工作。例如：你是公司销售助理，汇报简洁，所有客户跟进都给出下一步行动与截止时间。"></textarea>
+          <label class="field-label" for="employee-skills">岗位技能与工作规范</label>
+          <textarea id="employee-skills" v-model="employeeForm.skills" class="input textarea" rows="5" maxlength="12000" placeholder="例如：写跟进邮件时先给摘要，再给正文；整理日报时使用 Markdown 表格；引用数字必须标注来源。&#10;服务端已安装的 DSH 插件技能会自动注入。"></textarea>
+          <p class="field-hint">人格与技能会进入该员工每次任务的系统提示词；DSH 的 shell 与文件工具仍处于禁用状态。</p>
+          <label class="field-label" for="employee-greeting">开场白</label>
+          <input id="employee-greeting" v-model="employeeForm.greeting" class="input" maxlength="1000" placeholder="可选：员工在群聊或私聊里打招呼的话" />
+          <label class="setting-toggle"><div><strong>启用这位员工 Agent</strong><p>停用后不会响应群聊中的 @指令，历史记录保留。</p></div><span class="switch-wrap"><input v-model="employeeForm.enabled" type="checkbox" /><span class="switch-track"></span></span></label>
+          <div class="modal-actions"><button class="btn btn-ghost" type="button" @click="employeeOpen = false">取消</button><button class="btn btn-primary" type="submit" :disabled="savingEmployee"><Loader2 v-if="savingEmployee" :size="15" class="spin" /><Save v-else :size="15" /> {{ employeeHost?.employeeAgentId ? "保存员工设置" : "创建并绑定员工 Agent" }}</button></div>
         </form>
       </div>
     </div>

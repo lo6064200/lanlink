@@ -7,6 +7,7 @@ export const DEFAULT_SETTINGS = {
   site_name: "邻语 LANLink",
   mode: "enterprise",
   allow_registration: "0",
+  registration_mode: "closed",
   allow_user_create_group: "1",
   friend_only_group_members: "0",
   sensitive_words: "傻瓜\n笨蛋\n赌博\n诈骗\n色情\n暴力",
@@ -20,6 +21,15 @@ export const DEFAULT_SETTINGS = {
   ai_reasoning_effort: "high",
   ai_api_base_url: "",
   ai_allow_personal_keys: "1",
+  frp_enabled: "0",
+  frp_server_addr: "",
+  frp_server_port: "7000",
+  frp_auth_token: "",
+  frp_proxy_name: "lanlink",
+  frp_remote_port: "",
+  frp_local_host: "127.0.0.1",
+  frp_binary_path: "",
+  frp_public_url: "",
 };
 
 const SCHEMA = `
@@ -125,6 +135,7 @@ CREATE TABLE IF NOT EXISTS ai_agents (
   user_id INTEGER NOT NULL UNIQUE,
   description TEXT NOT NULL DEFAULT '',
   persona TEXT NOT NULL DEFAULT '',
+  skills TEXT NOT NULL DEFAULT '',
   greeting TEXT NOT NULL DEFAULT '',
   enabled INTEGER NOT NULL DEFAULT 1,
   created_by INTEGER,
@@ -174,6 +185,7 @@ CREATE TABLE IF NOT EXISTS ai_hosts (
   token_hash TEXT NOT NULL UNIQUE,
   platform TEXT NOT NULL DEFAULT '',
   version TEXT NOT NULL DEFAULT '',
+  employee_agent_id INTEGER,
   created_at INTEGER NOT NULL,
   last_seen_at INTEGER
 );
@@ -183,6 +195,28 @@ CREATE TABLE IF NOT EXISTS ai_user_prefs (
   host_id TEXT NOT NULL DEFAULT '',
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ai_agent_sessions (
+  conversation_id INTEGER NOT NULL,
+  agent_id INTEGER NOT NULL,
+  dsh_session_id TEXT NOT NULL,
+  host_id TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (conversation_id, agent_id)
+);
+CREATE TABLE IF NOT EXISTS registration_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  nickname TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  created_at INTEGER NOT NULL,
+  reviewed_by INTEGER,
+  reviewed_at INTEGER,
+  review_note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_registration_requests_status ON registration_requests(status, created_at);
 `;
 
 export function openDatabase(dataDir, options = {}) {
@@ -192,9 +226,19 @@ export function openDatabase(dataDir, options = {}) {
   db.exec(SCHEMA);
   const userColumns = db.query("PRAGMA table_info(users)").all().map((c) => c.name);
   if (!userColumns.includes("is_agent")) db.exec("ALTER TABLE users ADD COLUMN is_agent INTEGER NOT NULL DEFAULT 0");
+  const agentColumns = db.query("PRAGMA table_info(ai_agents)").all().map((c) => c.name);
+  if (!agentColumns.includes("skills")) db.exec("ALTER TABLE ai_agents ADD COLUMN skills TEXT NOT NULL DEFAULT ''");
+  const hostColumns = db.query("PRAGMA table_info(ai_hosts)").all().map((c) => c.name);
+  if (!hostColumns.includes("employee_agent_id")) db.exec("ALTER TABLE ai_hosts ADD COLUMN employee_agent_id INTEGER");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_hosts_employee ON ai_hosts(employee_agent_id) WHERE employee_agent_id IS NOT NULL");
+  // v1.5.0: the old boolean allow_registration becomes a three-way mode. Preserve
+  // sites that explicitly had open registration enabled before upgrading.
+  const oldMode = db.query("SELECT value FROM settings WHERE key = 'registration_mode'").get();
+  const oldAllow = db.query("SELECT value FROM settings WHERE key = 'allow_registration'").get();
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
     db.query("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)").run(key, value);
   }
+  if (!oldMode && oldAllow?.value === "1") db.query("UPDATE settings SET value = 'open' WHERE key = 'registration_mode'").run();
   // v1.2.0 ships Node + DSH inside LANLink. Migrate the old external "dsh" default to
   // an empty override once; admins can still set any custom command afterwards.
   const runtimeVersion = db.query("SELECT value FROM settings WHERE key = 'ai_runtime_version'").get();

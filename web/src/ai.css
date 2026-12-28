@@ -203,3 +203,63 @@ form.ai-admin-card .setting-toggle strong { font-size: 12.5px; }
 @media (prefers-reduced-motion: reduce) {
   .ai-agent-card, .ai-agent-card:hover { transform: none; transition: none; }
 }
+
+/* v1.5 registration review, employee agents and FRP admin */
+.registration-mode-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.admin-registration-panel { padding: 14px 16px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+.admin-registration-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.admin-registration-head h3 { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.admin-registration-head p { margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.6; }
+.admin-reg-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: #f1b64d; color: #4a3100; font-size: 11px; font-weight: 700; }
+.admin-reg-note .input { width: 100%; }
+.admin-reg-empty { padding: 8px 0; font-size: 11.5px; color: var(--muted); }
+.admin-reg-list { display: flex; flex-direction: column; }
+.admin-reg-row { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-top: 1px solid var(--line); }
+.admin-reg-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; }
+.admin-reg-username, .admin-reg-time { font-size: 11px; color: var(--muted); }
+.admin-reg-request-note { margin: 0; font-size: 11.5px; color: var(--muted); }
+.admin-reg-status { font-size: 11px; color: var(--muted); }
+.admin-reg-status.pending { color: #8a6200; }
+.admin-reg-status.approved { color: #158a6b; }
+.admin-reg-status.rejected { color: #b04a4a; }
+.admin-reg-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.ai-admin-employees { margin-top: 12px; padding: 16px 18px; }
+.employee-host-list { display: flex; flex-direction: column; gap: 8px; }
+.employee-host-row { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); }
+.employee-host-row.bound { border-color: #c2e4d9; background: var(--brand-softer); }
+.employee-host-icon { flex: none; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; border-radius: 11px; background: var(--brand-soft); color: var(--brand-strong); }
+.employee-host-main { flex: 1; min-width: 0; }
+.employee-host-main h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.employee-host-main p { margin-top: 2px; font-size: 11.5px; color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; }
+.employee-chip, .employee-online { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 99px; font-size: 10.5px; font-weight: 600; background: var(--brand-soft); color: var(--brand-strong); }
+.employee-online { background: #edf3f0; color: var(--muted); }
+.employee-online.online { background: #dff5eb; color: #158a6b; }
+.employee-host-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.frp-admin-section { display: flex; flex-direction: column; gap: 12px; }
+.frp-status-card { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; }
+.frp-status-main { display: flex; align-items: flex-start; gap: 12px; }
+.frp-status-icon { flex: none; width: 42px; height: 42px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--brand-soft); color: var(--brand-strong); }
+.frp-status-main h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 13.5px; }
+.frp-status-main p { margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
+.frp-state-chip { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 99px; background: #edf3f0; color: var(--muted); font-size: 10.5px; font-weight: 650; }
+.frp-state-chip.running { background: #dff5eb; color: #158a6b; }
+.frp-state-chip.starting { background: #fff3d6; color: #8a6200; }
+.frp-state-chip.error, .frp-state-chip.unavailable { background: #fdeaea; color: #a23b3b; }
+.frp-public-url { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 10px; background: var(--surface-soft); border: 1px solid var(--line); }
+.frp-public-url code { flex: 1; min-width: 180px; font-size: 12px; color: var(--brand-strong); word-break: break-all; }
+.frp-status-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.frp-pid { margin-left: 4px; font-size: 11px; color: var(--muted); }
+.frp-config-card { padding: 18px 20px; }
+.frp-card-title { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.frp-logs-card, .frp-help-card { padding: 16px 18px; }
+.frp-logs { margin-top: 8px; padding: 12px; border-radius: 10px; background: #0f1c1a; color: #cdeee5; font-size: 11px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; }
+.frp-help-card summary { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12.5px; font-weight: 600; }
+.frp-help-card > div { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--muted); line-height: 1.7; }
+.frp-help-card > div .frp-logs { margin-top: 0; }
+.frp-binary-warning { display: flex; align-items: flex-start; gap: 8px; }
+@media (max-width: 900px) { .registration-mode-cards { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .employee-host-row { flex-wrap: wrap; }
+  .employee-host-actions { flex-direction: row; flex-wrap: wrap; width: 100%; justify-content: flex-end; }
+  .frp-config-card { padding: 15px 14px; }
+}

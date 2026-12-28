@@ -1,6 +1,6 @@
 # HTTP 与 WebSocket API
 
-本文件描述邻语 LANLink v1.4.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)。
+本文件描述邻语 LANLink v1.5.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)。
 
 ## 约定
 
@@ -38,7 +38,8 @@ Invoke-RestMethod -Method Post -Uri "$base/api/auth/logout" -Headers $h
 
 ~~~text
 User = { id, username, nickname, signature, avatar, role, departmentId, departmentName,
-         title, banned, online, isAgent, createdAt, lastSeenAt }
+         title, banned, online, isAgent, createdAt, lastSeenAt,
+         employeeHostId?, isEmployeeAgent? }   // 员工 Agent 才有后两项，online 表示绑定电脑在线
 AdminUser = User + { banReason }                        // 仅管理员目录/管理接口
 Self = User + { notifySound, notifyDesktop, mustChangePassword }
 
@@ -47,7 +48,8 @@ File = { id, name, mime, size, duration, uploaderId, createdAt }
 
 Member = { id, role, joinedAt, mutedUntil, lastReadId, pinned, muted,
            username, nickname, avatar, signature, title, departmentId, departmentName,
-           globalRole, banned, online, isAgent, lastSeenAt }    // role = owner|admin|member
+           globalRole, banned, online, isAgent, lastSeenAt,
+           employeeHostId?, isEmployeeAgent? }    // role = owner|admin|member
 Conversation = { id, type, name, ownerId, announcement, mutedAll, createdAt, updatedAt,
                  myRole, pinned, muted, lastReadId, unread, lastMessage, peer,
                  memberCount, onlineCount, lastActivityAt }  // type = direct|group
@@ -66,16 +68,16 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 - `revokedAt` 非空表示已撤回；内容、附件、@ 列表被清空，`fileId`/`file` 为 `null`。
 - `filtered` 表示发送时命中敏感词并被星号替换。
 - `avatar` 是空字符串或 `data:image/(png|jpeg|webp|gif);base64,...`（长度受限，约 400 KB 原图）。
-- `isAgent=true` 的用户是 AI 虚拟用户（v1.1.0）：不会出现在通讯录、好友列表或普通登录中，只能作为私聊 `peer`/消息发送者出现。其 `username` 以 `ai_` 开头，`role` 为 `member`。
+- `isAgent=true` 的用户是 AI 虚拟用户（v1.1.0）：不会出现在通讯录、好友列表或普通登录中，只能作为私聊 `peer`/消息发送者出现。其 `username` 以 `ai_` 开头，`role` 为 `member`。v1.5.0 起，绑定到 `ai_hosts.employee_agent_id` 的员工 Agent 是例外：会出现在目录/群成员中，带 `isEmployeeAgent: true`、`employeeHostId`，`online` 取绑定电脑在线状态；未绑定的普通 AI 助手仍被目录与好友过滤。
 
 ## 公开接口
 
 | 方法与路径 | 请求 | 响应 |
 | --- | --- | --- |
 | GET /api/health | — | `{ ok, name: "LANLink", version, time }`；探测服务器时校验 `name` |
-| GET /api/public/config | — | `{ siteName, mode, allowRegistration, allowUserCreateGroup, friendOnlyGroupMembers, maxUploadMb, version, ai: { enabled, allowPersonalKeys, model } }`（不含 `sensitiveWords` 或密钥） |
+| GET /api/public/config | — | `{ siteName, mode, registrationMode, allowRegistration, allowUserCreateGroup, friendOnlyGroupMembers, maxUploadMb, version, ai: { enabled, allowPersonalKeys, model }, frp: { enabled, running, publicUrl } }`（不含 `sensitiveWords` 或密钥；`allowRegistration` 仅在 open 模式为 true） |
 | POST /api/auth/login | `{ username, password, deviceName? }` | `{ token, user: Self }`；错误 401 `BAD_CREDENTIALS`、403 `BANNED` |
-| POST /api/auth/register | `{ username, password, nickname?, deviceName? }` | `{ token, user: Self }`；需 `allowRegistration`，否则 403 `REGISTRATION_CLOSED`；重名 409 `USERNAME_TAKEN` |
+| POST /api/auth/register | `{ username, password, nickname?, note?, reason?, deviceName? }` | 模式由 `registrationMode` 决定：`closed` 返回 403 `REGISTRATION_CLOSED`；`open` 立即创建并返回 `{ token, user: Self }`；`approval` 只写待审申请，返回 `{ pending: true, message, request: RegistrationRequest }`，不建账号、不发 token。重名 409 `USERNAME_TAKEN`；已有同名的待审申请 409 `REGISTRATION_PENDING` |
 
 - `username`：2–24 个 Unicode 字母/数字/下划线（`^[\p{L}\p{N}_]{2,24}$`，不区分大小写）。
 - `password`：6–128 个字符；`nickname`：1–30 个字符，省略时取 username。
@@ -113,8 +115,8 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 
 | 方法与路径 | 请求 body | 响应 |
 | --- | --- | --- |
-| GET /api/admin/settings | — | `{ siteName, mode, allowRegistration, allowUserCreateGroup, friendOnlyGroupMembers, maxUploadMb, sensitiveWords }` |
-| PUT /api/admin/settings | 上述设置字段任意子集；`mode` 为 `enterprise/community`，`maxUploadMb` 1–200，`sensitiveWords` 为 ≤5000 字符字符串（按换行、逗号、顿号、分号分隔） | 更新后的管理设置；广播 `settings:update`（只含公开字段） |
+| GET /api/admin/settings | — | `{ siteName, mode, registrationMode, allowRegistration, allowUserCreateGroup, friendOnlyGroupMembers, maxUploadMb, sensitiveWords }` |
+| PUT /api/admin/settings | 上述设置字段任意子集；`registrationMode` 为 `closed/approval/open`；兼容旧布尔 `allowRegistration`（true→open，false→closed，仅在没有 registrationMode 时生效）；`mode` 为 `enterprise/community`，`maxUploadMb` 1–200，`sensitiveWords` 为 ≤5000 字符字符串（按换行、逗号、顿号、分号分隔） | 更新后的管理设置；非法 registrationMode 400 `BAD_SETTING`；广播 `settings:update`（只含公开字段） |
 | POST /api/admin/users | `{ username, password, nickname?, role?, departmentId?, title? }`；`role` 为 `admin/member`，新账号 `mustChangePassword=1` | `{ user: AdminUser }`；409 `USERNAME_TAKEN`；部门不存在 400 `BAD_DEPARTMENT` |
 | PUT /api/admin/users/:id | `{ role?, departmentId?, nickname?, title? }`；`departmentId` 传 `null` 或 `""` 可清空；`role` 为 admin/member | `{ user: AdminUser }`；不能降级最后一名管理员 400 `LAST_ADMIN` |
 | POST /api/admin/users/:id/ban | `{ banned: true|false, reason? }`；`reason` ≤200 | `{ user: AdminUser }`；封禁会删除目标所有会话并断开 WebSocket；不能封禁自己 `SELF_ACTION`；不能封禁最后一名管理员 `LAST_ADMIN` |
@@ -133,17 +135,50 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 | PUT /api/admin/ai/company-key | `{ apiKey }` | `{ companyKey: { set, hint, updatedAt } }`；公司 Key 加密保存、只返回尾号 hint；广播 `ai:update` |
 | DELETE /api/admin/ai/company-key | — | `{ companyKey }` 清空公司 Key |
 | POST /api/admin/ai/agents | `{ name, persona, description?, greeting?, enabled? }` | `{ agent: AIAgent }`（含 persona）；创建隐藏的 AI 虚拟用户及其私聊账号 |
-| PUT /api/admin/ai/agents/:id | 上述字段任意子集 | `{ agent: AIAgent }`；切换 `enabled` 可停用/启用助手 |
+| PUT /api/admin/ai/agents/:id | 上述字段及 `skills?` 任意子集 | `{ agent: AIAgent }`；切换 `enabled` 可停用/启用助手；`skills` ≤12000 字符，仅文字规范 |
 | DELETE /api/admin/ai/agents/:id | — | `{ ok: true, agent }`；软停用（`enabled=false`），不删除历史会话 |
 
 ~~~text
 AISettings = { enabled, allowPersonalKeys, model, provider, baseUrl, reasoningEffort, dshCommand, dshEntry, dshProfile }
-AIAgent = { id, userId, name, username, avatar, description, greeting, enabled, createdAt, updatedAt }
+AIAgent = { id, userId, name, username, avatar, description, greeting, skills,
+            enabled, createdAt, updatedAt, employeeHostId, employeeOnline }
 AIAgent(admin) = AIAgent + { persona }
+AIHost = { id, name, platform, version, online, createdAt, lastSeenAt,
+           employeeAgentId, employeeName }
+AdminAIHost = AIHost + { userId, ownerUsername, ownerName }
+RegistrationRequest = { id, username, nickname, note, status, createdAt,
+                        reviewedBy, reviewedAt, reviewNote } // status = pending|approved|rejected
+FrpAdminStatus = { config, publicUrl, status: { state, running, pid, startedAt, error, logs },
+                   binary: { available, source, version, error } }
 KeyStatus = { set, hint, updatedAt }        // hint 形如 "••••1234"，绝不返回完整 Key
 ~~~
 
-`persona` 是管理员编写的系统人格（≤8000 字符），`description` 与 `greeting` 各 ≤1000，`name` 1–40。`AISettings` 的默认值为：开启、允许个人 Key、模型 `deepseek-flash`（DSH 目录中支持文本+图片的模型；`deepseek-v4-pro` 等纯文本模型忽略图片）、provider `deepseek-official`、空 `baseUrl`、`reasoningEffort: "high"`、`dshCommand: ""`（使用随 exe 内置的 DSH 运行时；填写非空命令可覆盖为外部运行时）、空 `dshEntry`、`dshProfile: "sdk-minimal"`。API Key 要求 8–512 个非空白字符。
+`persona` 是管理员编写的系统人格（≤8000 字符），`skills` 是岗位技能/工作规范文字（≤12000，v1.5.0，仅进 system prompt，不增加工具），`description` 与 `greeting` 各 ≤1000，`name` 1–40。`employeeHostId`/`employeeOnline` 为 v1.5.0 员工绑定信息（未绑定为 null/false）。`AISettings` 的默认值为：开启、允许个人 Key、模型 `deepseek-flash`（DSH 目录中支持文本+图片的模型；`deepseek-v4-pro` 等纯文本模型忽略图片）、provider `deepseek-official`、空 `baseUrl`、`reasoningEffort: "high"`、`dshCommand: ""`（使用随 exe 内置的 DSH 运行时；填写非空命令可覆盖为外部运行时）、空 `dshEntry`、`dshProfile: "sdk-minimal"`。API Key 要求 8–512 个非空白字符。
+
+### 注册审核（v1.5.0，管理员）
+
+| 方法与路径 | 请求 | 响应 / 说明 |
+| --- | --- | --- |
+| GET /api/admin/registration-requests?status=pending\|approved\|rejected\|all | — | `{ requests: RegistrationRequest[], pendingCount }`；默认 pending，按 id 倒序最多 200 条 |
+| POST /api/admin/registration-requests/:id/approve | `{ reviewNote? }`（≤300 字符） | `{ ok: true, user: AdminUser, request }`；创建普通成员账号（复用申请中的 scrypt 哈希）；404 `NOT_FOUND`；已处理 409 `ALREADY_REVIEWED`；用户名已被占用 409 `USERNAME_TAKEN`；广播 `directory:update` |
+| POST /api/admin/registration-requests/:id/reject | `{ reviewNote? }`（≤300 字符） | `{ ok: true, request }`；只标记 rejected，不创建账号；404 `NOT_FOUND`；已处理 409 `ALREADY_REVIEWED` |
+
+申请说明 `note` ≤300 字符，可由 `note` 或 `reason` 传入；列表与响应都不返回 password_hash。待审申请没有自动过期时间。
+
+### 电脑员工 Agent 与公网接入（v1.5.0，管理员）
+
+| 方法与路径 | 请求 | 响应 / 说明 |
+| --- | --- | --- |
+| GET /api/admin/ai/hosts | — | `{ hosts: AdminAIHost[] }`；所有用户的 AI 工作主机，含所有者、员工绑定与在线状态 |
+| POST /api/admin/ai/hosts/:id/employee | `{ name, persona, skills?, description?, greeting?, enabled? }` | `{ host: AdminAIHost, agent: AIAgent(admin) }`；把该主机绑定（或更新）为员工 Agent；name 1–40、persona 必填 ≤8000、skills ≤12000；不存在 404；广播 `ai:update`、`directory:update` |
+| DELETE /api/admin/ai/hosts/:id/employee | — | `{ ok: true, host }`；解除绑定并停用对应 Agent，保留历史消息 |
+| GET /api/admin/frp | — | `FrpAdminStatus`；config 含 enabled/serverAddr/serverPort/proxyName/proxyType/localHost/localPort/remotePort/subdomain/customDomains/publicUrl/hasToken/updatedAt，绝不返回 authToken；status.logs 为最近 50 行 |
+| PUT /api/admin/frp | `{ enabled?, serverAddr?, serverPort?, authToken?, clearToken?, proxyName?, proxyType?: "tcp"|"http", remotePort?, subdomain?, customDomains?, publicUrl?, localHost?, localPort? }` | `FrpAdminStatus`；配置不合法 400 `BAD_FRP_CONFIG`（如 serverAddr 缺失、TCP 无 remotePort、HTTP 无子域/域名）；`clearToken: true` 清空令牌 |
+| POST /api/admin/frp/start | — | 保存 enabled 并拉起 frpc，返回 `FrpAdminStatus`；配置不全或本地端口未监听 400 `BAD_FRP_CONFIG` |
+| POST /api/admin/frp/stop | — | 停止 frpc 并置 enabled=false，返回 `FrpAdminStatus` |
+| POST /api/admin/frp/restart | — | 重启 frpc，返回 `FrpAdminStatus` |
+
+FRP 只启动 frpc 客户端，不提供 frps；`publicUrl` 是显示/客户端连接地址。`binary` 给出 frpc 可用性/来源/版本；`LANLINK_FRPC_PATH` 可覆盖路径，否则首次使用时解压内置 frpc。
 
 ## AI 助手（普通登录用户，v1.1.0）
 
@@ -163,7 +198,6 @@ AIStatus = { enabled, allowPersonalKeys, model, provider, hasCompanyKey,
              companyKey: KeyStatus, personalKey: KeyStatus, prefer, selectedHostId,
              hosts: AIHost[], serverHost: { id:"server", name, online, platform, version },
              agents: AIAgent[] }
-AIHost = { id, name, platform, version, online, createdAt, lastSeenAt }
 AIRun = { id, conversationId, agentId, userId, promptMessageId, status, detail, error,
           hostId, createdAt, startedAt, finishedAt, updatedAt }
              // status = queued | running | done | failed
@@ -173,6 +207,7 @@ AIRun = { id, conversationId, agentId, userId, promptMessageId, status, detail, 
 
 - 获取（或复用已存在的）与 AI 助手的私聊仍用 `POST /api/conversations/direct`，`userId` 为助手的 `AIAgent.userId`；`Conversation.type="direct"`，`peer.isAgent=true`。
 - 向包含 AI 助手的私聊 `POST /api/conversations/:id/messages` 发送**文字或图片**消息后，服务端会创建一条 AI 运行并排队。图片须先用普通文件上传接口上传并以 `type:"image", fileId` 发送（允许 PNG/JPEG/WebP/GIF，≤12 MB；每次取当前提示的图片，单次任务最多带 4 张）。只需按普通消息方式读取后续：助手回复是 `senderId = 助手 userId` 的普通 `text` 消息（`message:new`），运行状态从 `ai:run` 事件与 `GET /api/conversations/:id` 的 `aiRun` 获取。语音/文件/视频消息、未配置 Key 或 AI 被停用时，服务端会插入一条系统提示说明原因；不会创建模型回答。
+- **v1.5.0 群内员工指令**：管理员可把绑定主机的员工 Agent 加入群（普通成员不能通过加人/建群接口加入任何 AI 用户）。真人在群里发送文本或图片并 @ 员工（`mentions` 含其 userId，或正文 `@名称`/`@username`），或 `@全体Agent`（含 `@所有Agent`、AI 变体），服务端才创建运行；同一会话同一员工已有 queued/running 时跳过。员工回复是普通 text 消息，可继续 @ 其他员工；每个真人消息开启的自动接力最多 8 条。离线/停用/无 Key 时插入系统提示。员工任务只派给绑定的电脑，不回退到服务器或其他主机；`skills` 与人格进入 prompt，群成员名单及最近共享聊天记录也进入 prompt。`ai_agent_sessions` 为 (conversation, agent) 保存会话引用，但当前每次群任务新开 DSH 会话；私聊仍用 ai_sessions。
 - `GET /api/conversations/:id` 的响应为 `{ conversation, members, myRole, aiRun }`，`aiRun` 是 `AIRun | null`（该会话最近一次运行）。
 - AI 会话及历史消息和其他会话一样持久化在 SQLite；任何设备使用同账号登录都可以从 `GET /api/conversations`、`GET /api/conversations/:id/messages` 取回。
 
@@ -249,7 +284,7 @@ Marketplace = { plugins: Plugin[], enabledCount }
 | --- | --- | --- |
 | GET /api/conversations | — | `{ conversations: Conversation[] }`（置顶优先，其后按最后活动时间倒序） |
 | POST /api/conversations/direct | `{ userId }` | `{ conversation }`；同一对用户幂等复用同一条私聊；不能与自己私聊 400 `SELF_ACTION`；目标不存在/封禁 404 |
-| POST /api/conversations/group | `{ name, memberIds: [], announcement? }` | `{ conversation }`；`name` 1–40，`announcement` ≤1000；`memberIds` 不含自己，自动去重、忽略封禁账号，至少还要 1 位其他成员；普通成员建群受 `allowUserCreateGroup` 限制，否则 403 `GROUP_CREATE_DISABLED` |
+| POST /api/conversations/group | `{ name, memberIds: [], announcement? }` | `{ conversation }`；`name` 1–40，`announcement` ≤1000；`memberIds` 不含自己，自动去重、忽略封禁账号，至少还要 1 位其他成员；普通成员建群受 `allowUserCreateGroup` 限制，否则 403 `GROUP_CREATE_DISABLED`；只有全局管理员可把绑定主机的员工 Agent 加入群，普通 AI 助手仍被过滤 |
 | GET /api/conversations/:id | — | `{ conversation, members: Member[], myRole, aiRun }`；`aiRun` 为 `AIRun|null`；不在会话中 403 `FORBIDDEN`（总管理员可读，`myRole` 为 `null`） |
 | PUT /api/conversations/:id | `{ name?, announcement?, mutedAll? }` | `{ conversation }`；仅群聊；群主/群管理员/总管理员可修改；公告变动会插入系统消息 |
 | DELETE /api/conversations/:id | — | `{ ok: true }`；解散群聊（仅群主或总管理员，私聊不能解散）；删除成员关系和消息 |
@@ -258,7 +293,7 @@ Marketplace = { plugins: Plugin[], enabledCount }
 
 | 方法与路径 | 请求 | 响应 / 说明 |
 | --- | --- | --- |
-| POST /api/conversations/:id/members | `{ userIds: [] }` | `{ conversation, added: User[] }`；仅群主/群管理员/总管理员；忽略已有成员与封禁账号；无新人 400 `NO_MEMBERS` |
+| POST /api/conversations/:id/members | `{ userIds: [] }` | `{ conversation, added: User[] }`；仅群主/群管理员/总管理员；忽略已有成员与封禁账号；无新人 400 `NO_MEMBERS`；只有全局管理员能加入员工 Agent（其他 AI 用户始终被过滤） |
 | DELETE /api/conversations/:id/members/:userId | — | `{ ok: true, left, deleted? }`；`userId` 为自己表示退出，群主退出自动转让（优先现群管理员，否则最早加入者）；他人需管理权限且不能移出群主（总管理员除外）；最后一人退出/被移出则删除群 |
 | PUT /api/conversations/:id/members/:userId/role | `{ role: "admin" | "member" }` | `{ ok: true }`；仅群主或总管理员；不能改群主角色（400 `BAD_ROLE`） |
 | PUT /api/conversations/:id/members/:userId/mute | `{ minutes }`（0–10080） | `{ ok: true, mutedUntil }`；群主/群管理员/总管理员；`0` 为解除；不能禁言自己 `SELF_ACTION`；不能禁言群主（总管理员除外） |
@@ -396,7 +431,7 @@ RemoteSession = { id, requesterUserId, requesterNickname, requesterUsername, req
 | `message:new` / `message:update` | 新消息 / 消息撤回后的更新，含完整 `message` |
 | `conversation:new` / `conversation:update` / `conversation:deleted` | 会话变化，通常含 `conversationId`；deleted 还带 `reason`：left / removed / disbanded |
 | `conversation:read` | 某成员已读位置更新：`conversationId`、`userId`、`lastReadId` |
-| `directory:update` / `user:update` / `settings:update` / `friend:update` | 通讯录/资料/设置/好友变更；客户端可重新拉取相关列表 |
+| `directory:update` / `user:update` / `settings:update` / `friend:update` | 通讯录/资料/设置/好友变更；客户端可重新拉取相关列表。v1.5.0 员工 Agent 的绑定、上线/下线也触发 `directory:update`，目录/群成员中的 `online` 与员工字段随之刷新 |
 | `session:revoked` | 当前设备的会话被撤销（退出、登出其他设备、改密、封禁等） |
 | `call:unavailable` | 对方不在线或不可接听 |
 | `call:invite` / `call:ringing` / `call:accepted` / `call:declined` / `call:ended` | 通话邀请、振铃、接听、拒绝、结束；发给参与者的定向信令 |
@@ -441,6 +476,6 @@ WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会
 
 ## 限制与版本
 
-- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version` 和两个 exe 的文件版本中。当前为 `1.4.0`；API 尚无独立版本前缀。
+- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version` 和两个 exe 的文件版本中。当前为 `1.5.0`；API 尚无独立版本前缀。
 - 服务端为单进程本地服务，无外部数据库、无 Redis。所有状态以本机 SQLite 与 uploads 文件为准；通话表是内存态。
 - 文件下载鉴权、无 HTTPS/TLS、无速率限制等已知边界请见 [ARCHITECTURE.md](ARCHITECTURE.md) 与根目录 [README.md](../README.md) 的“安全边界与已知限制”。

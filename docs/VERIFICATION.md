@@ -1,6 +1,46 @@
 # 邻语 LANLink 验证记录
 
-## v1.4.0 — 当前版本（2026-12-25）
+## v1.5.0 — 当前版本（2026-12-28）
+
+验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、happy-dom 21.0.4。
+
+### 结论
+
+- `bun test tests` 退出码 0：**47 个测试通过、0 失败、784 条断言**（13 API/WS + 4 AI + 3 AI 主机 + 4 v1.2 内置 DSH 能力 + 7 服务端插件 + 9 远程桌面 + 4 v1.5 注册/员工/群协作 + 3 FRP）。随后 `bun run test:ui` 退出 0：**23 步 UI 冒烟全部通过，0 条 console.error**；第 21–23 步新增注册审核队列与通过后登录、管理员把在线电脑绑定为带人格和技能的员工 Agent、公网接入面板保存配置且不回显令牌。`bun run test:client` 的 first/saved 两个分支通过。
+- `bun run runtime:verify` 退出 0：真实内置 DSH 0.3.0-rc.4 对本地 mock Messages API 发出请求并完成回复（约 13.98 秒），`toolNames` 为 `lanlink_server_time`、`web_search`、`web_fetch`，`thinking` 启用且 `effort=max`，请求包含人格与图片块，最终返回 `MOCK_VISION_OK`。该验证仍使用本地 mock，不代表真实在线模型会主动调用工具。
+- FRP：`tests/frp.test.mjs` 3 个用例 / 55 条断言通过（8.73 秒）。除配置校验/令牌只写不读/内置 frpc 解压外，还用本机 `.cache/frp/frps.exe` 与随包协议一致的 frpc 启动**真实 loopback frps + frpc TCP 隧道**：经远端端口访问 `/api/health` 得到 1.5.0，修改端口会重启 frpc 并切换隧道，停止后旧端口关闭（该用例 8.10 秒）。这是回环地址的真实进程互通，不是公网 IPv4、云安全组或防火墙验证。
+- v1.5.0 两个 exe 已重建并核对版本/哈希/嵌入资源；客户端 asar package version 为 1.5.0，`resources/dsh-runtime.tar.gz` 与 `runtime/dsh-runtime.tar.gz` 同为 150,161,868 字节、SHA-256 `04CF6F8BFE9F2606FEBEF4F53A8A76811B428419D179233474EE4EC816D02841`；服务端 `--version` 输出 `LANLink Server 1.5.0`，`/api/health` 与 `/api/public/config` 返回 1.5.0。
+- 用构建后的 `LANLink-Server.exe` 在 `127.0.0.1:3239` 隔离运行（`.tools/verify-v150-data`，结果 `.tools/verify-v150-result.json`）：首页/JS 哈希与 dist 一致且包含 v1.5 界面文案；未登录访问 `/api/admin/frp` 返回 401；管理员登录改密后，`/api/admin/frp` 报告内嵌 frpc 0.72.1 可用并解出 17,434,624 字节的 `MZ` 可执行文件；保存 frps 地址、端口、令牌和公网端口后，返回推导出的 `http://203.0.113.10:3210`，令牌不回显，重新读取仍只有 `hasToken:true`。切换为审核模式后，dave 提交申请得到 `pending` 且不能登录；管理员在队列中看到并通过后，dave 才能登录。创建 bob、登记主机并通过主机 WebSocket 连接后，管理员把主机绑定为“交付员工·小博”（含人格与技能），`/api/org` 显示员工在线；管理员创建群并 @ 该员工，主机 WebSocket 收到包含员工名、技能、人格与指令的 `host:run`（`job.userId` 为主机所属用户），回传 `host:result` 后管理员实时收到员工回复且历史可查。临时进程与数据目录已清理。
+- **仍未验证**：真实公网 IPv4 的 frps、云服务器/安全组/防火墙、跨 NAT 连通、真实域名与 HTTPS 反代；真实可用 LLM Key 的在线回答或模型自主工具调用；真实 Chromium/Electron 窗口、真实桌面屏幕采集与 Windows 输入注入、真实第二台设备/双机协同、真实麦克风/摄像头、WebRTC 或系统通知。v1.5 的编译后 exe 冒烟使用真实 HTTP/WS 与脚本模拟的设备主机（不是真实 Electron 员工电脑执行 DSH），FRP 公网链路只做了本机回环真实进程验证；两个 exe 均未签名。
+
+### v1.5 新增自动化覆盖
+
+- `tests/v15.test.mjs`（4 个用例）：管理员选择关闭/审核/开放注册，审核通过后才能登录；管理员把电脑绑定为带名称、人格与技能的员工，任务只发送到绑定主机；管理员把员工加入群，@ 触发对应电脑执行，员工回复可 @ 同事接力；员工间自动接力到 8 条后停止，新的真人消息重置计数。
+- `tests/frp.test.mjs`（3 个用例）：管理员 API 的配置校验、令牌只写不读与推导公网地址；没有外部二进制时从服务器模块解压内嵌 frpc（17,434,624 字节、`MZ`、版本 0.72.1）；真实回环 frps + frpc 的 TCP 代理、远端端口修改重启和停止关闭端口。
+- `tests/ui-smoke.mjs` 第 21–23 步：申请注册后等待审核、管理员在界面通过；管理员通过界面把在线电脑设为带人格和技能的员工 Agent；管理员保存 FRP 配置、查看推导地址且界面/响应不泄露令牌。
+
+### v1.5.0 构建与产物
+
+最终构建：`bun run build`（web:build → web:embed → build:server → build:client），退出 0。前端：`web/dist/assets/app.js` 567,993 字节（SHA-256 `93F7B36B7457B94C1C95B194CAE5F50CAE4FCBB62022151C937FC65940533837`）、`web/dist/assets/app.css` 139,228 字节（`ED8A1E5907C661A97018946545E575E6107EE74F950845A364DAE90243E0B839`）、`index.html` 519 字节（`9D820D61EA77205E3080BC97CF947E751FA8AC9D8DB4B840DE3C947653726930`）；嵌入 3 个文件、707,740 字节（`embedded-web.mjs` 944,103 字节，SHA-256 `9C3CA392D41C251D9236E55C8E0B80AA313B14D66995CA2D1049A065039A3859`）。`embedded-frp.mjs` 8,712,232 字节（SHA-256 `FEA559718B52D2CBB3C56315627B1354D0412EE13CF5EE2FAA89C21E19D74E56`）。`runtime/dsh-runtime.tar.gz` 150,161,868 字节，SHA-256 `04CF6F8BFE9F2606FEBEF4F53A8A76811B428419D179233474EE4EC816D02841`。
+
+| 产物 | 字节数 | SHA-256 | FileVersion |
+| --- | ---: | --- | --- |
+| `release\LANLink-Server.exe` | 322,329,084 | `D590DC391A714F4F89769CAD66112B98B1015976D3A406E5FD7103F10A602FFE` | 1.5.0.0 |
+| `release\LANLink-Client.exe` | 259,140,981 | `C33B3741A47297A5582DA0991C7BA4CBCED5B97CD592A15B9F43264125E4B10E` | 1.5.0 |
+| `release\SHA256SUMS.txt` | 170 | `8F61D18BDF6C0E990338C649E77E60430830E2A379BAB6BEB8D3E5ECF0DC2BBF` | — |
+
+- 客户端 `build-out/win-unpacked/resources/app.asar` 91,131 字节（SHA-256 `9EC19F1480C09F021606A3A689A1955B3332C900B1513CFFE17AB092C59AA329`），10 个条目，package.json version 1.5.0；含 `client/remote-input.ps1`、`client/main.cjs`、`client/preload.cjs`、共享 AI 主机与 DSH 适配模块。客户端资源中的 DSH 归档与服务端/仓库归档同哈希。
+- 编译后服务端冒烟结果保存在 `.tools/verify-v150-result.json`：实际返回的 `/assets/app.js` 为 567,993 字节、SHA-256 `93f7b36b7457b94c1c95b194cae5f50cae4fcbb62022151c937fc65940533837`，与 dist 一致且包含 v1.5 界面字符串；内嵌 frpc 解压、审核注册、员工绑定、群 @ 指令、员工回复与历史链路均成功。`SHA256SUMS.txt` 已按新 exe 哈希重建（170 字节，LF）。
+
+### 边界
+
+- FRP 仅提供 frpc 客户端；frps 需在拥有公网 IPv4 的服务器另行部署，且未自动配置云安全组、NAT 或 TLS。公网入口默认明文 HTTP/WS，必须自行加 HTTPS 反代或 VPN、强 FRP 令牌、审核注册和安全组限制；`publicUrl` 是配置显示值，不是服务器探测结果。真实公网连通性尚未验证。
+- 审核模式没有邮件/短信验证、邀请码、申请过期或提交限流；员工 Agent 群聊会把最近聊天记录和成员名单发给模型；`skills` 是文字规范，不执行代码也不继承管理员的服务端插件。员工绑定主机离线时任务不会回退到其他电脑；自动接力上限 8 条，没有 token/费用预算；没有任务重试或跨主机转移。
+- v1.4.0 及更早版本的边界仍适用：远程桌面/实际屏幕采集与输入注入、真实 Chromium/Electron 窗口、真实双机网络、真实音视频/摄像头、系统通知与签名验证仍属手工验证范围；所有 UI 结论来自 happy-dom + 生产 bundle，exe 未签名。
+
+---
+
+## v1.4.0 — 历史验证记录（2026-12-25）
 
 验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、happy-dom 21.0.4。
 

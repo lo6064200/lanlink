@@ -9,9 +9,14 @@ const outFile = path.join(outDir, 'LANLink-Server.exe');
 const embedded = path.join(root, 'server', 'src', 'embedded-web.mjs');
 const icon = path.join(root, 'assets', 'icon.ico');
 const runtimeArchive = path.join(root, 'runtime', 'dsh-runtime.tar.gz');
+const frpGz = path.join(root, 'assets', 'frp', 'frpc.exe.gz');
 
 if (!fs.existsSync(embedded)) { console.error('embedded-web.mjs missing — run npm run web:embed first'); process.exit(1); }
 if (!fs.existsSync(runtimeArchive)) { console.error('runtime/dsh-runtime.tar.gz missing — run node scripts/build-dsh-runtime.mjs after installing @deepseek-ai/dsh@' + BUNDLED_DSH_VERSION); process.exit(1); }
+if (!fs.existsSync(frpGz)) { console.error('assets/frp/frpc.exe.gz missing — FRP client cannot be bundled'); process.exit(1); }
+console.log('Embedding official frpc 0.72.1 client …');
+const embedProc = Bun.spawnSync([process.execPath, path.join(root, 'scripts', 'embed-frp.mjs')], { cwd: root, stdout: 'inherit', stderr: 'inherit' });
+if (embedProc.exitCode !== 0) { console.error('FRP embedding failed with exit code ' + embedProc.exitCode); process.exit(embedProc.exitCode || 1); }
 fs.mkdirSync(outDir, { recursive: true });
 const bundledTmp = path.join(outDir, '.LANLink-Server.building.exe');
 try { fs.rmSync(bundledTmp, { force: true }); } catch {}

@@ -9,6 +9,7 @@ const localError = ref("");
 const loginForm = reactive({ username: "", password: "" });
 const regForm = reactive({ username: "", nickname: "", password: "", confirm: "" });
 const deviceName = ref("");
+const regPending = ref(false);
 
 function guessDevice() {
   const ua = navigator.userAgent || "";
@@ -24,12 +25,14 @@ function guessDevice() {
 onMounted(() => {
   try { deviceName.value = localStorage.getItem("lanlink.device") || guessDevice(); } catch { deviceName.value = guessDevice(); }
 });
-const canRegister = computed(() => !!state.config.allowRegistration);
+const registrationMode = computed(() => state.config.registrationMode || (state.config.allowRegistration ? "open" : "closed"));
+const canRegister = computed(() => registrationMode.value !== "closed" || !!state.config.allowRegistration);
+const requiresApproval = computed(() => registrationMode.value === "approval");
 const siteName = computed(() => state.config.siteName || "邻语 LANLink");
 const isCommunity = computed(() => state.config.mode === "community");
 const errText = computed(() => localError.value || state.loginError);
 
-watch(mode, () => { localError.value = ""; state.loginError = ""; });
+watch(mode, () => { localError.value = ""; state.loginError = ""; state.loginNotice = ""; regPending.value = false; });
 watch([() => loginForm.username, () => loginForm.password], () => { if (localError.value) localError.value = ""; });
 
 function saveDevice() { try { localStorage.setItem("lanlink.device", deviceName.value.trim()); } catch {} }
@@ -46,8 +49,10 @@ async function submitRegister() {
   if (regForm.password.length < 6) { localError.value = "密码至少需要 6 位"; return; }
   if (regForm.password !== regForm.confirm) { localError.value = "两次输入的密码不一致"; return; }
   saveDevice();
-  await register({ username, nickname: regForm.nickname.trim() || username, password: regForm.password, deviceName: deviceName.value.trim() || guessDevice() });
+  const res = await register({ username, nickname: regForm.nickname.trim() || username, password: regForm.password, deviceName: deviceName.value.trim() || guessDevice() });
+  if (res && res.pending) { regPending.value = true; regForm.password = ""; regForm.confirm = ""; }
 }
+function backToLogin() { mode.value = "login"; }
 </script>
 
 <template>
@@ -82,8 +87,8 @@ async function submitRegister() {
           <span class="login-version" v-if="state.config.version">v{{ state.config.version }}</span>
         </div>
         <div class="login-title">
-          <h2>{{ mode === "login" ? "欢迎回来" : "创建你的账号" }}</h2>
-          <p>{{ mode === "login" ? "登录后即可与你的同事实时沟通" : "加入 " + siteName + "，开始局域网协作" }}</p>
+          <h2>{{ mode === "login" ? "欢迎回来" : (requiresApproval ? "申请加入" : "创建你的账号") }}</h2>
+          <p>{{ mode === "login" ? "登录后即可与你的同事实时沟通" : (requiresApproval ? "提交注册申请，管理员审核通过后即可登录" : "加入 " + siteName + "，开始局域网协作") }}</p>
         </div>
 
         <div v-if="canRegister" class="auth-tabs" role="tablist">
@@ -91,10 +96,14 @@ async function submitRegister() {
           <button :class="{ active: mode === 'register' }" @click="mode = 'register'" type="button" role="tab">注册</button>
         </div>
 
-        <div v-if="state.loginNotice" class="form-note note-info">{{ state.loginNotice }}</div>
+        <div v-if="state.loginNotice && !regPending" class="form-note note-info">{{ state.loginNotice }}</div>
         <div v-if="errText" class="form-note note-error" role="alert">{{ errText }}</div>
 
-        <form v-if="mode === 'login'" class="auth-form" @submit.prevent="submitLogin">
+        <div v-if="regPending" class="login-pending" role="status">
+          <div class="form-note note-info">{{ state.loginNotice || "注册申请已提交，请等待管理员审核通过后再登录" }}</div>
+          <button class="btn btn-primary auth-submit" type="button" @click="backToLogin">返回登录</button>
+        </div>
+        <form v-else-if="mode === 'login'" class="auth-form" @submit.prevent="submitLogin">
           <label class="field-label" for="login-username">用户名</label>
           <div class="input-with-icon">
             <UserRound :size="17" />
@@ -148,14 +157,14 @@ async function submitRegister() {
           <label class="check-line"><input type="checkbox" v-model="showPwd" /> 显示密码</label>
           <button class="btn btn-primary auth-submit" type="submit" :disabled="state.loginBusy">
             <span v-if="state.loginBusy" class="btn-spinner"></span>
-            {{ state.loginBusy ? "正在注册…" : "注册并进入" }}
+            {{ state.loginBusy ? "正在提交…" : (requiresApproval ? "提交注册申请" : "注册并进入") }}
             <ArrowRight v-if="!state.loginBusy" :size="17" />
           </button>
         </form>
 
         <div v-if="!canRegister" class="login-closed">
           <LockKeyhole :size="14" />
-          <span>当前未开放自由注册{{ isCommunity ? "" : "，请联系管理员创建账号" }}</span>
+          <span>当前未开放自由注册，请联系管理员创建账号或开启审核/开放注册</span>
         </div>
         <p class="login-tip">连接同一局域网即可使用 · 所有消息数据保存在本地服务器</p>
       </div>

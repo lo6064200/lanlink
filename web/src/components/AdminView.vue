@@ -2,15 +2,17 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { state, loadAdmin, loadDirectory, refreshMe, saveAdminSettings, openConversation, toast, isOnline } from "../store/index.js";
 import { api } from "../utils/http.js";
-import { LayoutDashboard, Settings, Users, Network, MessagesSquare, ShieldCheck, UserPlus, Search, RefreshCw, Save, Pencil, Trash2, Ban, KeyRound, Loader2, ChevronRight, Building2, RadioTower, Megaphone, VolumeX, ShieldAlert, X, Check, Info, UserCheck, Plus, Bot, Puzzle } from "lucide-vue-next";
+import { LayoutDashboard, Settings, Users, Network, MessagesSquare, ShieldCheck, UserPlus, Search, RefreshCw, Save, Pencil, Trash2, Ban, KeyRound, Loader2, ChevronRight, Building2, RadioTower, Megaphone, VolumeX, ShieldAlert, X, Check, Info, UserCheck, Plus, Bot, Puzzle, LockKeyhole } from "lucide-vue-next";
 import UserAvatar from "./UserAvatar.vue";
 import AdminAiPanel from "./AdminAiPanel.vue";
 import AdminPluginsPanel from "./AdminPluginsPanel.vue";
+import AdminFrpPanel from "./AdminFrpPanel.vue";
 import { avatarBackground, fmtListTime, fmtLastSeen } from "../utils/format.js";
 
 const sections = [
   { key: "overview", label: "概览", icon: LayoutDashboard },
   { key: "settings", label: "系统设置", icon: Settings },
+  { key: "frp", label: "公网接入", icon: RadioTower },
   { key: "users", label: "成员管理", icon: Users },
   { key: "departments", label: "部门架构", icon: Network },
   { key: "groups", label: "群聊管理", icon: MessagesSquare },
@@ -26,11 +28,12 @@ const onlineUsers = computed(() => state.users.filter((u) => isOnline(u.id) || u
 const bannedUsers = computed(() => state.users.filter((u) => u.banned));
 const adminCount = computed(() => state.users.filter((u) => u.role === "admin").length);
 const modeLabel = computed(() => (state.config.mode === "community" ? "社区模式" : "企业模式"));
+const registrationLabel = computed(() => ({ closed: "关闭注册", approval: "申请审核", open: "开放注册" }[state.config.registrationMode || (state.config.allowRegistration ? "open" : "closed")] || "关闭注册"));
 
 async function refreshAll(silent = false) {
   refreshing.value = true;
   try {
-    await Promise.all([loadAdmin(), loadDirectory()]);
+    await Promise.all([loadAdmin(), loadDirectory(), loadRegRequests()]);
     if (!silent) toast("管理数据已刷新", "success");
   } catch (err) { toast(err.message || "刷新管理数据失败", "error"); }
   finally { refreshing.value = false; }
@@ -38,14 +41,14 @@ async function refreshAll(silent = false) {
 onMounted(() => { refreshAll(true); });
 
 /* ---------- Settings ---------- */
-const settingsForm = ref({ siteName: "", mode: "enterprise", allowRegistration: false, allowUserCreateGroup: true, friendOnlyGroupMembers: false, maxUploadMb: 50, sensitiveWords: "" });
+const settingsForm = ref({ siteName: "", mode: "enterprise", registrationMode: "closed", allowUserCreateGroup: true, friendOnlyGroupMembers: false, maxUploadMb: 50, sensitiveWords: "" });
 const savingSettings = ref(false);
 watch(() => state.admin.settings, (s) => {
   if (!s) return;
   settingsForm.value = {
     siteName: s.siteName || "",
     mode: s.mode || "enterprise",
-    allowRegistration: !!s.allowRegistration,
+    registrationMode: s.registrationMode || (s.allowRegistration ? "open" : "closed"),
     allowUserCreateGroup: !!s.allowUserCreateGroup,
     friendOnlyGroupMembers: !!s.friendOnlyGroupMembers,
     maxUploadMb: Number(s.maxUploadMb) || 50,
@@ -65,6 +68,29 @@ async function saveSettings() {
 }
 
 /* ---------- Users ---------- */
+const regRequests = ref([]);
+const regPendingCount = ref(0);
+const regFilter = ref("pending");
+const regNote = ref("");
+const regBusyId = ref(null);
+async function loadRegRequests() {
+  const res = await api("/api/admin/registration-requests?status=" + encodeURIComponent(regFilter.value));
+  regRequests.value = res.requests || []; regPendingCount.value = res.pendingCount || 0;
+}
+watch(regFilter, () => { loadRegRequests().catch((err) => toast(err.message || "加载注册申请失败", "error")); });
+watch(() => state.users, () => { if (state.me?.role === "admin") loadRegRequests().catch(() => {}); });
+async function reviewRegistration(request, action) {
+  if (action === "reject" && !window.confirm("确定拒绝 " + request.nickname + "（@" + request.username + "）的注册申请吗？")) return;
+  regBusyId.value = request.id;
+  try {
+    await api("/api/admin/registration-requests/" + request.id + "/" + action, { method: "POST", json: { reviewNote: regNote.value.trim() } });
+    toast(action === "approve" ? "已通过注册申请，账号创建成功" : "已拒绝注册申请", "success");
+    regNote.value = "";
+    if (action === "approve") await loadDirectory();
+    await loadRegRequests();
+  } catch (err) { toast(err.message || "审核注册申请失败", "error"); }
+  finally { regBusyId.value = null; }
+}
 const userQuery = ref("");
 const userFilter = ref("all");
 const filteredUsers = computed(() => {
@@ -248,7 +274,7 @@ async function viewGroup(g) {
               <div class="admin-card-head"><div><h2>运营策略</h2><p>当前平台模式与成员权限</p></div><button class="btn btn-ghost btn-sm" type="button" @click="section = 'settings'">修改 <ChevronRight :size="14" /></button></div>
               <div class="overview-policy-list">
                 <div><span>运行模式</span><strong>{{ modeLabel }}</strong></div>
-                <div><span>开放注册</span><strong :class="{ on: state.config.allowRegistration }">{{ state.config.allowRegistration ? "允许" : "关闭" }}</strong></div>
+                <div><span>注册方式</span><strong :class="{ on: (state.config.registrationMode || (state.config.allowRegistration ? 'open' : 'closed')) !== 'closed' }">{{ registrationLabel }}</strong></div>
                 <div><span>成员创建群聊</span><strong :class="{ on: state.config.allowUserCreateGroup }">{{ state.config.allowUserCreateGroup ? "允许" : "仅管理员" }}</strong></div>
                 <div><span>仅同群成员加好友</span><strong :class="{ on: state.config.friendOnlyGroupMembers }">{{ state.config.friendOnlyGroupMembers ? "开启" : "关闭" }}</strong></div>
                 <div><span>单文件上传上限</span><strong>{{ state.config.maxUploadMb }} MB</strong></div>
@@ -286,7 +312,12 @@ async function viewGroup(g) {
             </div>
             <div class="settings-group">
               <h3>成员与群聊权限</h3>
-              <label class="setting-toggle"><div><strong>开放注册</strong><p>允许访客在登录页自行注册账号。企业模式下建议关闭。</p></div><span class="switch-wrap"><input v-model="settingsForm.allowRegistration" type="checkbox" /><span class="switch-track"></span></span></label>
+              <label class="field-label">注册方式</label>
+              <div class="mode-cards registration-mode-cards">
+                <label class="mode-card" :class="{ active: settingsForm.registrationMode === 'closed' }"><input type="radio" v-model="settingsForm.registrationMode" value="closed" /><LockKeyhole :size="22" /><strong>关闭注册</strong><span>仅管理员可以创建账号，登录页不显示注册入口。</span></label>
+                <label class="mode-card" :class="{ active: settingsForm.registrationMode === 'approval' }"><input type="radio" v-model="settingsForm.registrationMode" value="approval" /><ShieldCheck :size="22" /><strong>申请审核</strong><span>访客提交注册申请，管理员在「成员管理」中通过后才创建账号。</span></label>
+                <label class="mode-card" :class="{ active: settingsForm.registrationMode === 'open' }"><input type="radio" v-model="settingsForm.registrationMode" value="open" /><UserPlus :size="22" /><strong>开放注册</strong><span>访客提交后立即创建账号并登录，适合可信内网或社区。</span></label>
+              </div>
               <label class="setting-toggle"><div><strong>允许成员创建群聊</strong><p>关闭后只有系统管理员可以创建群聊，已有群聊不受影响。</p></div><span class="switch-wrap"><input v-model="settingsForm.allowUserCreateGroup" type="checkbox" /><span class="switch-track"></span></span></label>
               <label class="setting-toggle"><div><strong>仅允许同群成员加好友</strong><p>开启后普通成员只能添加共同群聊中的成员为好友，管理员不受限制。</p></div><span class="switch-wrap"><input v-model="settingsForm.friendOnlyGroupMembers" type="checkbox" /><span class="switch-track"></span></span></label>
             </div>
@@ -310,6 +341,25 @@ async function viewGroup(g) {
           <div class="admin-card-head">
             <div><h2>成员管理</h2><p>创建、编辑、封禁成员，或重置成员的登录密码。</p></div>
             <button class="btn btn-primary btn-sm" type="button" @click="openCreateUser"><UserPlus :size="15" /> 新增成员</button>
+          </div>
+          <div class="panel admin-registration-panel">
+            <div class="admin-registration-head">
+              <div><h3><ShieldCheck :size="17" /> 注册申请审核 <span v-if="regPendingCount > 0" class="admin-reg-count">{{ regPendingCount }}</span></h3><p>审核模式下，访客提交的用户名、昵称和密码会保存在待审队列中，通过后才会创建账号。</p></div>
+              <button class="btn btn-ghost btn-sm" type="button" @click="loadRegRequests()"><RefreshCw :size="14" /> 刷新</button>
+            </div>
+            <div class="admin-filter-chips">
+              <button v-for="f in [{ key: 'pending', label: '待审核' }, { key: 'approved', label: '已通过' }, { key: 'rejected', label: '已拒绝' }, { key: 'all', label: '全部' }]" :key="f.key" type="button" class="filter-chip" :class="{ active: regFilter === f.key }" @click="regFilter = f.key">{{ f.label }}</button>
+            </div>
+            <div v-if="regFilter === 'pending' && regPendingCount > 0" class="admin-reg-note"><input v-model="regNote" class="input" maxlength="300" placeholder="审核备注（选填，会随本次通过或拒绝一起记录）" /></div>
+            <div v-if="regRequests.length === 0" class="admin-reg-empty">{{ regFilter === 'pending' ? '当前没有待审核的注册申请' : '没有符合条件的注册申请' }}</div>
+            <div v-else class="admin-reg-list">
+              <article v-for="r in regRequests" :key="r.id" class="admin-reg-row">
+                <div class="admin-reg-main"><strong>{{ r.nickname || r.username }}</strong><span class="admin-reg-username">@{{ r.username }}</span><span class="admin-reg-time">{{ fmtListTime(r.createdAt) }}</span></div>
+                <p v-if="r.note" class="admin-reg-request-note">申请说明：{{ r.note }}</p>
+                <div class="admin-reg-status" :class="r.status">{{ r.status === 'pending' ? '待审核' : r.status === 'approved' ? '已通过' : '已拒绝' }}<span v-if="r.reviewNote"> · {{ r.reviewNote }}</span></div>
+                <div v-if="r.status === 'pending'" class="admin-reg-actions"><button class="btn btn-primary btn-sm" type="button" :disabled="regBusyId === r.id" @click="reviewRegistration(r, 'approve')"><Loader2 v-if="regBusyId === r.id" :size="14" class="spin" /><Check v-else :size="14" /> 通过并创建账号</button><button class="btn btn-ghost btn-sm danger" type="button" :disabled="regBusyId === r.id" @click="reviewRegistration(r, 'reject')"><X :size="14" /> 拒绝</button></div>
+              </article>
+            </div>
           </div>
           <div class="panel admin-users-panel">
             <div class="admin-toolbar">
@@ -386,6 +436,7 @@ async function viewGroup(g) {
 
         <AdminAiPanel v-else-if="section === 'ai'" />
         <AdminPluginsPanel v-else-if="section === 'plugins'" />
+        <AdminFrpPanel v-else-if="section === 'frp'" />
       </div>
     </div>
 

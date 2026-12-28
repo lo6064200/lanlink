@@ -11,8 +11,9 @@ import { AiService } from "./ai-service.mjs";
 import { AiVault } from "./ai-vault.mjs";
 import { PluginService } from "./plugins.mjs";
 import { RemoteService } from "./remote-service.mjs";
+import { FrpService } from "./frp-service.mjs";
 
-export const VERSION = "1.4.0";
+export const VERSION = "1.5.0";
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -116,6 +117,10 @@ export async function createLanLinkServer(options = {}) {
       online: onlineSet().has(row.id), createdAt: row.created_at, lastSeenAt: row.last_seen_at || null,
       isAgent: !!row.is_agent,
     };
+    if (row.is_agent) {
+      const employee = aiService.employeeHostForUser(row.id);
+      if (employee) { dto.online = !!employee.online; dto.employeeHostId = employee.hostId; dto.isEmployeeAgent = true; }
+    }
     if (opts.admin) dto.banReason = row.ban_reason || "";
     return dto;
   }
@@ -123,6 +128,14 @@ export async function createLanLinkServer(options = {}) {
     return {
       ...userDto(row), notifySound: !!row.notify_sound, notifyDesktop: !!row.notify_desktop,
       mustChangePassword: !!row.must_change_password,
+    };
+  }
+  function registrationRequestDto(row) {
+    if (!row) return null;
+    return {
+      id: row.id, username: row.username, nickname: row.nickname, note: row.note || "",
+      status: row.status, createdAt: row.created_at, reviewedBy: row.reviewed_by ?? null,
+      reviewedAt: row.reviewed_at ?? null, reviewNote: row.review_note || "",
     };
   }
   function getDepartment(id) { return db.query("SELECT * FROM departments WHERE id = ?").get(id); }
@@ -140,7 +153,7 @@ export async function createLanLinkServer(options = {}) {
     return db.query("SELECT cm.*, u.username, u.nickname, u.avatar, u.signature, u.title, u.department_id, u.banned, u.last_seen_at, u.role AS global_role, u.is_agent, d.name AS department_name FROM conversation_members cm JOIN users u ON u.id = cm.user_id LEFT JOIN departments d ON d.id = u.department_id WHERE cm.conversation_id = ? ORDER BY CASE cm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, cm.joined_at ASC, cm.user_id ASC").all(convId);
   }
   function memberDto(row) {
-    return {
+    const dto = {
       id: row.user_id, role: row.role, joinedAt: row.joined_at, mutedUntil: row.muted_until || 0,
       lastReadId: row.last_read_id || 0, pinned: !!row.pinned, muted: !!row.muted,
       username: row.username, nickname: row.nickname, avatar: row.avatar || "",
@@ -149,6 +162,11 @@ export async function createLanLinkServer(options = {}) {
       banned: !!row.banned, online: onlineSet().has(row.user_id), lastSeenAt: row.last_seen_at || null,
       isAgent: !!row.is_agent,
     };
+    if (row.is_agent) {
+      const employee = aiService.employeeHostForUser(row.user_id);
+      if (employee) { dto.online = !!employee.online; dto.employeeHostId = employee.hostId; dto.isEmployeeAgent = true; }
+    }
+    return dto;
   }
 
   function hydrateMessage(row, viewerId, members) {
@@ -229,9 +247,10 @@ export async function createLanLinkServer(options = {}) {
     sendToConversation(convId, { type: "message:new", message: msg });
     return msg;
   }
-  function insertAssistantMessage(convId, senderId, content) {
+  function insertAssistantMessage(convId, senderId, content, mentions = []) {
     const ts = now();
-    const res = db.query("INSERT INTO messages (conversation_id, sender_id, type, content, created_at) VALUES (?, ?, 'text', ?, ?)").run(convId, senderId, content, ts);
+    const mentionJson = JSON.stringify(Array.from(new Set((Array.isArray(mentions) ? mentions : []).map(Number).filter(Boolean))));
+    const res = db.query("INSERT INTO messages (conversation_id, sender_id, type, content, mentions, created_at) VALUES (?, ?, 'text', ?, ?, ?)").run(convId, senderId, content, mentionJson, ts);
     db.query("UPDATE conversations SET updated_at = ? WHERE id = ?").run(ts, convId);
     const row = db.query("SELECT * FROM messages WHERE id = ?").get(Number(res.lastInsertRowid));
     const msg = hydrateMessage(row, senderId, getMemberRows(convId).map(memberDto));
@@ -246,15 +265,18 @@ export async function createLanLinkServer(options = {}) {
     insertMessage: insertAssistantMessage, insertSystemMessage,
   });
   const remoteService = new RemoteService({ db });
+  const frpService = new FrpService({ db, dataDir });
   function isGroupManager(conv, member, user) {
     return user.role === "admin" || (conv.type === "group" && member && (member.role === "owner" || member.role === "admin"));
   }
   function getDirectory(viewer) {
     const includeBanned = viewer.role === "admin";
     const rows = db.query("SELECT u.*, d.name AS department_name FROM users u LEFT JOIN departments d ON d.id = u.department_id ORDER BY u.id").all();
-    return rows.filter((r) => !r.is_agent && (includeBanned || !r.banned)).map((r) => userDto(r, { admin: includeBanned }));
+    const employeeIds = new Set(db.query("SELECT a.user_id FROM ai_agents a JOIN ai_hosts h ON h.employee_agent_id = a.id").all().map((r) => r.user_id));
+    return rows.filter((r) => (!r.is_agent || employeeIds.has(r.id)) && (includeBanned || !r.banned)).map((r) => userDto(r, { admin: includeBanned }));
   }
   function adminCount() { return db.query("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND banned = 0 AND is_agent = 0").get().n; }
+  function employeeAgentUserIds() { return new Set(db.query("SELECT a.user_id FROM ai_agents a JOIN ai_hosts h ON h.employee_agent_id = a.id").all().map((r) => r.user_id)); }
   function createSession(userId, deviceName) {
     const token = newToken();
     const ts = now();
@@ -361,14 +383,25 @@ export async function createLanLinkServer(options = {}) {
   add("GET", "/api/public/config", () => json({
     ...publicSettings(db), version: VERSION,
     ai: (() => { const s = aiService.getSettings(); return { enabled: s.enabled, allowPersonalKeys: s.allowPersonalKeys, model: s.model }; })(),
+    frp: frpService.publicInfo(),
   }), { auth: false });
 
   add("POST", "/api/auth/register", ({ body }) => {
-    if (!publicSettings(db).allowRegistration) throw new HttpError(403, "当前未开放自由注册，请联系管理员创建账号", "REGISTRATION_CLOSED");
+    const registrationMode = publicSettings(db).registrationMode;
+    if (registrationMode === "closed") throw new HttpError(403, "当前未开放自由注册，请联系管理员创建账号", "REGISTRATION_CLOSED");
     const username = validateUsername(body.username);
     const password = validatePassword(body.password);
     const nickname = String(body.nickname || username).trim().slice(0, 30) || username;
     if (getUserByUsername(username)) throw new HttpError(409, "用户名已被占用", "USERNAME_TAKEN");
+    if (registrationMode === "approval") {
+      if (db.query("SELECT 1 AS x FROM registration_requests WHERE username = ? COLLATE NOCASE AND status = 'pending'").get(username)) {
+        throw new HttpError(409, "该用户名的注册申请正在等待管理员审核", "REGISTRATION_PENDING");
+      }
+      const note = String(body.note || body.reason || "").trim().slice(0, 300);
+      const ts = now();
+      const res = db.query("INSERT INTO registration_requests (username, password_hash, nickname, note, created_at) VALUES (?, ?, ?, ?, ?)").run(username, hashPassword(password), nickname, note, ts);
+      return json({ pending: true, message: "注册申请已提交，管理员审核通过后即可登录", request: registrationRequestDto(db.query("SELECT * FROM registration_requests WHERE id = ?").get(Number(res.lastInsertRowid))) });
+    }
     let res;
     try {
       res = db.query("INSERT INTO users (username, password_hash, nickname, created_at) VALUES (?, ?, ?, ?)").run(username, hashPassword(password), nickname, now());
@@ -481,12 +514,20 @@ export async function createLanLinkServer(options = {}) {
       next.mode = body.mode;
     }
     if (body.allowRegistration !== undefined) next.allowRegistration = !!body.allowRegistration;
+    if (body.registrationMode !== undefined) {
+      if (!["closed", "approval", "open"].includes(body.registrationMode)) throw new HttpError(400, "注册方式无效", "BAD_SETTING");
+      next.registrationMode = body.registrationMode;
+    } else if (body.allowRegistration !== undefined) {
+      // Backward-compatible boolean API: true opens registration; false closes it.
+      next.registrationMode = body.allowRegistration ? "open" : "closed";
+    }
     if (body.allowUserCreateGroup !== undefined) next.allowUserCreateGroup = !!body.allowUserCreateGroup;
     if (body.friendOnlyGroupMembers !== undefined) next.friendOnlyGroupMembers = !!body.friendOnlyGroupMembers;
     if (body.maxUploadMb !== undefined) next.maxUploadMb = clampInt(body.maxUploadMb, 1, 200, cur.maxUploadMb);
     if (body.sensitiveWords !== undefined) next.sensitiveWords = String(body.sensitiveWords || "").slice(0, 5000);
     const pairs = [
       ["site_name", next.siteName], ["mode", next.mode], ["allow_registration", next.allowRegistration ? "1" : "0"],
+      ["registration_mode", next.registrationMode],
       ["allow_user_create_group", next.allowUserCreateGroup ? "1" : "0"],
       ["friend_only_group_members", next.friendOnlyGroupMembers ? "1" : "0"],
       ["max_upload_mb", String(next.maxUploadMb)], ["sensitive_words", next.sensitiveWords],
@@ -495,6 +536,47 @@ export async function createLanLinkServer(options = {}) {
     broadcast({ type: "settings:update", settings: publicSettings(db) });
     return json(adminSettings(db));
   }, { admin: true });
+
+  add("GET", "/api/admin/registration-requests", ({ url }) => {
+    const status = String(url.searchParams.get("status") || "pending");
+    const allowed = ["pending", "approved", "rejected", "all"];
+    const filter = allowed.includes(status) ? status : "pending";
+    const rows = filter === "all"
+      ? db.query("SELECT * FROM registration_requests ORDER BY id DESC LIMIT 200").all()
+      : db.query("SELECT * FROM registration_requests WHERE status = ? ORDER BY id DESC LIMIT 200").all(filter);
+    const pending = db.query("SELECT COUNT(*) AS n FROM registration_requests WHERE status = 'pending'").get().n;
+    return json({ requests: rows.map(registrationRequestDto), pendingCount: pending });
+  }, { admin: true });
+  add("POST", "/api/admin/registration-requests/:id/approve", ({ user, params, body }) => {
+    const id = parseId(params.id, "注册申请");
+    const request = db.query("SELECT * FROM registration_requests WHERE id = ?").get(id);
+    if (!request) throw new HttpError(404, "注册申请不存在", "NOT_FOUND");
+    if (request.status !== "pending") throw new HttpError(409, "该申请已处理", "ALREADY_REVIEWED");
+    if (getUserByUsername(request.username)) throw new HttpError(409, "用户名已被占用，无法通过该申请", "USERNAME_TAKEN");
+    const ts = now();
+    let newUserId = 0;
+    db.transaction(() => {
+      const res = db.query("INSERT INTO users (username, password_hash, nickname, created_at) VALUES (?, ?, ?, ?)").run(request.username, request.password_hash, request.nickname, ts);
+      newUserId = Number(res.lastInsertRowid);
+      db.query("UPDATE registration_requests SET status = 'approved', reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ?").run(user.id, ts, String(body.reviewNote || "").slice(0, 300), id);
+    })();
+    broadcast({ type: "directory:update" });
+    return json({ ok: true, user: userDto(getUserRow(newUserId), { admin: true }), request: registrationRequestDto(db.query("SELECT * FROM registration_requests WHERE id = ?").get(id)) });
+  }, { admin: true });
+  add("POST", "/api/admin/registration-requests/:id/reject", ({ user, params, body }) => {
+    const id = parseId(params.id, "注册申请");
+    const request = db.query("SELECT * FROM registration_requests WHERE id = ?").get(id);
+    if (!request) throw new HttpError(404, "注册申请不存在", "NOT_FOUND");
+    if (request.status !== "pending") throw new HttpError(409, "该申请已处理", "ALREADY_REVIEWED");
+    db.query("UPDATE registration_requests SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ?").run(user.id, now(), String(body.reviewNote || "").slice(0, 300), id);
+    return json({ ok: true, request: registrationRequestDto(db.query("SELECT * FROM registration_requests WHERE id = ?").get(id)) });
+  }, { admin: true });
+
+  add("GET", "/api/admin/frp", async () => json(await frpService.adminStatus()), { admin: true });
+  add("PUT", "/api/admin/frp", async ({ body }) => json(await frpService.update(body)), { admin: true });
+  add("POST", "/api/admin/frp/start", async () => json(await frpService.enableAndStart()), { admin: true });
+  add("POST", "/api/admin/frp/stop", async () => json(await frpService.disableAndStop()), { admin: true });
+  add("POST", "/api/admin/frp/restart", async () => json(await frpService.restart()), { admin: true });
 
   add("GET", "/api/admin/ai", () => json({
     settings: aiService.getSettings(), agents: aiService.listAgents(true),
@@ -510,6 +592,9 @@ export async function createLanLinkServer(options = {}) {
     const agent = aiService.updateAgent(id, { enabled: false });
     return json({ ok: true, agent });
   }, { admin: true });
+  add("GET", "/api/admin/ai/hosts", () => json({ hosts: aiService.listAdminHosts() }), { admin: true });
+  add("POST", "/api/admin/ai/hosts/:id/employee", ({ user, params, body }) => json(aiService.bindEmployeeHost(String(params.id), { ...body, createdBy: user.id })), { admin: true });
+  add("DELETE", "/api/admin/ai/hosts/:id/employee", ({ params }) => json(aiService.unbindEmployeeHost(String(params.id))), { admin: true });
 
   add("GET", "/api/admin/plugins", () => json(pluginService.adminList()), { admin: true });
   add("POST", "/api/admin/plugins/install", ({ user, body }) => json(pluginService.installBuiltin(String(body.key || ""), user.id)), { admin: true });
@@ -791,7 +876,8 @@ export async function createLanLinkServer(options = {}) {
     const name = String(body.name || "").trim();
     if (!name || name.length > 40) throw new HttpError(400, "群名称需为 1–40 个字符", "BAD_GROUP_NAME");
     let ids = Array.isArray(body.memberIds) ? body.memberIds.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0) : [];
-    ids = [...new Set([user.id, ...ids])].filter((id) => id === user.id || (() => { const u = getUserRow(id); return u && !u.banned && !u.is_agent; })());
+    const employeeIds = user.role === "admin" ? employeeAgentUserIds() : new Set();
+    ids = [...new Set([user.id, ...ids])].filter((id) => id === user.id || (() => { const u = getUserRow(id); return u && !u.banned && (!u.is_agent || employeeIds.has(u.id)); })());
     if (ids.length < 2) throw new HttpError(400, "群聊至少需要包含你和另一位成员", "TOO_FEW_MEMBERS");
     const ts = now();
     const announcement = String(body.announcement || "").slice(0, 1000);
@@ -839,7 +925,8 @@ export async function createLanLinkServer(options = {}) {
     const member = getMemberRow(convId, user.id);
     if (!isGroupManager(conv, member, user)) throw new HttpError(403, "只有群主或管理员可以邀请成员", "FORBIDDEN");
     let ids = Array.isArray(body.userIds) ? body.userIds.map(Number).filter(Number.isInteger) : [];
-    ids = [...new Set(ids)].filter((id) => { if (getMemberRow(convId, id)) return false; const u = getUserRow(id); return u && !u.banned; });
+    const employeeIds = user.role === "admin" ? employeeAgentUserIds() : new Set();
+    ids = [...new Set(ids)].filter((id) => { if (getMemberRow(convId, id)) return false; const u = getUserRow(id); return u && !u.banned && (!u.is_agent || employeeIds.has(id)); });
     if (!ids.length) throw new HttpError(400, "没有可添加的新成员", "NO_MEMBERS");
     const ts = now();
     const added = [];
@@ -1213,6 +1300,9 @@ export async function createLanLinkServer(options = {}) {
     },
   });
 
+  frpService.setLocalPort(server.port);
+  await frpService.autoStart();
+
   const sweep = setInterval(() => {
     try { remoteService.sweep(); } catch {}
     for (const [id, call] of [...calls.entries()]) {
@@ -1232,6 +1322,7 @@ export async function createLanLinkServer(options = {}) {
     clearInterval(sweep);
     try { aiService.stop(); } catch {}
     try { remoteService.stop(); } catch {}
+    try { await frpService.stop(); } catch {}
     for (const set of socketsByUser.values()) for (const ws of set) { try { ws.close(1001, "server stopping"); } catch {} }
     socketsByUser.clear(); wsMeta.clear(); calls.clear();
     try { await server.stop(true); } catch {}
@@ -1241,5 +1332,5 @@ export async function createLanLinkServer(options = {}) {
     process.once("SIGINT", () => { stop().then(() => process.exit(0)); });
     process.once("SIGTERM", () => { stop().then(() => process.exit(0)); });
   }
-  return { server, db, port: server.port, hostname: server.hostname, dataDir, uploadDir, bootstrap, stop, version: VERSION, pluginService, aiService, remoteService };
+  return { server, db, port: server.port, hostname: server.hostname, dataDir, uploadDir, bootstrap, stop, version: VERSION, pluginService, aiService, remoteService, frpService };
 }

@@ -10,6 +10,7 @@ const SERVER_HOST = "server";
 const RUN_TIMEOUT_MS = 660000;
 const MAX_RUN_ERROR = 2000;
 const MAX_PROMPT_HISTORY = 16000;
+const MAX_GROUP_CHAIN = 8;
 
 function text(value, max) { return String(value ?? "").trim().slice(0, max); }
 function asBool(value) { return value === true || value === 1 || value === "1" || value === "true"; }
@@ -22,6 +23,7 @@ function agentDto(row, opts = {}) {
   const dto = {
     id: row.id, userId: row.user_id, name: row.nickname, username: row.username || "",
     avatar: row.avatar || "", description: row.description || "", greeting: row.greeting || "",
+    skills: row.skills || "",
     enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
   };
   if (opts.admin) dto.persona = row.persona || "";
@@ -133,7 +135,14 @@ export class AiService {
   }
   _agentRow(id) { return this.db.query("SELECT a.*, u.nickname, u.username, u.avatar FROM ai_agents a JOIN users u ON u.id = a.user_id WHERE a.id = ?").get(id); }
   _agentByUserId(userId) { return this.db.query("SELECT a.*, u.nickname, u.username, u.avatar FROM ai_agents a JOIN users u ON u.id = a.user_id WHERE a.user_id = ?").get(userId); }
-  listAgents(admin = false) { return this._agentRows().map((r) => agentDto(r, { admin })); }
+  listAgents(admin = false) {
+    const hostIds = new Map(this.db.query("SELECT employee_agent_id, id FROM ai_hosts WHERE employee_agent_id IS NOT NULL").all().map((h) => [h.employee_agent_id, h.id]));
+    return this._agentRows().map((r) => ({
+      ...agentDto(r, { admin }),
+      employeeHostId: hostIds.get(r.id) || null,
+      employeeOnline: !!(hostIds.has(r.id) && this.hostConnections.has(hostIds.get(r.id))),
+    }));
+  }
 
   createAgent(input) {
     const db = this.db;
@@ -143,6 +152,7 @@ export class AiService {
     if (!persona) throw new HttpError(400, "请填写 AI 助手的人格设定", "BAD_PERSONA");
     const description = text(input.description, 1000);
     const greeting = text(input.greeting, 1000);
+    const skills = text(input.skills, 12000);
     let username = "";
     for (let i = 0; i < 5; i++) {
       username = "ai_" + crypto.randomBytes(4).toString("hex");
@@ -152,7 +162,7 @@ export class AiService {
     if (!username) throw new HttpError(500, "无法生成 AI 助手账号", "AGENT_USERNAME_FAILED");
     const ts = now();
     const userRes = db.query("INSERT INTO users (username, password_hash, nickname, signature, role, is_agent, created_at) VALUES (?, ?, ?, ?, 'member', 1, ?)").run(username, hashPassword(crypto.randomBytes(24).toString("hex")), name, description.slice(0, 200), ts);
-    const agentRes = db.query("INSERT INTO ai_agents (user_id, description, persona, greeting, enabled, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(Number(userRes.lastInsertRowid), description, persona, greeting, input.enabled === false ? 0 : 1, input.createdBy || null, ts, ts);
+    const agentRes = db.query("INSERT INTO ai_agents (user_id, description, persona, greeting, skills, enabled, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(Number(userRes.lastInsertRowid), description, persona, greeting, skills, input.enabled === false ? 0 : 1, input.createdBy || null, ts, ts);
     const created = this._agentRow(Number(agentRes.lastInsertRowid));
     this.broadcast?.({ type: "ai:update" });
     return agentDto(created, { admin: true });
@@ -168,9 +178,10 @@ export class AiService {
     if (!persona) throw new HttpError(400, "请填写 AI 助手的人格设定", "BAD_PERSONA");
     const description = input.description !== undefined ? text(input.description, 1000) : row.description;
     const greeting = input.greeting !== undefined ? text(input.greeting, 1000) : row.greeting;
+    const skills = input.skills !== undefined ? text(input.skills, 12000) : (row.skills || "");
     const enabled = input.enabled !== undefined ? (asBool(input.enabled) ? 1 : 0) : row.enabled;
     const ts = now();
-    db.query("UPDATE ai_agents SET description = ?, persona = ?, greeting = ?, enabled = ?, updated_at = ? WHERE id = ?").run(description, persona, greeting, enabled, ts, id);
+    db.query("UPDATE ai_agents SET description = ?, persona = ?, greeting = ?, skills = ?, enabled = ?, updated_at = ? WHERE id = ?").run(description, persona, greeting, skills, enabled, ts, id);
     db.query("UPDATE users SET nickname = ?, signature = ? WHERE id = ?").run(name, description.slice(0, 200), row.user_id);
     this.broadcast?.({ type: "ai:update" });
     this.broadcast?.({ type: "user:update", user: { id: row.user_id, nickname: name, signature: description.slice(0, 200) } });
@@ -277,7 +288,86 @@ export class AiService {
 
   listHosts(userId) {
     const rows = this.db.query("SELECT * FROM ai_hosts WHERE user_id = ? ORDER BY created_at").all(userId);
-    return rows.map((r) => hostDto(r, this.hostConnections.has(r.id)));
+    const agents = new Map(this._agentRows().map((a) => [a.id, a]));
+    return rows.map((r) => ({
+      ...hostDto(r, this.hostConnections.has(r.id)),
+      employeeAgentId: r.employee_agent_id || null,
+      employeeName: r.employee_agent_id ? agents.get(r.employee_agent_id)?.nickname || "" : "",
+    }));
+  }
+
+  listAdminHosts() {
+    const rows = this.db.query("SELECT h.*, u.username AS owner_username, u.nickname AS owner_name FROM ai_hosts h JOIN users u ON u.id = h.user_id ORDER BY h.created_at DESC").all();
+    const agents = new Map(this._agentRows().map((a) => [a.id, a]));
+    return rows.map((r) => ({
+      ...hostDto(r, this.hostConnections.has(r.id)),
+      userId: r.user_id, ownerUsername: r.owner_username || "", ownerName: r.owner_name || "",
+      employeeAgentId: r.employee_agent_id || null,
+      employeeName: r.employee_agent_id ? agents.get(r.employee_agent_id)?.nickname || "" : "",
+    }));
+  }
+
+  _employeeHostForAgent(agentId) {
+    return this.db.query("SELECT * FROM ai_hosts WHERE employee_agent_id = ?").get(agentId) || null;
+  }
+
+  _employeeHostAvailable(agentId) {
+    const host = this._employeeHostForAgent(agentId);
+    if (!host) return true;
+    const c = this.hostConnections.get(host.id);
+    return !!(c && c.userId === host.user_id);
+  }
+
+  employeeHostForUser(userId) {
+    const row = this.db.query("SELECT h.id, h.employee_agent_id FROM ai_hosts h JOIN ai_agents a ON a.id = h.employee_agent_id WHERE a.user_id = ?").get(userId);
+    if (!row) return null;
+    return { agentId: row.employee_agent_id, hostId: row.id, online: this.hostConnections.has(row.id) };
+  }
+
+  bindEmployeeHost(hostId, input = {}) {
+    const db = this.db;
+    const host = db.query("SELECT * FROM ai_hosts WHERE id = ?").get(hostId);
+    if (!host) throw new HttpError(404, "AI 主机不存在", "HOST_NOT_FOUND");
+    if (host.employee_agent_id) return this.updateEmployeeHost(hostId, input);
+    const name = text(input.name, 40);
+    if (!name) throw new HttpError(400, "请填写员工 Agent 名称", "BAD_AGENT_NAME");
+    const persona = text(input.persona, 8000);
+    if (!persona) throw new HttpError(400, "请填写员工 Agent 的岗位人格与职责", "BAD_PERSONA");
+    const agent = this.createAgent({
+      name, persona, skills: text(input.skills, 12000), description: text(input.description, 1000),
+      greeting: text(input.greeting, 1000), enabled: input.enabled !== false, createdBy: input.createdBy || null,
+    });
+    db.query("UPDATE ai_hosts SET employee_agent_id = ? WHERE id = ?").run(agent.id, hostId);
+    this.broadcast?.({ type: "ai:update" });
+    this.broadcast?.({ type: "directory:update" });
+    this.pump();
+    return { host: this.listAdminHosts().find((h) => h.id === hostId) || null, agent };
+  }
+
+  updateEmployeeHost(hostId, input = {}) {
+    const host = this.db.query("SELECT * FROM ai_hosts WHERE id = ?").get(hostId);
+    if (!host) throw new HttpError(404, "AI 主机不存在", "HOST_NOT_FOUND");
+    if (!host.employee_agent_id) throw new HttpError(400, "该主机尚未绑定员工 Agent", "EMPLOYEE_NOT_BOUND");
+    const agent = this._agentRow(host.employee_agent_id);
+    if (!agent) throw new HttpError(404, "员工 Agent 不存在", "AGENT_NOT_FOUND");
+    const patch = {};
+    for (const key of ["name", "persona", "skills", "description", "greeting", "enabled"]) {
+      if (input[key] !== undefined) patch[key] = input[key];
+    }
+    const updated = this.updateAgent(agent.id, patch);
+    this.broadcast?.({ type: "directory:update" });
+    return { host: this.listAdminHosts().find((h) => h.id === hostId) || null, agent: updated };
+  }
+
+  unbindEmployeeHost(hostId) {
+    const host = this.db.query("SELECT * FROM ai_hosts WHERE id = ?").get(hostId);
+    if (!host) throw new HttpError(404, "AI 主机不存在", "HOST_NOT_FOUND");
+    if (!host.employee_agent_id) return { ok: true, host: this.listAdminHosts().find((h) => h.id === hostId) || null };
+    this.db.query("UPDATE ai_hosts SET employee_agent_id = NULL WHERE id = ?").run(hostId);
+    this.updateAgent(host.employee_agent_id, { enabled: false });
+    this.broadcast?.({ type: "directory:update" });
+    this.pump();
+    return { ok: true, host: this.listAdminHosts().find((h) => h.id === hostId) || null };
   }
   registerHost(userId, input) {
     const db = this.db;
@@ -297,6 +387,11 @@ export class AiService {
     const conn = this.hostConnections.get(id);
     try { conn?.ws?.close(4001, "host removed"); } catch {}
     this.db.query("DELETE FROM ai_hosts WHERE id = ?").run(id);
+    if (h.employee_agent_id) {
+      this.db.query("UPDATE ai_agents SET enabled = 0, updated_at = ? WHERE id = ?").run(now(), h.employee_agent_id);
+      this.broadcast?.({ type: "ai:update" });
+      this.broadcast?.({ type: "directory:update" });
+    }
     this.db.query("UPDATE ai_user_prefs SET host_id = '', updated_at = ? WHERE user_id = ? AND host_id = ?").run(now(), userId, id);
     this.sendToUser?.(userId, { type: "ai:update" });
     return { ok: true };
@@ -309,6 +404,7 @@ export class AiService {
     this.db.query("UPDATE ai_hosts SET last_seen_at = ? WHERE id = ?").run(now(), host.id);
     try { ws.send(JSON.stringify({ type: "host:welcome", hostId: host.id, serverTime: now() })); } catch {}
     this.notifyUser(host.user_id);
+    this.broadcast?.({ type: "directory:update" });
     this.pump();
   }
 
@@ -337,6 +433,7 @@ export class AiService {
     const conn = this.hostConnections.get(hostId);
     this.hostConnections.delete(hostId);
     this.notifyUser(conn.userId);
+    this.broadcast?.({ type: "directory:update" });
     for (const [runId, wait] of [...this.waiting]) {
       if (wait.ws !== ws) continue;
       clearTimeout(wait.timer);
@@ -366,6 +463,15 @@ export class AiService {
   }
 
   _chooseHost(run) {
+    // A host bound as an employee Agent is dedicated to that employee. Its
+    // owner's personal host preference or the server fallback must never move
+    // the employee's work onto another computer.
+    const employeeHost = this._employeeHostForAgent(run.agent_id);
+    if (employeeHost) {
+      const conn = this.hostConnections.get(employeeHost.id);
+      if (!conn || conn.userId !== employeeHost.user_id) return null;
+      return this.hostBusy.has(employeeHost.id) ? null : employeeHost.id;
+    }
     // Server plugins contain local code/prompt files that an independent host
     // cannot read. Run such conversations on the server only; if it is busy,
     // return null so the run waits in the queue instead of losing its plugins.
@@ -420,11 +526,26 @@ export class AiService {
     const agent = this._agentByUserId(this.db.query("SELECT sender_id FROM messages WHERE id = ?").get(run.prompt_message_id)?.sender_id || 0) || this._agentRow(run.agent_id);
     const promptRow = this.db.query("SELECT * FROM messages WHERE id = ?").get(run.prompt_message_id);
     const agentRow = this._agentRow(run.agent_id);
-    const session = this.db.query("SELECT * FROM ai_sessions WHERE conversation_id = ?").get(run.conversation_id);
-    const resume = !!(session && session.dsh_session_id && session.host_id === hostId);
+    const conv = this.db.query("SELECT * FROM conversations WHERE id = ?").get(run.conversation_id);
+    const isGroup = conv?.type === "group";
+    // Group conversations are shared by several employees. Use the shared
+    // transcript each time so every employee sees the latest group messages;
+    // direct chats keep their private resumable DSH session.
+    const session = isGroup ? null : this.db.query("SELECT * FROM ai_sessions WHERE conversation_id = ?").get(run.conversation_id);
+    const resume = !isGroup && !!(session && session.dsh_session_id && session.host_id === hostId);
+    let skillPrompt = pluginCtx.skillPrompt || "";
+    if (agentRow.skills) skillPrompt += "\n\n【岗位技能与工作规范】\n" + agentRow.skills;
+    if (isGroup) skillPrompt += "\n\n" + this._groupContext(conv, agentRow);
+    let prompt = String(promptRow?.content || "");
+    if (isGroup && promptRow?.sender_id) {
+      const sender = this.db.query("SELECT nickname FROM users WHERE id = ?").get(promptRow.sender_id);
+      prompt = "【群聊消息】" + (sender?.nickname || "成员") + "：\n" + prompt;
+    }
+    const hostRow = hostId === SERVER_HOST ? null : this.db.query("SELECT * FROM ai_hosts WHERE id = ?").get(hostId);
+    const jobUserId = hostRow && hostRow.employee_agent_id === run.agent_id ? hostRow.user_id : run.user_id;
     return {
-      runId: run.id, conversationId: run.conversation_id, agentId: run.agent_id, userId: run.user_id,
-      prompt: String(promptRow?.content || ""), history: this._buildHistory(run, agentRow),
+      runId: run.id, conversationId: run.conversation_id, agentId: run.agent_id, userId: jobUserId,
+      prompt, history: this._buildHistory(run, agentRow),
       resume, dshSessionId: resume ? session.dsh_session_id : "", newSessionId: crypto.randomUUID(),
       persona: agentRow.persona, description: agentRow.description, agentName: agentRow.nickname,
       agentUserId: agentRow.user_id,
@@ -433,8 +554,14 @@ export class AiService {
       images: this._imagesForPrompt(promptRow).images,
       reasoningEffort: settings.reasoningEffort,
       timeoutMs: RUN_TIMEOUT_MS - 60000, apiKey: credential.apiKey, apiKeySource: credential.source,
-      pluginPatchPaths: pluginCtx.patchPaths, pluginModuleDirs: pluginCtx.moduleDirs, skillPrompt: pluginCtx.skillPrompt,
+      pluginPatchPaths: pluginCtx.patchPaths, pluginModuleDirs: pluginCtx.moduleDirs, skillPrompt,
     };
+  }
+
+  _groupContext(conv, agentRow) {
+    const members = this.db.query("SELECT u.nickname, u.is_agent FROM conversation_members cm JOIN users u ON u.id = cm.user_id WHERE cm.conversation_id = ? ORDER BY u.is_agent, cm.joined_at, u.id").all(conv.id);
+    const names = members.map((m) => m.nickname + (m.is_agent ? "（Agent 员工）" : "（同事）")).join("、");
+    return "【群聊协作规则】\n你正在 LANLink 群聊「" + String(conv.name || "未命名群聊") + "」中与同事和 Agent 员工协作。\n群成员：" + names + "。\n请像真实的团队成员一样简洁回复，只处理与你岗位相关的工作。需要某位成员接续时，在回复正文中写 @昵称；被 @ 的员工 Agent 会自动收到你的消息。不要 @ 自己，也不要反复 @ 没有新信息的成员。";
   }
 
   _emitRun(runId) {
@@ -447,15 +574,83 @@ export class AiService {
     return row ? runDto(row) : null;
   }
 
+  _groupAgentRows(conversationId) {
+    return this.db.query("SELECT a.*, u.nickname, u.username, u.avatar FROM conversation_members cm JOIN ai_agents a ON a.user_id = cm.user_id JOIN users u ON u.id = a.user_id WHERE cm.conversation_id = ? ORDER BY a.id").all(conversationId);
+  }
+
+  _mentionedAgents(conversationId, content, mentions, excludeUserId = 0) {
+    const body = String(content || "");
+    const ids = new Set((Array.isArray(mentions) ? mentions : []).map((v) => Number(v)).filter(Boolean));
+    const everyone = /@(?:全体|所有)(?:Agent|agent|AI|ai)/.test(body);
+    return this._groupAgentRows(conversationId).filter((a) => {
+      if (!a.enabled || a.user_id === excludeUserId) return false;
+      if (everyone || ids.has(a.user_id)) return true;
+      if (a.nickname && body.includes("@" + a.nickname)) return true;
+      if (a.username && body.includes("@" + a.username)) return true;
+      return false;
+    });
+  }
+
+  _groupChainCount(conversationId, promptMessageId) {
+    const lastHuman = this.db.query("SELECT MAX(m.id) AS id FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.conversation_id = ? AND m.revoked_at IS NULL AND u.is_agent = 0 AND m.id <= ?").get(conversationId, promptMessageId);
+    return this.db.query("SELECT COUNT(*) AS n FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.conversation_id = ? AND m.revoked_at IS NULL AND u.is_agent = 1 AND m.id > ? AND m.id <= ?").get(conversationId, Number(lastHuman?.id || 0), promptMessageId).n;
+  }
+
+  _queuedGroupRuns(conversationId) {
+    return this.db.query("SELECT COUNT(*) AS n FROM ai_runs WHERE conversation_id = ? AND status IN ('queued','running')").get(conversationId).n;
+  }
+
+  _dispatchGroupAgents(conversationId, message) {
+    const agents = this._mentionedAgents(conversationId, message.content, message.mentions, message.sender_id || 0);
+    if (!agents.length) return;
+    const settings = this.getSettings();
+    if (!settings.enabled) { this.insertSystemMessage(conversationId, "管理员已停用 AI 助手功能。"); return; }
+    if (message.type !== "text" && message.type !== "image") { this.insertSystemMessage(conversationId, "员工 Agent 目前仅支持文字和图片消息，请用文字描述任务或发送图片。"); return; }
+    if (message.type === "image") {
+      const checked = this._imagesForPrompt(message);
+      if (checked.error) { this.insertSystemMessage(conversationId, checked.error); return; }
+    }
+    const latestHuman = this.db.query("SELECT m.sender_id FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.conversation_id = ? AND m.revoked_at IS NULL AND u.is_agent = 0 ORDER BY m.id DESC LIMIT 1").get(conversationId);
+    const runUserId = Number(latestHuman?.sender_id || message.sender_id || 0);
+    let warned = false;
+    for (const agent of agents) {
+      if (!this._employeeHostAvailable(agent.id)) {
+        this.insertSystemMessage(conversationId, "员工 Agent「" + agent.nickname + "」的电脑当前离线，暂时无法接单。请该电脑登录并保持 LANLink 桌面客户端运行。");
+        continue;
+      }
+      const pending = this.db.query("SELECT id FROM ai_runs WHERE conversation_id = ? AND agent_id = ? AND status IN ('queued','running') LIMIT 1").get(conversationId, agent.id);
+      if (pending) continue;
+      if (this._groupChainCount(conversationId, message.id) + this._queuedGroupRuns(conversationId) >= MAX_GROUP_CHAIN) {
+        if (!warned) {
+          warned = true;
+          this.insertSystemMessage(conversationId, "本群连续自动协作已达上限（" + MAX_GROUP_CHAIN + " 条），请成员发送新消息后再继续。");
+        }
+        break;
+      }
+      const ts = now();
+      const ins = this.db.query("INSERT INTO ai_runs (conversation_id, agent_id, user_id, prompt_message_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'queued', ?, ?)").run(conversationId, agent.id, runUserId, message.id, ts, ts);
+      const runId = Number(ins.lastInsertRowid);
+      this.queue.push(runId);
+      this._emitRun(runId);
+    }
+    this.pump();
+  }
+
   onUserMessage(conversationId, message, user) {
     try {
       const conv = this.db.query("SELECT * FROM conversations WHERE id = ?").get(conversationId);
-      if (!conv || conv.type !== "direct") return;
+      if (!conv) return;
+      if (conv.type === "group") { this._dispatchGroupAgents(conversationId, message); return; }
+      if (conv.type !== "direct") return;
       const agent = this.db.query("SELECT a.*, u.nickname, u.username, u.avatar FROM conversation_members cm JOIN ai_agents a ON a.user_id = cm.user_id JOIN users u ON u.id = a.user_id WHERE cm.conversation_id = ? AND cm.user_id <> ?").get(conversationId, user.id);
       if (!agent) return;
       const settings = this.getSettings();
       if (!settings.enabled) { this.insertSystemMessage(conversationId, "管理员已停用 AI 助手功能。"); return; }
       if (!agent.enabled) { this.insertSystemMessage(conversationId, "AI 助手「" + agent.nickname + "」已停用，请联系管理员。"); return; }
+      if (this._employeeHostForAgent(agent.id) && !this._employeeHostAvailable(agent.id)) {
+        this.insertSystemMessage(conversationId, "员工 Agent「" + agent.nickname + "」的电脑当前离线，暂时无法接单。请该电脑登录并保持 LANLink 桌面客户端运行。");
+        return;
+      }
       if (message.type !== "text" && message.type !== "image") { this.insertSystemMessage(conversationId, "AI 助手目前仅支持文字和图片消息，请用文字描述你的问题或发送图片。"); return; }
       if (message.type === "image") {
         const checked = this._imagesForPrompt(message);
@@ -537,11 +732,19 @@ export class AiService {
     const agentRow = this._agentRow(run.agent_id);
     if (!agentRow) { this._failRun(runId, hostId, new Error("AI 助手不存在")); return; }
     try {
-      this.insertMessage(run.conversation_id, agentRow.user_id, reply.slice(0, 24000));
+      const conv = this.db.query("SELECT type FROM conversations WHERE id = ?").get(run.conversation_id);
+      const finalText = reply.slice(0, 24000);
+      const mentioned = this._mentionedAgents(run.conversation_id, finalText, [], agentRow.user_id).map((a) => a.user_id);
+      const inserted = this.insertMessage(run.conversation_id, agentRow.user_id, finalText, mentioned);
       const ts = now();
-      this.db.query("INSERT INTO ai_sessions (conversation_id, agent_id, user_id, dsh_session_id, host_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET agent_id = excluded.agent_id, user_id = excluded.user_id, dsh_session_id = excluded.dsh_session_id, host_id = excluded.host_id, updated_at = excluded.updated_at").run(run.conversation_id, run.agent_id, run.user_id, String(result.dshSessionId), hostId, ts, ts);
+      if (conv?.type === "group") {
+        this.db.query("INSERT INTO ai_agent_sessions (conversation_id, agent_id, dsh_session_id, host_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id, agent_id) DO UPDATE SET dsh_session_id = excluded.dsh_session_id, host_id = excluded.host_id, updated_at = excluded.updated_at").run(run.conversation_id, run.agent_id, String(result.dshSessionId), hostId, ts, ts);
+      } else {
+        this.db.query("INSERT INTO ai_sessions (conversation_id, agent_id, user_id, dsh_session_id, host_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET agent_id = excluded.agent_id, user_id = excluded.user_id, dsh_session_id = excluded.dsh_session_id, host_id = excluded.host_id, updated_at = excluded.updated_at").run(run.conversation_id, run.agent_id, run.user_id, String(result.dshSessionId), hostId, ts, ts);
+      }
       this.db.query("UPDATE ai_runs SET status = 'done', detail = ?, error = '', finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running'").run(text(result.finishReason || "completed", 100), ts, ts, runId);
       this._emitRun(runId);
+      if (conv?.type === "group" && inserted) this._dispatchGroupAgents(run.conversation_id, inserted);
     } catch (err) { this._failRun(runId, hostId, err); }
   }
 
