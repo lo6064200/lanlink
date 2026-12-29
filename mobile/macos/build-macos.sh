@@ -47,9 +47,32 @@ for ARCH in x64 arm64; do
   deladd LSApplicationCategoryType "public.app-category.social-networking"
   deladd NSMicrophoneUsageDescription "LANLink 需要使用麦克风发送语音消息与进行音视频通话。"
   deladd NSCameraUsageDescription "LANLink 需要使用摄像头拍照、扫码与进行视频通话。"
+  deladd NSLocalNetworkUsageDescription "LANLink 需要访问局域网以连接自托管的 LANLink 服务器。"
   cp "$WORK/lanlink.icns" "$APP/Contents/Resources/lanlink.icns"
   npx --yes "@electron/asar@$ASAR_VERSION" pack "$STAGE" "$APP/Contents/Resources/app.asar" >/dev/null
   rm -f "$APP/Contents/Resources/default_app.asar"
+  # Electron checks Info.plist ElectronAsarIntegrity against the SHA-256 of
+  # the ASAR JSON header (not the whole file). Replace the stock entry for
+  # default_app.asar before signing. Electron 45 uses the 16-byte prefix:
+  # uint32(4), headerSize, pickle payload size, JSON length, JSON bytes.
+  ASAR="$APP/Contents/Resources/app.asar"
+  ASAR_HASH="$(node -e 'const fs=require("fs"),c=require("crypto");const b=fs.readFileSync(process.argv[1]);const n=b.readUInt32LE(12);process.stdout.write(c.createHash("sha256").update(b.subarray(16,16+n)).digest("hex"));' "$ASAR")"
+  "$PB" -c "Delete :ElectronAsarIntegrity" "$PLIST" >/dev/null 2>&1 || true
+  "$PB" -c "Add :ElectronAsarIntegrity dict" "$PLIST"
+  "$PB" -c "Add :ElectronAsarIntegrity:Resources/app.asar dict" "$PLIST"
+  "$PB" -c "Add :ElectronAsarIntegrity:Resources/app.asar:algorithm string SHA256" "$PLIST"
+  "$PB" -c "Add :ElectronAsarIntegrity:Resources/app.asar:hash string $ASAR_HASH" "$PLIST"
+  # Give the four nested Electron Helper apps LANLink-specific bundle IDs.
+  for HELPER in "$APP/Contents/Frameworks/"*.app; do
+    HP="$HELPER/Contents/Info.plist"
+    [ -f "$HP" ] || continue
+    BID="$("$PB" -c "Print :CFBundleIdentifier" "$HP")"
+    "$PB" -c "Set :CFBundleIdentifier ${BID/com.github.Electron/com.lanlink.macos}" "$HP"
+    DISPLAY="$("$PB" -c "Print :CFBundleDisplayName" "$HP" 2>/dev/null || true)"
+    [ -n "$DISPLAY" ] && "$PB" -c "Set :CFBundleDisplayName ${DISPLAY//Electron/LANLink}" "$HP"
+    NAME="$("$PB" -c "Print :CFBundleName" "$HP" 2>/dev/null || true)"
+    [ -n "$NAME" ] && "$PB" -c "Set :CFBundleName ${NAME//Electron/LANLink}" "$HP"
+  done
   codesign --force --deep --sign - "$APP"
   codesign --verify --deep --strict --verbose=2 "$APP"
   /usr/bin/codesign --display --verbose=2 "$APP" 2>&1 | grep -E "Identifier=|Signature=" || true

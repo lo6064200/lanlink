@@ -20,6 +20,7 @@
   <array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsArbitraryLoads</key><true/><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>NSLocalNetworkUsageDescription</key><string>LANLink 需要访问局域网以连接自托管的 LANLink 服务器。</string>
   <key>NSCameraUsageDescription</key><string>LANLink 需要使用摄像头进行拍照、扫码与视频通话。</string>
   <key>NSMicrophoneUsageDescription</key><string>LANLink 需要使用麦克风发送语音消息和进行音视频通话。</string>
   <key>NSPhotoLibraryUsageDescription</key><string>LANLink 需要访问相册以发送图片和视频。</string>

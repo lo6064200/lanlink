@@ -1,6 +1,6 @@
 # 邻语 LANLink 功能清单
 
-本文记录截至 **v1.5.0** 在服务端、Web/H5 与 Windows 桌面客户端中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
+本文记录截至 **v1.6.0** 在服务端、Web/H5、Windows/macOS 桌面端与 Android/HarmonyOS/iOS 原生壳中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
 
 ## 1. 账号、个人资料与安全
 
@@ -142,13 +142,20 @@
 - **公网 IPv4 接入（内置 frpc v0.72.1）**：管理员在“公网接入”配置 frps 地址/端口、认证令牌（只写不读）、代理名、TCP 或 HTTP 类型、公网端口/域名后启动。服务端生成 `frpc.toml` 并拉起内置 frpc，记录状态、最近 50 行日志与公网地址；服务重启时自动恢复已启用的配置。`GET /api/public/config` 返回 `frp.enabled/running/publicUrl`，客户端连接页接受任意 http(s) 地址。**frps 需自行部署在公网 IPv4 服务器**，详见 [AGENTS.md](AGENTS.md) 第 4 节。
 - **边界**：公网入口默认明文，无 TLS/登录限流/验证码/WAF；FRP 令牌保存在 `lanlink-data/frp/frpc.toml`；员工任务仍受 DSH 基础安全 patch 约束，`skills` 是文字规范而不是可执行插件，也不继承管理员的服务端插件。自动化覆盖见 `tests/v15.test.mjs` 与 `tests/frp.test.mjs`；真实公网 frps 互通、真实多机与真实 LLM 输出需手工验证。
 
+## 15. 原生移动端与 macOS（v1.6.0）
+
+- **客户端矩阵**：macOS 13+ 的两个 Electron zip（x64 与 arm64；独立连接页 + 主窗口）；Android 8.0+（API 26）APK（WebView 壳，compileSdk 35 / targetSdk 34，versionCode 160 / versionName 1.6.0）；HarmonyOS HAP（ArkUI/ArkWeb，compatible/targetSdk 26.0.0，versionCode 1600000，未签名）；iOS 15.0+ SwiftUI/WKWebView Xcode 工程（只有源码，不是 IPA）。详见 [MOBILE.md](MOBILE.md)。
+- **连接任意 LAN/公网服务器**：原生端先显示连接页，可输入 `http://<LAN IPv4>:3210` 或 `https://<公网 IPv4/域名>`（macOS 可省略协议），保存并探测服务器后加载同一套响应式 H5；失败时可重试或更换服务器。支持 LAN、公网 IPv4、FRP 暴露地址与 HTTPS 反向代理入口。
+- **WebView 桥接**：Android/HarmonyOS 端申请摄像头/麦克风权限、处理文件选择与下载、返回键及运行期通知；iOS 通过 WKUserContentController 把 Web Notification 转成运行时本地通知，外部链接交给系统；macOS 精简壳只保留连接/窗口能力。不是独立原生聊天 UI，也不是微信小程序。
+- **边界**：没有 APNs/FCM/UniPush 离线推送；iOS 工程未在 Mac/Xcode 编译，macOS zip 未在 Mac 上启动，Android/HarmonyOS 只验证到构建和静态版本检查；真机摄像头/麦克风/通知/WebRTC/后台行为未验证。Android 为调试签名、HarmonyOS 未签名、macOS 未开发者签名/公证；移动与 macOS 壳不自动登记 AI 工作主机，不能采集/共享屏幕或接受远程控制。详见 [SECURITY.md](../SECURITY.md) 与 [VERIFICATION.md](VERIFICATION.md)。
+
 ## 尚未包含或已知边界
 
 
 - 注册审核没有邮件/短信验证、邀请码、自动过期或提交限流；待审核申请需管理员人工处理。
 - 电脑员工 Agent 只绑定到一台登记的 Windows 电脑，主机离线不会回退；没有任务重试/断点续跑/派单转移、逐员工 token 预算、员工独立系统账号或真正隔离的执行沙箱。员工 `skills` 是文字规范，不是可执行代码；群聊会把最近聊天记录和成员名单发给模型。
 - 公网 IPv4 接入只内置 frpc 客户端，**不包含 frps 服务器**，不提供 NAT 打洞或 TLS；需自行准备公网 IPv4 服务器和安全组，公网链路仍是明文，建议加 HTTPS 反向代理或 VPN。当前没有登录限流、验证码、IP 白名单或 WAF。
-- 没有 Android / iOS 原生应用或微信小程序包；可直接使用响应式 H5 页面。
+- 原生端只提供 macOS、Android、HarmonyOS 的 WebView/Electron 壳与 iOS 自签名工程，没有微信小程序包、PWA 离线缓存或独立原生聊天界面；iOS 不发布 IPA，需自行用 Xcode 签名构建。
 - 没有第三方移动推送、离线推送网关；离线消息会在重新上线后从历史接口加载。
 - 没有内置 HTTPS/TLS 证书管理界面，也没有端到端加密；请仅在可信局域网使用或自行放在 HTTPS 反向代理后。
 - 通话是 1:1 且无 TURN；不支持群组通话、录屏或电话会议。屏幕共享在 v1.4.0 以服务器中转的远程桌面实现（约 5 fps 截屏、无音频），不是 WebRTC 屏幕共享。

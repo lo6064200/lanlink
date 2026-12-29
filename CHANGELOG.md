@@ -1,5 +1,24 @@
 # 更新日志
 
+## v1.6.0 — 2026-12-29
+
+### 新增：macOS、Android、HarmonyOS 与 iOS 原生客户端
+
+- **四个原生壳**：macOS 提供 Electron 45.8.2 独立连接页和主窗口（x64 / arm64 zip）；Android 提供 Java/AndroidX WebView 壳（minSdk 26、target 34，debug 签名 APK）；HarmonyOS 提供 ArkUI + ArkWeb 壳（compatibleSdk 26.0.0，未签名 HAP）；iOS 提供 SwiftUI + WKWebView 的 Xcode 工程（iOS 15.0，用户配置 Team/Bundle ID 后自签名，不发布 IPA）。
+- **任意 LAN / 公网服务器**：各原生端首先显示连接页，可填写 `http://<局域网 IP>:3210` 或 `https://<公网 IPv4/域名>`（macOS 可省略协议），记住服务器并在启动时探测；探测失败、服务器切换或无法加载时保留重试/改地址入口。手机端复用现有响应式 H5，并桥接摄像头/麦克风权限、文件选择、下载与运行期通知、返回键等 WebView 能力；iOS 在运行时把 Web Notification 桥接到本地通知。不包含 APNs/FCM/UniPush 离线推送。
+- **文档与构建**：新增 [docs/MOBILE.md](docs/MOBILE.md) 支持矩阵、各平台构建/签名/权限和边界；新增 `scripts/build-macos-portable.py` 跨平台生成保留权限与符号链接的 macOS zip；`mobile/` 下提供四个可继续开发的工程；`docs/mobile-ci.yml` 是未启用的 CI 模板，不占用 GitHub Actions。
+- **修复**：补齐 iOS `UIKit` 导入与本地网络用途说明；macOS 关闭窗口后从 Dock 重开时重新打开初始页面；Android/iOS 显示版本号统一为 1.6.0；FRP API 版本断言更新为 1.6.0。
+
+### 安全边界
+
+- iOS 工程未在本机编译或签名；macOS zip 是未做开发者签名/公证的 app；Android APK 使用调试签名；HarmonyOS HAP 未签名。Android/HarmonyOS 只验证了编译与静态版本，macOS zip 只验证了 ASAR/包结构；未在真机/Mac 上验证摄像头、麦克风、通知权限、WebRTC、后台行为或双机连接。
+- 移动端 WebView 壳沿用原 Web 的明文 HTTP/WS 与 localStorage token 模型，没有新增端到端加密、证书固定、设备管理或离线推送；不要从非官方来源安装包或连接不可信服务器。它们不登记 AI 工作主机，也不能充当远程桌面被控端；完整远程桌面采集/控制仍在 Windows 桌面客户端。
+
+### 验证
+
+- `bun run test:all`：47 个测试 / 784 条断言通过，UI 冒烟 23 步、0 console.error；`bun run test:client`、`bun run runtime:verify` 通过（与 v1.5 同一自动化基线，FRP 版本断言已更新）。
+- 重新生成并核对了 v1.6.0 Server/Client exe（`--version` 与 FileVersion 均为 1.6.0）、Android APK（versionCode 160 / versionName 1.6.0）、HarmonyOS HAP（versionCode 1600000 / versionName 1.6.0）及 macOS x64/arm64 zip；哈希、检查范围与限制见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+
 ## v1.5.0 — 2026-12-28
 
 ### 新增：一人公司 Agent 控制台

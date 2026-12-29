@@ -1,6 +1,44 @@
 # 邻语 LANLink 验证记录
 
-## v1.5.0 — 当前版本（2026-12-28）
+## v1.6.0 — 当前版本（2026-12-29）
+
+验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、JDK 21、Android SDK 35 / Build Tools 35、Gradle 8.11.1、hvigor 6.26.8、HarmonyOS SDK 26.0.0.38 Beta。**没有 Mac / Xcode，也没有 Android/HarmonyOS/iOS 真机**。
+
+### 结论（2026-12-29）
+
+- `bun run test:all` 退出码 0：`bun test tests` **47 个测试通过、0 失败、784 条断言**；`bun run test:ui` **23 步冒烟全部通过，0 条 console.error**。`tests/frp.test.mjs` 中版本断言已更新为 1.6.0，服务端/Web/插件/AI/远程桌面/v1.5 的原有覆盖没有回归。UI 仍由 happy-dom + 生产 bundle 执行，不是真实 Chromium/Electron 窗口。
+- `bun run test:client` 两个 Electron 主进程 mock 场景 PASS：首次连接 LAN HTTP 地址会保存服务器并重启，重启后按保存的 LAN 服务器设置安全来源并直接加载。`bun run runtime:verify` 退出 0：真实内置 DSH 0.3.0-rc.4 对本地 mock Messages API 完成回复（15,407 ms），模型 deepseek-flash、thinking 启用且 `effort=max`，`toolNames` 为 `lanlink_server_time`、`web_search`、`web_fetch`，请求含人格与 19,872 字节 PNG 图片块，返回 `MOCK_VISION_OK`；团队时钟工具对有效/无效 IANA 时区分别返回有效时间与中文错误。两次运行日志在 `.tools/test-client-v160.log` 与 `.tools/runtime-verify-v160.log`。仍只用本地 mock，未验证真实在线 LLM。
+- Windows 的 `LANLink-Server.exe` 与 `LANLink-Client.exe` 已重建为 v1.6.0（FileVersion 1.6.0.0 / 1.6.0，`--version` 输出 `LANLink Server 1.6.0`）。Android Gradle `assembleDebug` 成功，aapt 读到 versionCode 160 / versionName 1.6.0；HarmonyOS hvigor 构建成功，HAP 的 module.json 读到 versionCode 1600000 / versionName 1.6.0、min/targetAPIVersion 26、compileSdkVersion 26.0.0.38。macOS 两个 zip 由 `scripts/build-macos-portable.py` 生成并通过结构/ASAR 完整性检查；iOS 只生成源码 zip。产物见下表。
+- **未验证**：iOS 工程没有在 Mac/Xcode 上编译或签名，也没有 IPA；macOS app 没有在真实 Mac 启动；Android APK 和 HarmonyOS HAP 没有安装到真机，未测试系统通知/通知点击、摄像头/麦克风权限、文件选择/下载、WebRTC 音视频通话、后台切换、弱网、旋转或多端同步。真机/真 Mac 的结论必须由用户按 [MOBILE.md](MOBILE.md) 的手工清单补做；当前仅能确认构建与静态元数据，不能承诺 iOS 工程可无改动编译。
+- 签名边界：Windows exe 未签名；macOS zip 未做开发者签名/公证；Android APK 是调试签名；HarmonyOS HAP 未签名；iOS 只有需用户自配 Team/Bundle ID 的 Xcode 源码。`docs/mobile-ci.yml` 只是模板，仓库没有启用 GitHub Actions，本次未运行模板。
+
+### v1.6.0 构建与产物
+
+| 发布文件 | 字节数 | SHA-256 | 说明 |
+| --- | ---: | --- | --- |
+| `release/LANLink-Server.exe` | 322,329,084 | `0df5a375fca664ee8c70147309b4d5c94ebc2f46361f733b49981fdc4fc29318` | Windows x64，FileVersion 1.6.0.0 |
+| `release/LANLink-Client.exe` | 259,142,520 | `bfda7b1713f7292dd54d338dc2ef4f9669789bb53d225013abc5e13f46ffde72` | Windows x64，FileVersion 1.6.0 |
+| `release/LANLink-macOS-1.6.0-x64.zip` | 125,043,329 | `00f21b1169cea546634fbdbc583d5719eb82e5a56cbf55cfa8766c5f9f0a5e7b` | Electron 45.8.2，未签名/未公证，未在 Mac 启动 |
+| `release/LANLink-macOS-1.6.0-arm64.zip` | 120,730,656 | `d0b9e3b2fc9e9f6e5b4946add35e0d62f2205c2e61d31474c63db8d95d8c506f` | Electron 45.8.2，未签名/未公证，未在 Mac 启动 |
+| `release/LANLink-Android-1.6.0.apk` | 1,277,171 | `a83ae3490fbb5856036882777fdd77d2777f4adf83a4590f665292c9af600d26` | WebView 壳，调试签名，versionCode 160 / 1.6.0 |
+| `release/LANLink-HarmonyOS-1.6.0.hap` | 167,181 | `062ba56022a4e75676352913b31b2182ec919aef95e0d9a341cd02b6c6168190` | ArkUI/ArkWeb，未签名，versionCode 1600000 / 1.6.0 |
+| `release/LANLink-iOS-1.6.0-source.zip` | 9,497 | `1e624d5f1046c5dd84078885955c2a79974284f89996b4600dc472234915bf02` | 仅 Xcode 工程 + Swift 源文件/Info.plist，**不是 IPA** |
+| `release/SHA256SUMS.txt` | 641 | `40af407f4f92f427491fe4c8f5fe5b8197e5d89ba85decd26bcfea7d73555add` | 上方 7 个产物的综合校验清单，LF 换行 |
+
+- Android 用 JDK 21、仓库本地 Android SDK 35、Gradle 8.11.1 构建；先前失败是默认用户目录 `debug.keystore.lock` 不可写，把 `ANDROID_USER_HOME` 指到可写本地目录后 `BUILD SUCCESSFUL`。APK 的 minSdk 26、targetSdk 34、compileSdk 35、label LANLink。
+- HarmonyOS 用仓库本地 SDK 26.0.0.38 Beta 与 hvigor 6.26.8 构建；需正确设置 `OHOS_BASE_SDK_HOME` 根目录与 `NODE_PATH`（见 [MOBILE.md](MOBILE.md)），最终生成未签名 HAP。HAP 内容含 module.json、ArkTS 资产与 rawfile 连接页。
+- iOS 源码 zip 包含 `LanLink.xcodeproj/project.pbxproj`、共享 scheme 以及 `ContentView.swift`、`WebViewContainer.swift`、`LanLinkApp.swift`、`Info.plist` 共 6 个条目；只做了 ZIP 清单与 XML/plist 静态检查。Swift 源码未编译，没有签名证书。
+- 构建日志在 `.tools/build-v160.log`、`.tools/android-gradle-build-v160.log`、`.tools/harmony-build-v160.log`；macOS 检查记录在 `.cache/verify_macos_outputs.py`。`.tools/` 是本地工具链缓存，不进入仓库。
+
+### v1.6 新增范围与边界
+
+- 实现四个原生连接壳：macOS 精简 Electron 壳、Android WebView 壳、HarmonyOS ArkWeb 壳与 SwiftUI/WKWebView iOS Xcode 工程；它们先在本地连接页填写任意 LAN/公网 http(s) 服务器地址并探测 `/api/health`，随后加载同一套响应式 Web UI。手机端桥接系统相机/麦克风权限、文件选择、下载（Android）和运行期通知；iOS 桥接 Web Notification 到本地通知、外部链接交系统。
+- 原生壳复用 Web UI 与既有 API/WS，不新增 IM 协议、离线推送、端到端加密或消息同步机制；macOS 精简壳不含 Windows 的 AI 工作主机、远程桌面屏幕采集/输入注入 bridge。手机/macOS 端不自动登记为 AI 工作主机，不能作为远程桌面被控端或执行控制输入。
+- 旧的 v1.5.0 及以下未验证项继续适用：真实 Chromium/Electron 窗口和屏幕采集/输入注入、真实可用的在线 LLM Key、跨公网 frps、真实双机 WebRTC/摄像头/通知等尚未在本机验证。v1.6 只增加构建、元数据和静态检查，未声称真机通过。
+
+---
+
+## v1.5.0 — 历史验证记录（2026-12-28）
 
 验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、happy-dom 21.0.4。
 

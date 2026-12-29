@@ -11,6 +11,8 @@
 | Node.js | 26.13.1（22+ 可构建） | 构建/打包工具；内置 DSH 运行时使用打包进去的 `node.exe`，用户无需另装 |
 | DeepSeek Harness（仅重建内置归档时） | `@deepseek-ai/dsh` 0.3.0-rc.4 及其 sdk-minimal/搜索插件依赖 | **运行时已打进发布包**。只有从源码重建 `runtime/dsh-runtime.tar.gz` 时才需临时安装到开发机 node_modules（不要写成项目依赖或提交 lockfile）；见 [AI.md](AI.md) |
 
+v1.6.0 的 Android、HarmonyOS、iOS、macOS 客户端是 `mobile/` 下的独立工程，不参与 `bun run build`，也不需要为了运行 Windows 服务端/客户端而安装移动 SDK。Android 用 JDK 21 + Android SDK 35 + Gradle 8.11.1；HarmonyOS 用 DevEco/hvigor 与 SDK 26.0.0；iOS 仅在 macOS 的 Xcode 中可编译；macOS zip 可用本机 bash 或 `scripts/build-macos-portable.py` 生成。具体版本、签名与限制见 [MOBILE.md](MOBILE.md)。
+
 ~~~powershell
 git clone https://github.com/你的账号/lanlink.git
 cd lanlink
@@ -131,7 +133,8 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 8. 服务端插件：管理员在“服务端插件”安装团队时钟 / 会议纪要 / 文字润色，成员在“插件”标签只看得到这些已安装插件并可独立启停；上传一个 manifest 合规的提示词技能 `.tgz`，确认成员立即可见、管理员卸载后成员不可见、重装后需成员重新启用、卸载后才能彻底删除。检查普通成员没有任何上传或安装任意包的入口。真实 LLM 下若已配置 Key，可试用团队时钟工具；未执行真实模型调用时应在验证记录明确写“未验证”。
 9. 远程桌面：在两台 Windows 桌面客户端（或同一台机器两个登录用户）打开“远程”，确认彼此设备在线；关闭 / 开启本机共享偏好，选择屏幕，发送请求协助与控制，验证拒绝、仅查看、允许控制、输入、结束、60 秒超时、断线和历史。确认浏览器 / 手机只能看到设备列表；检查只向可信的人授权，共享整块屏幕可能暴露隐私。
 10. v1.5.0：管理后台把注册改为“管理员审核”，提交一条申请确认不会立刻有账号，审核通过后能登录；用桌面客户端登录确认自动登记主机，管理员在“电脑员工 Agent”绑定名称/人格/技能，群里 @ 员工确认只派到该电脑、离线时有提示、两名员工可按 @ 接力且不会超过 8 条；在“公网接入”填 frps 地址/token/remotePort 启动 frpc，并用公网地址从另一网络登录。无真实公网 frps 时只记录未验证。
-11. 在 `docs/VERIFICATION.md` 记录日期、系统、通过的步骤和未通过的项。
+11. v1.6.0：在 Windows 上用源码或构建的客户端分别连接 LAN 的 `http://<ip>:3210` 与 FRP/HTTPS 公网地址；安装 Android APK、HarmonyOS HAP（先自行签名）、macOS zip（先解除 quarantine）与 Xcode 自签名的 iOS app，在原生连接页填地址并确认加载同一 Web UI。核对连接失败提示、重试/更换服务器、手机横竖屏、相机/麦克风权限、文件选择与通知；在真实设备上做 1:1 语音/视频、后台与弱网测试。没有 Mac、Xcode 或相应设备时如实记录未验证，不能把编译成功当成真机验证。
+12. 在 `docs/VERIFICATION.md` 记录日期、系统、通过的步骤和未通过的项。
 
 ## Electron 客户端
 
@@ -144,13 +147,22 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 - **内置 DSH 运行时（v1.2.0）**：`shared/dsh-bundle.mjs` 实现归档查找/校验/解压/尾部追加，`shared/dsh-proc.mjs` 在 `runtime.command` 为空时调用它；服务端缓存 `dataDir/ai/homes/runtime/dsh-<sha12>`，客户端 `userData/ai-host/homes/runtime/`。`--patch` 除禁用 shell/文件/日志上传外，还插入联网搜索/网页读取插件。可手工以 `node node_modules/@deepseek-ai/dsh/lib/bin.js --profile sdk-minimal --patch <patch>` 试验；开发时也可用 `LANLINK_DSH_RUNTIME_DIR` 指向已解压运行时。发布构建必须先生成 runtime 归档；`runtime/build/` 是本地临时目录，不要提交。
 - **远程桌面（v1.4.0）**：`client/remote-input.ps1` 是随客户端打包的 Windows PowerShell 输入辅助脚本；`main.cjs` 通过受信任来源 IPC 启动 / 控制它，使用 `desktopCapturer` / `setDisplayMediaRequestHandler` 只提供屏幕来源；`preload.cjs` 仅暴露受限的 `remoteDesktop` API。渲染进程的 `store.remote` 负责 `/ws/remote`、屏幕采集与 JPEG 帧、逐次授权 UI。修改后需运行 `bun run test:ui` / `test:client` 并重新 `build:client`。真实屏幕采集 / 输入注入 / 双机未由自动化覆盖，发布前按手工流程确认。
 
+## 原生客户端（v1.6.0）
+
+- `mobile/android`：Gradle 工程（AGP 8.9.1、Gradle 8.11.1、applicationId/namespace `com.lanlink.mobile`，Java 源码 `MainActivity.java`，资源与 `assets/connect.html`）；命令 `gradle -p mobile/android --no-daemon --console=plain assembleDebug`，产物 `mobile/android/app/build/outputs/apk/debug/app-debug.apk`。
+- `mobile/harmony`：ArkUI 工程（bundleName `com.lanlink.harmony`，versionCode 1600000，`entry/src/main/ets/`，连接页在 `resources/rawfile/connect.html`），用 DevEco/hvigor 构建；当前发布的是未签名 HAP。
+- `mobile/ios`：`LANLink.xcodeproj` + `LanLink/` 三个 Swift 源文件/Info.plist；只有源码 zip，不含 IPA、证书、Asset Catalog。需在 Mac 的 Xcode 打开、选 Team（个人团队也可）与唯一 Bundle ID 后构建；Swift 工程在当前 Windows 环境未编译。
+- `mobile/macos`：`main.cjs` / `preload.cjs` / `connect.html` / `package.json` 是精简 Electron 连接壳，不含 Windows 专用的 AI 主机与远程桌面 bridge；`build-macos.sh` 走原生 Mac 构建与 ad-hoc 签名路径。发布 zip 实际由 `scripts/build-macos-portable.py --arch both` 生成（重写 plist/ASAR 完整性、不加签名）。
+- 四端都只负责连接页 → 保存 origin → 探测 `/api/health` → 加载同一 Web UI；页面交互与业务仍在 `web/src`。没有新增服务端路由，修改 Web UI 只需重新构建内嵌前端。移动/macOS 壳不会自动登记 AI 工作主机，也没有远程桌面的屏幕采集/输入注入能力。
+- 统一构建/签名/真机检查表与失败恢复见 [MOBILE.md](MOBILE.md)。`docs/mobile-ci.yml` 只是工作流模板，未放入 `.github/workflows`，v1.6.0 发布未运行该 CI。
+
 ## 版本与发布
 
-1. 同步版本号：`package.json` 的 `version` 和 `server/src/app.mjs` 的 `VERSION`（当前 1.5.0）；`scripts/build-server.mjs` 会读取 package.json 并自动生成四段式文件版本，无需手改。文档里的版本/哈希按需更新。
+1. 同步版本号：`package.json` 的 `version` 和 `server/src/app.mjs` 的 `VERSION`（当前 1.6.0）；`scripts/build-server.mjs` 会读取 package.json 并自动生成四段式文件版本，无需手改。原生端还要同步 Android `versionCode/versionName`、HarmonyOS `versionCode/versionName`、iOS/macOS 的 Info.plist 与 `docs/MOBILE.md`。文档里的版本/哈希按需更新。
 2. 运行 `bun run test:all`、`bun run test:client` 与 `bun run runtime:verify`；先确保 `runtime/dsh-runtime.tar.gz` 存在（首次或升级 DSH 时执行 `node scripts/build-dsh-runtime.mjs`）。
-3. `bun run build`，核对 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 的时间与 SHA-256；`bun run build` 会重新生成 `web/dist` 和 `embedded-web.mjs`。确认服务端 exe 尾部有 `LLDSH001` 归档、客户端资源里有 `dsh-runtime.tar.gz`，并重新生成 `release/SHA256SUMS.txt`。
-4. 提交源码（不要提交生成物和 `lanlink-data`），推送 `main` 和 tag（如 `v1.5.0`）。在 Windows 本地运行 `bun run build` 后，用 GitHub CLI 创建 Release 并上传 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 与 `release/SHA256SUMS.txt`，例如：`gh release create v1.5.0 release/LANLink-Server.exe release/LANLink-Client.exe release/SHA256SUMS.txt --title "邻语 LANLink v1.5.0" --notes-file RELEASE_NOTES.md`。仓库当前不依赖 GitHub Actions，发布由维护者在本地完成。
-5. 把实际验证结果写入 [VERIFICATION.md](VERIFICATION.md)，并在 Release Notes 写明未签名、仅 Windows、无移动原生包等边界。
+3. `bun run build`，核对 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 的时间与 SHA-256；`bun run build` 会重新生成 `web/dist` 和 `embedded-web.mjs`。确认服务端 exe 尾部有 `LLDSH001` 归档、客户端资源里有 `dsh-runtime.tar.gz`，并重新生成 `release/SHA256SUMS.txt`。v1.6.0 起还要构建 Android/HarmonyOS，运行 `python scripts/build-macos-portable.py --arch both` 生成两个 macOS zip，并把 `LANLink-iOS-1.6.0-source.zip` 与移动产物一并放进 release/、写入 SHA256SUMS.txt。
+4. 提交源码（不要提交生成物和 `lanlink-data`），推送 `main` 和 tag（如 `v1.6.0`）。在 Windows 本地运行 `bun run build` 并完成移动构建后，用 GitHub CLI 或带认证的 API 创建 Release，上传 `release/LANLink-Server.exe`、`LANLink-Client.exe`、`LANLink-macOS-1.6.0-x64.zip`、`LANLink-macOS-1.6.0-arm64.zip`、`LANLink-Android-1.6.0.apk`、`LANLink-HarmonyOS-1.6.0.hap`、`LANLink-iOS-1.6.0-source.zip` 与 `SHA256SUMS.txt`，例如：`gh release create v1.6.0 release/*.exe release/*.zip release/*.apk release/*.hap release/SHA256SUMS.txt --title "邻语 LANLink v1.6.0" --notes-file RELEASE_NOTES.md`。仓库当前未启用 GitHub Actions，发布由维护者在本地完成；`docs/mobile-ci.yml` 只是可选模板。
+5. 把实际验证结果写入 [VERIFICATION.md](VERIFICATION.md)，并在 Release Notes 写明 Windows/macOS 未签名、Android 调试签名、HarmonyOS 未签名、iOS 只有自签名源码工程而不含 IPA、未做真机/Mac 运行验证等边界。
 
 ## 常见问题
 
@@ -170,6 +182,7 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 - [PLUGINS](PLUGINS.md)：服务端插件市场、管理员生命周期、上传 manifest 契约与信任边界。
 - [REMOTE](REMOTE.md)：远程桌面授权流程、共享设置、协议、输入注入与安全边界。
 - [AGENTS](AGENTS.md)：v1.5.0 注册审核、电脑员工 Agent、群内 @ 协作与公网 FRP 接入。
+- [MOBILE](MOBILE.md)：v1.6.0 macOS、Android、HarmonyOS 与 iOS 原生客户端的连接、构建、签名与验证边界。
 - [FEATURES](FEATURES.md)：功能范围与已知边界。
 - [ARCHITECTURE](ARCHITECTURE.md)：模块、数据表、权限、实时与安全边界。
 - [API](API.md)：HTTP 接口、DTO 与 WebSocket。

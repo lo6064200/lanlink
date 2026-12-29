@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import UserNotifications
+import UIKit
 
 @MainActor
 final class AppModel: ObservableObject {

@@ -124,7 +124,7 @@ public class MainActivity extends Activity {
                 isDesktop: true,
                 platform: 'android',
                 getConnectState: async function () {
-                  var state = parse(bridge.getConnectStateJson(), { savedServer: '', defaultServer: 'http://127.0.0.1:3210', pendingError: '', appVersion: '1.5.0', autoConnect: true });
+                  var state = parse(bridge.getConnectStateJson(), { savedServer: '', defaultServer: 'http://127.0.0.1:3210', pendingError: '', appVersion: '1.6.0', autoConnect: true });
                   window.__lanlinkSkipAutoConnect = !state.autoConnect;
                   return state;
                 },
@@ -188,7 +188,7 @@ public class MainActivity extends Activity {
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-        settings.setUserAgentString(settings.getUserAgentString() + " LANLinkMobile/1.5.0 Android");
+        settings.setUserAgentString(settings.getUserAgentString() + " LANLinkMobile/1.6.0 Android");
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
     }
@@ -659,9 +659,9 @@ public class MainActivity extends Activity {
     private String appVersion() {
         try {
             String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            return version == null ? "1.5.0" : version;
+            return version == null ? "1.6.0" : version;
         } catch (Exception e) {
-            return "1.5.0";
+            return "1.6.0";
         }
     }
 
@@ -693,7 +693,7 @@ public class MainActivity extends Activity {
                 state.put("autoConnect", connectPageAutoConnect);
                 return state.toString();
             } catch (Exception e) {
-                return "{\"savedServer\":\"\",\"defaultServer\":\"http://127.0.0.1:3210\",\"pendingError\":\"\",\"appVersion\":\"1.5.0\",\"autoConnect\":true}";
+                return "{\"savedServer\":\"\",\"defaultServer\":\"http://127.0.0.1:3210\",\"pendingError\":\"\",\"appVersion\":\"1.6.0\",\"autoConnect\":true}";
             }
         }
 

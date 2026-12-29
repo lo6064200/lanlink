@@ -11,18 +11,19 @@
 
 ## 本地开发
 
-要求 Windows x64、Bun 1.5.x、Node.js 22+（本仓库验证 Node 26.13.1）。详见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+Windows x64、Bun 1.5.x、Node.js 22+（本仓库验证 Node 26.13.1）可运行原有测试和 Windows 构建；macOS/Android/HarmonyOS/iOS 原生端的工具链与命令见 [docs/MOBILE.md](docs/MOBILE.md)。详见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 
 ~~~powershell
 bun install
 bun run start          # 构建 Web 并启动源码服务端（默认 3210）
-bun run test:all       # API/WS 13 个测试 + happy-dom UI 冒烟 10 步
+bun run test:all       # API/WS/AI/插件/远程/员工/FRP 测试 + happy-dom UI 冒烟
 bun run test:client    # Electron main 的 Node mock 场景
-bun run build          # 生成 release/LANLink-Server.exe 与 LANLink-Client.exe
+bun run build          # 生成 release/LANLink-Server.exe 与 LANLink-Client.exe（Windows）
 ~~~
 
 - 运行时数据在 `lanlink-data` / 测试临时目录，均已 gitignore；不要提交数据库、上传文件、`.env`、日志或打包输出。
 - 改前端后必须 `bun run web:build` 再跑 `bun run test:ui`；改了 `client/main.cjs` / preload 后跑 `bun run test:client`，并重新 `build:client` 才会进入 exe。
+- 改 `mobile/` 时按 [docs/MOBILE.md](docs/MOBILE.md) 构建；不要在未实际运行 macOS App、Android/HarmonyOS 真机或 Xcode 的情况下声称设备验证通过。
 - UI 样式统一写 `web/src/styles.css`；Vue SFC 不要添加 `<style>`。Vue 使用带编译器的 `vue/dist/vue.esm-bundler.js`，而不是运行时-only 导入。
 - 不要提交 token、真实账号密码、个人隐私截图、公司内部域名或未脱敏日志。
 
