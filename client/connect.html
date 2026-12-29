@@ -111,7 +111,7 @@
         </button>
         <details>
           <summary>没有服务器地址？查看如何找到它</summary>
-          <div class="help-body">在作为服务器的电脑上运行 <code>LANLink-Server.exe</code>。黑色窗口里会显示 <code>局域网访问 http://192.168.x.x:3210</code>，把这一串地址填入上方即可。若无法访问，请确认两台电脑在同一局域网，并在服务器电脑的 Windows 防火墙中放行 TCP 3210 端口。</div>
+          <div class="help-body">在作为服务器的电脑上运行 LANLink 服务端（Windows 为 <code>LANLink-Server.exe</code>，Linux/macOS 为 <code>LANLink-Server-*</code>）。启动窗口会显示 <code>局域网访问 http://192.168.x.x:3210</code>，把这一串地址填入上方即可；公网访问请填 FRP 或公网 IPv4 地址。若无法访问，请确认设备网络互通，并在服务器电脑的防火墙（Windows 防火墙、macOS 防火墙或 Linux ufw/firewalld）中放行 TCP 3210 端口。</div>
         </details>
         <div class="panel-foot"><span>数据仅保存在你选择的服务器</span><span id="version"></span></div>
       </div>

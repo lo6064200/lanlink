@@ -4,9 +4,10 @@
 
 | 版本 | 安全修复 |
 | --- | --- |
-| 1.6.x | 当前公开版本，接收安全报告（macOS/Android/HarmonyOS 原生壳与 iOS 自签名工程，保留 v1.5 服务端） |
-| 1.5.x | 旧版本，仍接收安全报告；建议升级到 1.6.x（注册审核、员工 Agent 与群 @、内置 frpc 公网接入） |
-| 1.4.x | 旧版本，仍接收安全报告；建议升级到 1.6.x（服务器中转远程桌面） |
+| 1.7.x | 当前公开版本，接收安全报告（新增 Linux 完整客户端、Linux/macOS 服务端与 HarmonyOS PC Linux 兼容环境服务端包） |
+| 1.6.x | 旧版本，仍接收安全报告；建议升级到 1.7.x（macOS/Android/HarmonyOS 原生壳与 iOS 自签名工程） |
+| 1.5.x | 旧版本，仍接收安全报告；建议升级到 1.7.x（注册审核、员工 Agent 与群 @、内置 frpc 公网接入） |
+| 1.4.x | 旧版本，仍接收安全报告；建议升级到 1.7.x（服务器中转远程桌面） |
 | 1.3.x | 旧版本，仍接收安全报告；建议升级到 1.5.x（服务端插件市场） |
 | 1.2.x | 旧版本，仍接收安全报告；建议升级到 1.5.x（内置 DSH、图片理解、联网搜索/网页读取、深度思考） |
 | 1.1.x | 旧版本，仍接收安全报告；建议升级到 1.2.x |
@@ -32,7 +33,7 @@ LANLink 的定位是**可信局域网内的小型团队自托管即时通讯**�
 - **token 存储**：登录令牌由 Web 前端存于 localStorage；没有 HttpOnly Cookie、CSRF 机制、MFA、SSO、验证码或登录限流。XSS/恶意浏览器扩展可以读取 token。应用自带输入按 Vue 文本插值渲染，但部署者应避免自行引入未审计的 HTML 注入。
 - **管理员范围**：管理后台能创建/编辑用户、重置密码、封禁、开关注册、设置敏感词与上传大小。最后一名管理员不可被降级/封禁，管理员不可封禁自己。请保护管理员账号并定期检查。
 - **上传与内容**：上传大小默认 50 MB（可在 1–200 MB 调整），敏感词只在发送时做简单字面替换；不是恶意软件扫描、DLP 或内容审查方案。任意文件都可上传为 `file` 类附件，默认作为下载处理；文本/图片/音视频/PDF 可能内联。没有转码服务。
-- **Electron 桌面外壳**：开启 `contextIsolation` / `sandbox`、关闭 `nodeIntegration`，preload 只暴露最小 IPC。发布 exe 未签名，不能证明发布者身份；请从本仓库 GitHub Releases 下载并核对 `SHA256SUMS.txt`/Release Notes 中的哈希。不要将可执行文件放在不受信任的可写目录运行。
+- **Electron 桌面外壳**：开启 `contextIsolation` / `sandbox`、关闭 `nodeIntegration`，preload 只暴露最小 IPC。发布的 Windows exe 未签名，Linux 客户端、macOS 服务端与 Linux 服务端也未签名/公证，不能证明发布者身份；请从本仓库 GitHub Releases 下载并核对 `SHA256SUMS.txt`/Release Notes 中的哈希。不要将可执行文件放在不受信任的可写目录运行。Linux 客户端 tar 的 `chrome-sandbox` 需要保留 setuid 位；`--no-sandbox` 只可作为可信内网的兜底，会降低 Chromium 隔离。
 - **AI 助手（v1.2.0）**：管理员配置 AI 开关、模型、推理强度、DSH 命令与人格，能够读取服务器上的全部 AI 会话；管理员是信任根。公司/个人 API Key 在服务端以 AES-256-GCM 加密，API 只返回尾号，但会自动生成的主密钥 `lanlink-data/ai-master.key` 与数据库同在一个数据目录：能读取整个目录的人可以解密 Key，请像保护数据库一样保护它（或用 `LANLINK_AI_SECRET` 将主密钥分离保存；更换/丢失主密钥后需要重新录入 Key）。
 - **AI 数据流**：服务器内置主机把解密的 API Key 只通过子进程环境变量交给 DSH；选择 **Electron 设备主机** 时，该次解密的 Key 与**当前提问图片的 base64** 会随 `host:run` 经**明文 ws://** 发送给被选中的已登记设备，由该设备在本机调用模型。因此只应把信任的设备登记为 AI 主机；设备被吊销、用户退出其他设备/全部设备、封禁或重置密码时服务端关闭其主机连接（4002）。API Key 仍可能出现在目标设备内存/进程环境中。
 - **DSH 工具与隔离（v1.2.0）**：**DSH 0.3.0-rc.4 与 Node 运行时已随发布包内置**（服务端 exe 尾部归档、客户端 resources 归档），不是外部依赖。生成的 `--patch` 仍禁用 terminal-bash、terminal-pwsh、persistent-bash、persistent-pwsh、tool-fs、会话日志上传与插件包清单上报，只通过插件启用 `web_search` 与 `web_fetch`；仅验证过 `sdk-minimal` profile，sandbox-policy 为 workspace-write，每用户有独立 DSH_HOME 与 workspace。内置 DSH 权限继承服务端/主机用户，**不是操作系统级强隔离**；不要自行开启 shell/文件工具后仍把它当作只读聊天。
@@ -45,6 +46,7 @@ LANLink 的定位是**可信局域网内的小型团队自托管即时通讯**�
 - **员工 Agent 与群聊（v1.5.0）**：绑定主机的员工 Agent 可被管理员加入群，成员 @ 后任务只派给绑定电脑。群最近聊天记录、成员名单、本次提示和图片会随任务发给模型；模型凭据按发起指令的真人账号解析。员工 `skills` 只是进入 system prompt 的文字规范，不是可执行插件，也不继承管理员的服务端插件；仍受 DSH 基础安全 patch 限制。每轮真人发言最多 8 条自动接力，没有 token/费用上限。离线主机不会回退到其他设备，管理员应只绑定受信任且受管的工作站。
 - **FRP 公网接入（v1.5.0）**：服务端内置官方 frpc v0.72.1 客户端，**不包含 frps 服务端**，不提供 NAT 打洞或 TLS。经公网入口的登录 token、消息、文件、截屏、远程桌面输入和 AI Key 仍是明文 HTTP/WS；如直接暴露，任何能访问该端口的人都能尝试登录或注册（取决于注册方式）。管理后台的 FRP 令牌只写不读，但 `lanlink-data/frp/frpc.toml` 含明文令牌，应限制文件访问并保护备份。`publicUrl` 只是显示地址，不会验证可达性。
 - **原生移动端与 macOS（v1.6.0）**：Android/HarmonyOS WebView 壳和 iOS WKWebView 复用同一套响应式 Web UI，macOS 是独立的 Electron 连接页/主窗口；它们仍使用明文 HTTP/WS、localStorage token 与系统 WebView 的证书校验，没有端到端加密、证书固定或新的设备级授权。Android APK 是调试签名，不能作为发布者身份；HarmonyOS HAP 未签名；iOS 由用户用自己的 Team 签名；macOS zip 未做开发者签名/公证，发布包均需核对 SHA-256。连接页接受任意 http(s) 地址（iOS ATS 允许任意加载，局域网可直连明文），只应连接可信服务器；原生壳不新增离线推送，也不登记 AI 工作主机/远程被控端，远程桌面采集与控制仍仅 Windows Electron。
+- **Linux 客户端与 Linux/macOS/HarmonyOS PC 服务端（v1.7.0）**：Linux 客户端是完整 Electron 45.8.2 桌面应用，和 Windows 共享同一 `client/`、明文 HTTP/WS、localStorage/Electron 本地 token 与 AI 主机逻辑；Linux 上的 AI 主机路径未实机验证，远程桌面桥按 `process.platform==="win32"` 禁用，**Linux 不能采集屏幕或注入输入**。Linux 服务端（ELF x64/arm64）与 macOS 服务端（Mach-O x64/arm64）是同一 Bun 服务端代码，含内置 DSH 与按目标平台自编译的 frpc；未在目标系统启动/联网/防火墙/录音/FRP 实测，发布文件未签名/公证，首次执行前必须核对 `SHA256SUMS.txt`。服务端权限继承启动用户，勿用 root 运行或把可写 dataDir 暴露给不受信用户。HarmonyOS PC arm64 包只是 Linux 服务端 + 启动脚本，要求系统提供可执行 ELF 的 Linux 兼容环境；**不是原生 HAP 服务，不适用于无该环境的纯原生 HarmonyOS**；兼容层安全/网络/目录权限由 HarmonyOS 宿主决定，本机未验证。目标 npm 依赖树按平台隔离构建，但不构成对这些依赖的安全审计。
 - **其他**：无群通话、无 TURN/TLS 自动化、无移动推送；未做真实 Chromium 窗口或双机 WebRTC 安全验证。`docs/ARCHITECTURE.md` 与 `docs/VERIFICATION.md` 记录更多边界。
 
 ## 部署者最低加固清单
@@ -67,6 +69,6 @@ LANLink 的定位是**可信局域网内的小型团队自托管即时通讯**�
 
 - 运行时服务端为 Bun 单文件编译产物；Web 前端 Vue 3 等打包在内。Electron 桌面壳使用 Electron 及其 Chromium/Node。
 - 开发依赖版本见 `package.json` 与锁文件 `bun.lock`。依赖漏洞由 GitHub Dependabot/安全公告与人工评估跟踪；发布前可运行 `bun audit`（若所用 Bun 版本支持）或等价工具检查。不要把测试或演示账号部署到真实团队。
-- **DSH 内置运行时**：`@deepseek-ai/dsh@0.3.0-rc.4` 与所需 299 个包的依赖闭包和 Windows x64 `node.exe` 由开发机生成 `runtime/dsh-runtime.tar.gz`，再附加到服务器 exe 尾部或放入客户端 resources；它**不是** npm 锁文件的运行时依赖，但已随发布产物分发，并记录 SHA-256。模型调用会向 DeepSeek（或管理员配置的 base URL）发送提示词、最近历史文本与本次图片；联网工具还会把搜索/网页请求发给相应服务。会话日志上传在 patch 中被显式禁用，但模型请求内容仍会离开本机。
+- **DSH 内置运行时**：`@deepseek-ai/dsh@0.3.0-rc.4` 与依赖闭包和 Node 运行时随发布包分发，**不是** npm 锁文件的运行时依赖，已记录 SHA-256。Windows 运行时（`runtime/dsh-runtime.tar.gz`）299 个包 + Windows x64 `node.exe`，附加到服务端 exe 尾部或放入客户端 resources。v1.7.0 的 Linux x64/arm64、macOS x64/arm64 运行时（`runtime/v17/<target>/dsh-runtime.tar.gz`，manifest 各 293 包 + 目标 Node 26.13.1）使用各目标隔离 npm 依赖树和目标 Node 官方二进制生成，再由 `scripts/build-server.mjs --target=…` 附加到对应 ELF/Mach-O 尾部（Linux 客户端放 `resources/`）。模型调用会向 DeepSeek（或管理员配置的 base URL）发送提示词、最近历史文本与本次图片；联网工具还会把搜索/网页请求发给相应服务。会话日志上传在 patch 中被显式禁用，但模型请求内容仍会离开本机。
 - **AI 设备主机令牌**：登记时返回的主机 token 只在设备上以 JSON 文件（Electron userData/ai-hosts.json）保存；服务端只存 SHA-256 摘要，但设备文件是 bearer credential，请保护用户目录。
-- **frpc 二进制**：v1.5.0 随服务端发布包嵌入官方 frp v0.72.1 Windows x64 客户端（`assets/frp/frpc.exe.gz`，构建时嵌入 exe）；首次启用时解压到数据目录。请核对发布包 SHA-256，不要用来源不明的 frpc 覆盖内置文件（`LANLINK_FRPC_PATH` 可覆盖，但该路径必须是管理员信任的版本）。
+- **frpc 二进制**：随服务端发布包嵌入 frp v0.72.1 客户端，首次启用时解压到数据目录（非 Windows 为 `frp/bin/frpc`，chmod 0755）。Windows 用 `assets/frp/frpc.exe.gz`；v1.7.0 的 Linux amd64/arm64 与 macOS amd64/arm64 客户端（`assets/frp/frpc-v0.72.1-<os>-<arch>.gz`）从官方 Go module 自编译，遵循其 MIT 许可，压缩资产 SHA-256 见 [docs/VERIFICATION.md](docs/VERIFICATION.md)，不等同于官方预编译文件哈希。请核对发布包 SHA-256，不要用来源不明的 frpc 覆盖内置文件（`LANLINK_FRPC_PATH` 可覆盖，但该路径必须是管理员信任的版本）。

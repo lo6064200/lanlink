@@ -1,5 +1,48 @@
 # 邻语 LANLink 验证记录
 
+## v1.7.0 — 当前版本（2026-12-29）
+
+验证目录：`E:\dsh model\lanlink`；构建/测试主机：Windows x64、Bun 1.5.0、Node.js 26.13.1、Go 1.27.5（仅交叉编译 frp）、Electron 45.8.2；Android JDK 21 / SDK 35 / Gradle 8.11.1，HarmonyOS SDK 26.0.0.38 / hvigor 6.26.8。**本机没有 Linux、macOS 或 HarmonyOS PC 运行环境；没有手机真机或 Mac/Xcode。**
+
+### 结论（2026-12-29）
+
+- 新增交付：Linux arm64/x64 完整 Electron 客户端（`scripts/build-linux-portable.py`），Linux x64/arm64 与 macOS x64/arm64 单文件服务端（`scripts/build-server.mjs --target=…`，按目标嵌入对应 Node 26.13.1 + DSH 0.3.0-rc.4 运行时和 frpc），以及 HarmonyOS PC Linux 兼容环境 arm64 服务端包（`scripts/build-harmony-pc-server.py`，内含 Linux arm64 服务端和启动脚本）。Windows Server/Client 也重建为 1.7.0。
+- `bun run test:all` 退出码 0：`bun test tests` **58 个测试通过、0 失败、862 条断言**（9 个文件，约 20.06 秒；新增 `tests/v17.test.mjs` 11 个用例、78 条断言）；`bun run test:ui` **23 步冒烟全部通过，0 条 console.error**。`bun run test:client` 两个 Electron 主进程 mock 场景 PASS；`bun run runtime:verify` 在 Windows 通过，真实内置 DSH 对本地 mock Messages API 返回 `MOCK_VISION_OK`，工具/图片块/`reasoningEffort=max` 等旧断言保持不变。仍没有真实在线 LLM Key 验证。
+- 新平台实际只做了**交叉编译与结构/元数据检查**：ELF 64-bit LSB（x86-64/AArch64）与 Mach-O 64-bit（x86-64/arm64）文件头、内嵌 `LLDSH001` 尾标偏移/长度/SHA-256；Linux/macOS 运行时归档大小、SHA-256、manifest（schema1/version 0.3.0-rc.4/platform/arch/node v26.13.1/packages 293）；Linux 客户端 tar 含 `LANLink`、`chrome-sandbox`（setuid）、`resources/app.asar` 与 Linux 版 `dsh-runtime.tar.gz`，`package.json` 版本为 1.7.0；HarmonyOS PC tar 内 ELF 与 Linux arm64 服务端同 SHA-256。**没有在真实 Linux/macOS 启动任何新 exe、ELF 或 Electron，也没有在 HarmonyOS PC 上运行兼容环境；不能据此声称这些系统运行通过。**
+- 既有 Android、HarmonyOS HAP、macOS zip 与 iOS 源码工程同步更新到 1.7.0：Android Gradle `assembleDebug` 成功，aapt 读到 versionCode 170 / versionName 1.7.0；HarmonyOS hvigor 成功，HAP module.json 读到 versionCode 1700000 / versionName 1.7.0；macOS 两个 zip 重新打包并检查 ASAR/条目；iOS 只更新版本字符串和重新压源码 zip，仍未在 Xcode 编译。
+- Windows 的 `release/LANLink-Server.exe --version` 输出 `LANLink Server 1.7.0`，两个 exe 的 FileVersion 分别为 1.7.0.0 / 1.7.0；`/api/health` 和 `/api/public/config` 的版本经测试断言为 1.7.0。跨平台构建输入：Node 四个官方 tarball 的 SHA-256 对照官方 `SHASUMS256.txt`；Bun 目标运行时来自 npm `@oven/bun-linux-x64` / `-linux-aarch64` / `-darwin-x64` / `-darwin-aarch64` 1.5.0；Electron 两个 Linux zip 对照镜像 `SHASUMS256.txt`。
+
+### v1.7.0 构建与产物（15 个附件含清单）
+
+| 发布文件 | 字节数 | SHA-256 | 说明 |
+| --- | ---: | --- | --- |
+| `LANLink-Server.exe` | 322,330,108 | `1df7f4c725ef1507d43c6dfea4c6bb7171df68b922059b22b5fdef15e5f11e49` | Windows x64，FileVersion 1.7.0.0 |
+| `LANLink-Client.exe` | 259,142,790 | `1a38a05463e93f5fc3665e59bdf5b770abfeb61aaf866706d798473a8bd23d50` | Windows x64，FileVersion 1.7.0 |
+| `LANLink-Server-Linux-x64` | 361,551,690 | `4caa6f6fa910158e11e8221e19b854a7d50c38e1bbe9287bd2086718c68fac29` | ELF x86-64，内嵌 linux-x64 DSH + frpc |
+| `LANLink-Server-Linux-arm64` | 339,153,399 | `0a3af29abcdc6340a271c102fdf158621022c888499913db21e2c819efae0e23` | ELF AArch64，内嵌 linux-arm64 DSH + frpc |
+| `LANLink-Server-macOS-x64` | 316,620,487 | `e1488e6e95c0cb9c9bf540a5334d2ec7f2fa75a49b4629e475d2ecce46ae3fe0` | Mach-O x86-64，未签名/未公证 |
+| `LANLink-Server-macOS-arm64` | 299,944,435 | `3586375b17174ae597fd580a30b6b0670211d809677fd19cb5487be1a3ea26c4` | Mach-O arm64，未签名/未公证 |
+| `LANLink-Server-HarmonyOS-PC-arm64.tar.gz` | 267,001,404 | `9665714a208df5e2444c7f4a162b8ba662e6329e9281c4bcdfd8a11c95d854a1` | tar.gz，arm64 Linux 服务端 + `start-lanlink.sh` + README；仅限宿主提供 Linux 兼容环境的 HarmonyOS PC |
+| `LANLink-Client-Linux-x64.tar.gz` | 313,383,116 | `f1525d35bd8d0d47474701b3c95f55a9807792e91f52e56c343e2b1a3eedde63` | Electron 45.8.2 便携目录，71 条目，含 linux-x64 DSH 与 setuid chrome-sandbox |
+| `LANLink-Client-Linux-arm64.tar.gz` | 309,555,071 | `673ae2ea8a2a8a0e0cbfca3edc5a1bcae2961ad9ce4a3df177a6f5fadce85f7f` | Electron 45.8.2 便携目录，71 条目，含 linux-arm64 DSH |
+| `LANLink-macOS-1.7.0-x64.zip` | 125,043,331 | `0a8fc645952f17f0d2a51ad36e5b73efc68c46c7c34d1a62640f067974b3d7ec` | Electron 45.8.2 连接壳，未在 Mac 启动 |
+| `LANLink-macOS-1.7.0-arm64.zip` | 120,730,658 | `fa1bb490b00a706a088c2457188fa8055f3e85646b7199ff980a65e6636785fe` | Electron 45.8.2 连接壳，未在 Mac 启动 |
+| `LANLink-Android-1.7.0.apk` | 1,277,171 | `f03a80315e70f9277e3912f20653267097cc2c63d0381e9d6cd3f6bc646aee5b` | WebView 壳，调试签名，versionCode 170 / 1.7.0 |
+| `LANLink-HarmonyOS-1.7.0.hap` | 167,181 | `37292c50508635b9accda09a64d5f8e053264017f5d855ecc6be5ca6b2533f61` | ArkUI/ArkWeb，未签名，versionCode 1700000 / 1.7.0 |
+| `LANLink-iOS-1.7.0-source.zip` | 9,497 | `4a4a14a7ea56862031cf85424cd2e838466e1cc767b5b24dd8b60eee00078a9b` | 仅 Xcode 工程 + Swift/Info.plist，**不是 IPA** |
+| `SHA256SUMS.txt` | 1,314 | `7f31a93cb37b120b2d200bcf4edf39f56f22e8589714fa1f6934acfb088c1955` | 上列 14 个产物的 SHA-256，LF 换行、每行两空格 |
+
+### v1.7.0 运行与验证边界
+
+- **Linux 客户端**由 `client/` 完整 Electron 源码打包，并非手机 WebView 壳；`client/main.cjs` 未对 Linux 禁用 AI 工作主机管理入口，但未在 Linux 实际验收；`remoteDesktop.supported` 与 `ensureRemoteInputProc()` 仅对 `win32` 生效，Linux **不能**作为远程桌面控制端或被控端。
+- **HarmonyOS PC arm64 包**不是原生 HAP，也不提供 HarmonyOS 原生 Node 服务。它的前提是 HarmonyOS PC 的 Linux 兼容环境/融合开发引擎能直接执行 ARM64 Linux ELF；兼容层是否可用、网络/防火墙、共享目录权限与自启动取决于华为系统配置，本机未验证。`mobile/harmony` 现有 HAP 仅为手机/平板客户端（无 2in1 声明）。
+- 四个非 Windows DSH 运行时由每目标隔离的 npm 依赖树（293 包）和目标 Node 二进制生成；manifest 中 version 固定为 0.3.0-rc.4、node 为 v26.13.1，测试核对归档大小与 SHA-256。Windows 运行时 150,161,868 B / `04cf6f8bfe9f2606febef4f53a8a76811b428419d179233474ee4ec816d02841`（299 包）；目标平台库如 `node-addon-require-builtin`、`@img/sharp-*`、`@koromix/koffi` 等仅供参考，未运行验证。
+- **FRP 跨平台资产**从官方 frp v0.72.1 Go module 以 Go 1.27.5、`-tags noweb -trimpath -ldflags "-s -w"`、`CGO_ENABLED=0` 交叉编译后 gzip，不是官方预编译二进制，不能宣称与官方 release 资产哈希相同。gzip 资产 SHA-256：linux-amd64 `7e5d941223fbc0a262295c8dfd76e7324c8f25f2a73c90bd3650c3ddb2feefe0`（6,748,323 B）、linux-arm64 `d2ff288e8a828af8f7430d3e07fb1b9d8407a6507fec0f4a0a5468ed34c02ce7`（5,955,481 B）、darwin-amd64 `a978184d81575f646af975ee89c93a717ccef91114f28a23de7e65cc81292258`（6,751,393 B）、darwin-arm64 `4a9ca4e78d02ba19c8a1b52824dd5899ac138293620557667509993f8963837f`（6,085,303 B）。Windows 原 `assets/frp/frpc.exe.gz` 保留为 Windows 官方 0.72.1。非 Windows frpc 只能做元数据/归档检查，**未在目标机运行**，不能声称跨平台 FRP 隧道已实测。
+- 所有新服务端仍以同一源码的 Bun 单文件编译，监听/安全边界不变（明文 HTTP/WS、无 TLS、默认可信网络）；frpc 首次启用解压到 `<dataDir>/frp/bin/frpc` 并设置 0755。发布包未签名；Linux 客户端 tar 中 `chrome-sandbox` 置 4755，经不理解权限的介质复制后需重新解压，可信内网可用 `./LANLink --no-sandbox` 兜底但隔离更弱。安装、命令行、系统依赖与 systemd 示例见 [LINUX.md](LINUX.md)。
+- 旧的 v1.6.0 及以下未验证项继续适用：真实 Chromium/Electron 窗口和屏幕采集/输入注入、真实在线 LLM Key、跨公网 frps、真实双机 WebRTC/摄像头/通知等均未验证。以下保留 v1.6.0 当时的历史记录，其产物已被 v1.7.0 替换，不应再作为下载清单。
+
+---
+
 ## v1.6.0 — 当前版本（2026-12-29）
 
 验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、JDK 21、Android SDK 35 / Build Tools 35、Gradle 8.11.1、hvigor 6.26.8、HarmonyOS SDK 26.0.0.38 Beta。**没有 Mac / Xcode，也没有 Android/HarmonyOS/iOS 真机**。

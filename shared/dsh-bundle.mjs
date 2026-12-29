@@ -5,6 +5,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { nodeExecutableName } from './platform.mjs';
 
 export const BUNDLE_MAGIC = Buffer.from('LLDSH001', 'ascii');
 export const BUNDLE_FOOTER_SIZE = 48;
@@ -133,9 +134,10 @@ async function doEnsureBundledDshRuntime(opts) {
   const directDir = opts.runtimeDir || (opts.env || process.env).LANLINK_DSH_RUNTIME_DIR || '';
   if (directDir) {
     const root = path.resolve(directDir);
-    const command = path.join(root, 'node.exe');
+    const command = path.join(root, nodeExecutableName());
     const entry = path.join(root, DSH_ENTRY_REL);
     if (!existingFile(command) || !existingFile(entry)) throw fail('LANLINK_DSH_RUNTIME_DIR 指向的 DSH 运行时不完整', 'DSH_BUNDLE_INVALID_DIR');
+    if (process.platform !== 'win32') { try { fs.chmodSync(command, 0o755); } catch {} }
     return { command, entry, profile: opts.profile || 'sdk-minimal', version: BUNDLED_DSH_VERSION, root, direct: true };
   }
   const source = locateRuntimeArchive(opts);
@@ -147,8 +149,9 @@ async function doEnsureBundledDshRuntime(opts) {
   const destDir = path.join(cacheDir, 'dsh-' + sha.slice(0, 12));
   const readyFile = path.join(destDir, '.lanlink-ready.json');
   const entry = path.join(destDir, DSH_ENTRY_REL);
-  const nodeExe = path.join(destDir, 'node.exe');
+  const nodeExe = path.join(destDir, nodeExecutableName());
   try { if (JSON.parse(fs.readFileSync(readyFile, 'utf8')).sha256 === sha && existingFile(nodeExe) && existingFile(entry)) {
+    if (process.platform !== 'win32') { try { fs.chmodSync(nodeExe, 0o755); } catch {} }
     return { command: nodeExe, entry, profile: opts.profile || 'sdk-minimal', version: BUNDLED_DSH_VERSION, root: destDir, sha256: sha };
   } } catch {}
   fs.mkdirSync(cacheDir, { recursive: true });
@@ -163,10 +166,13 @@ async function doEnsureBundledDshRuntime(opts) {
       archiveOnDisk = tempArchive;
     }
     extractArchive(archiveOnDisk, tmpDir);
-    const extractedNode = path.join(tmpDir, 'node.exe');
+    const extractedNode = path.join(tmpDir, nodeExecutableName());
     const extractedEntry = path.join(tmpDir, DSH_ENTRY_REL);
-    if (!existingFile(extractedNode) || !existingFile(extractedEntry)) throw fail('内置 DSH 运行时归档缺少 node.exe 或 DSH 入口文件', 'DSH_BUNDLE_INCOMPLETE');
-    fs.writeFileSync(path.join(tmpDir, '.lanlink-ready.json'), JSON.stringify({ schema: 1, sha256: sha, version: BUNDLED_DSH_VERSION, platform: process.platform }), 'utf8');
+    if (!existingFile(extractedNode) || !existingFile(extractedEntry)) throw fail('内置 DSH 运行时归档缺少 ' + nodeExecutableName() + ' 或 DSH 入口文件', 'DSH_BUNDLE_INCOMPLETE');
+    let manifest = null; try { manifest = JSON.parse(fs.readFileSync(path.join(tmpDir, 'manifest.json'), 'utf8')); } catch {}
+    if (!manifest || manifest.platform !== process.platform || manifest.arch !== process.arch) throw fail('内置 DSH 运行时与当前平台不匹配（需要 ' + process.platform + '-' + process.arch + '）', 'DSH_BUNDLE_PLATFORM_MISMATCH');
+    if (process.platform !== 'win32') fs.chmodSync(extractedNode, 0o755);
+    fs.writeFileSync(path.join(tmpDir, '.lanlink-ready.json'), JSON.stringify({ schema: 1, sha256: sha, version: BUNDLED_DSH_VERSION, platform: process.platform, arch: process.arch }), 'utf8');
     try { fs.rmSync(destDir, { recursive: true, force: true }); } catch {}
     fs.renameSync(tmpDir, destDir);
   } catch (err) {

@@ -4,7 +4,7 @@ import path from "node:path";
 import net from "node:net";
 import { spawn } from "node:child_process";
 import { makeTempDir, rmDir, apiClient, login } from "./helpers.mjs";
-import { createLanLinkServer } from "../server/src/app.mjs";
+import { createLanLinkServer, VERSION } from "../server/src/app.mjs";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const frpsPath = path.join(ROOT, ".cache", "frp", "frps.exe");
@@ -181,8 +181,8 @@ describe("FRP public IPv4 access", () => {
 
       const health = await waitHealth("http://127.0.0.1:" + remotePort);
       expect(health.ok).toBe(true);
-      expect(health.version).toBe("1.6.0");
-      expect(app.version).toBe("1.6.0");
+      expect(health.version).toBe(VERSION);
+      expect(app.version).toBe(VERSION);
       let pub = await api.request("/api/public/config");
       expect(pub.data.frp.enabled).toBe(true);
       expect(pub.data.frp.running).toBe(true);
@@ -194,7 +194,7 @@ describe("FRP public IPv4 access", () => {
       if (r.data.status.state !== "running") throw new Error("frpc did not restart: " + JSON.stringify(r.data.status));
       expect(r.data.config.remotePort).toBe(remotePort2);
       const health2 = await waitHealth("http://127.0.0.1:" + remotePort2);
-      expect(health2.version).toBe("1.6.0");
+      expect(health2.version).toBe(VERSION);
       await waitFor(async () => { try { await fetch("http://127.0.0.1:" + remotePort + "/api/health"); return false; } catch { return true; } }, 4000, "old FRP port closed");
 
       r = await api.request("/api/admin/frp/stop", { method: "POST", token: adminToken });

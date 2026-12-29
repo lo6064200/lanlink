@@ -1,5 +1,27 @@
 # 更新日志
 
+## v1.7.0 — 2026-12-29
+
+### 新增：Linux 客户端，Linux/macOS/HarmonyOS PC 服务端
+
+- **Linux 完整桌面客户端**：新增 `release/LANLink-Client-Linux-x64.tar.gz` 与 `LANLink-Client-Linux-arm64.tar.gz`。由同一 `client/` Electron 45.8.2 源码打包，含完整聊天 UI、Linux 版内置 DSH 运行时及 setuid `chrome-sandbox`。与 Windows 共用 AI 主机入口，但**远程桌面仅支持 Windows**，Linux 客户端不提供屏幕采集或被控/控制输入。
+- **Linux 单文件服务端**：`LANLink-Server-Linux-x64` 与 `LANLink-Server-Linux-arm64`（Bun 单文件 ELF），内置目标架构的 Node 26.13.1、DSH 0.3.0-rc.4 与对应 frpc；命令行 `--port/--host/--data-dir/--no-open` 与 Windows 一致。新增 `shared/platform.mjs` 统一目标矩阵、运行时清单路径与产物命名；`scripts/build-dsh-runtime.mjs` 支持指定目标依赖树、Node 和目标清单。
+- **macOS 两个架构的服务端**：`LANLink-Server-macOS-x64` 与 `LANLink-Server-macOS-arm64`（Mach-O），可独立运行同一套 REST API、WebSocket、内嵌 UI、SQLite、AI 与 FRP；原有 macOS 客户端仍是单独 Electron 连接壳工程，两者不是同一个产物。
+- **HarmonyOS PC arm64 服务端包**：`LANLink-Server-HarmonyOS-PC-arm64.tar.gz` 包含 Linux arm64 服务端、`start-lanlink.sh` 和 README。它面向提供 **Linux 兼容环境（Linux 子系统/融合开发引擎）并可执行 ARM64 Linux ELF** 的 HarmonyOS PC，**不是原生 HAP 服务端，也不支持没有 Linux 层的纯原生 HarmonyOS NEXT**。
+- **跨平台 frpc**：`scripts/embed-frp.mjs` 和 `server/src/frp-service.mjs` 按目标平台/架构选择并嵌入 frpc v0.72.1（Linux x64/arm64、macOS x64/arm64 从官方 Go module 自编译，Windows 保持原资产）；非 Windows 首次使用解压为 `frp/bin/frpc` 并 chmod 0755；错误提示和候选路径平台化。
+- **版本与文档**：Server/Client、Android versionCode 170 / 1.7.0、HarmonyOS versionCode 1700000 / 1.7.0、macOS 1.7.0 zip、iOS 源码版本同步为 1.7.0；新增 [docs/LINUX.md](docs/LINUX.md)、`tests/v17.test.mjs`，README 下载表/平台架构/限制与 SECURITY 同步更新。Windows 构建默认仍为 `bun run build`。
+
+### 安全边界
+
+- 非 Windows 产物沿用同一 Bun/Electron 代码与明文 HTTP/WS 信任模型，未新增 TLS、端到端加密或签名。Linux/macOS 服务端未在目标系统运行；Linux 客户端及 macOS 服务端未签名/公证。
+- HarmonyOS PC 包只靠宿主的 Linux ELF 兼容环境运行，不是原生 HarmonyOS 服务；本机没有此类硬件，未验证其可执行性、网络权限、共享目录权限或自启动。
+- Linux 客户端没有远程桌面能力（`client/main.cjs` 门禁为 `win32`）；Linux 上的 AI 工作主机入口来自全平台共用代码，亦未真机验收。
+
+### 验证
+
+- `bun run test:all`：**58 个测试 / 862 条断言**通过（新增 11 个 v17 目标、运行时哈希/大小/清单、服务端文件头与尾标测试），UI 冒烟 23 步、0 console.error；`bun run test:client` 和 Windows `bun run runtime:verify` 通过。
+- 已重建并核对 1.7.0 的 14 个发布产物与 `SHA256SUMS.txt`：Windows exe（1.7.0）、Android APK/HarmonyOS HAP（静态版本字段）、全部 macOS/Linux 客户端与服务端及 HarmonyOS PC 包、iOS 源码 zip。Linux/macOS/HarmonyOS PC 未启动实机验证；完整大小、哈希、结构检查和边界见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+
 ## v1.6.0 — 2026-12-29
 
 ### 新增：macOS、Android、HarmonyOS 与 iOS 原生客户端

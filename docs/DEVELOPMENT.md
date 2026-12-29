@@ -6,12 +6,12 @@
 
 | 工具 | 本仓库验证版本 | 用途 |
 | --- | --- | --- |
-| Windows x64 | Windows 11 / Server 类环境 | 目标运行平台；Electron 与窗口 exe 打包需要 Windows |
+| Windows x64 | Windows 11 / Server 类环境 | 主开发/构建与已回归平台；另交叉构建 Linux/macOS 服务端与 Linux 客户端（未在目标系统实机启动） |
 | Bun | 1.5.0 | 服务端、测试、Web 构建、单文件服务端编译 |
-| Node.js | 26.13.1（22+ 可构建） | 构建/打包工具；内置 DSH 运行时使用打包进去的 `node.exe`，用户无需另装 |
+| Node.js | 26.13.1（22+ 可构建） | 构建/打包工具；Windows DSH 运行时使用归档内的 `node.exe`，Linux/macOS 使用各自目标平台的 `node`，用户无需另装 |
 | DeepSeek Harness（仅重建内置归档时） | `@deepseek-ai/dsh` 0.3.0-rc.4 及其 sdk-minimal/搜索插件依赖 | **运行时已打进发布包**。只有从源码重建 `runtime/dsh-runtime.tar.gz` 时才需临时安装到开发机 node_modules（不要写成项目依赖或提交 lockfile）；见 [AI.md](AI.md) |
 
-v1.6.0 的 Android、HarmonyOS、iOS、macOS 客户端是 `mobile/` 下的独立工程，不参与 `bun run build`，也不需要为了运行 Windows 服务端/客户端而安装移动 SDK。Android 用 JDK 21 + Android SDK 35 + Gradle 8.11.1；HarmonyOS 用 DevEco/hvigor 与 SDK 26.0.0；iOS 仅在 macOS 的 Xcode 中可编译；macOS zip 可用本机 bash 或 `scripts/build-macos-portable.py` 生成。具体版本、签名与限制见 [MOBILE.md](MOBILE.md)。
+v1.7.0 的 Android、HarmonyOS、iOS、macOS 客户端仍是 `mobile/` 下的独立工程，不参与 `bun run build`，也不需要为了运行 Windows 服务端/客户端而安装移动 SDK。Android 用 JDK 21 + Android SDK 35 + Gradle 8.11.1；HarmonyOS 用 DevEco/hvigor 与 SDK 26.0.0；iOS 仅在 macOS 的 Xcode 中可编译；macOS zip 可用本机 bash 或 `scripts/build-macos-portable.py` 生成。Linux 完整 Electron 客户端与 Linux/macOS/HarmonyOS PC 服务端见 [LINUX.md](LINUX.md)；具体移动端版本、签名与限制见 [MOBILE.md](MOBILE.md)。
 
 ~~~powershell
 git clone https://github.com/你的账号/lanlink.git
@@ -38,11 +38,11 @@ bun install
 | `bun run test:all` | test + test:ui |
 | `bun run test:ai-host` | 仅运行设备 AI 主机管理器测试（tests/ai-host.test.mjs） |
 | `bun run test:client` | 用 Node mock 检查 Electron 主进程的安全来源与重启逻辑 |
-| `node scripts/build-dsh-runtime.mjs` | 从开发机 node_modules 的 DSH 闭包生成 `runtime/dsh-runtime.tar.gz` 与清单（约 150 MB） |
+| `node scripts/build-dsh-runtime.mjs` | 默认从开发机 node_modules 的 DSH 闭包生成 Windows `runtime/dsh-runtime.tar.gz` 与清单（约 150 MB）；`--target=<id> --modules=<目标 node_modules> --node=<目标 Node> --node-version=<版本>` 生成 `runtime/v17/<id>/` 目标归档 |
 | `bun run runtime:verify` | 用真实内置 DSH 对本地 mock Messages API 验证图片块、联网工具声明、`reasoningEffort=max` 与回复收集 |
-| `bun run build:server` | 生成 embedded-frp.mjs，编译 `release/LANLink-Server.exe` 并把内置 DSH 归档追加到 exe（需先 web:embed 和 runtime 归档；frpc 由 build-server 自动嵌入） |
+| `bun run build:server` | 默认生成 Windows embedded-frp.mjs，编译 `release/LANLink-Server.exe` 并把内置 DSH 归档追加到 exe（需先 web:embed 和 runtime 归档；frpc 由 build-server 自动嵌入）。`bun scripts/build-server.mjs --target=<id> --bun-runtime=<目标 Bun>` 生成对应 Linux/macOS 服务端 |
 | `bun run build:client` | 用 electron-builder 打包 `release/LANLink-Client.exe`，并把 `runtime/dsh-runtime.tar.gz` 作为 extraResources 放进客户端 |
-| `bun run build` | 依次 web:build、web:embed、build:server、build:client（不重新生成 DSH 归档） |
+| `bun run build` | 依次 web:build、web:embed、build:server、build:client（Windows，不重新生成 DSH 归档）。v1.7.0 跨平台另用 `python scripts/build-linux-portable.py --arch both`、`python scripts/build-harmony-pc-server.py --arch arm64` 与各目标 `build-server.mjs --target=...` |
 
 > `web/dist`、`server/src/embedded-web.mjs`、`server/src/embedded-frp.mjs`、`release` 与 `build-out` 是生成物，已在 `.gitignore` 中排除。源代码仓库不提交 exe；到 GitHub Releases 下载。若要修改 Web 界面，必须重新执行 `web:build` 与 `web:embed` 后再编译服务端 exe，否则 exe 仍提供旧的前端。
 
@@ -52,7 +52,7 @@ bun install
 bun run server/src/index.mjs --port 3210 --data-dir ./lanlink-data --no-open
 ~~~
 
-或最简单地 `bun run start`。首次启动在指定目录创建 `lanlink.db`、`uploads/`，打印管理员 `admin / admin123`。开发时可用 `LANLINK_ADMIN_PASSWORD` 指定首次初始化密码。浏览器打开 `http://127.0.0.1:3210`。
+或最简单地 `bun run start`。首次启动在指定目录创建 `lanlink.db`、`uploads/`，打印管理员 `admin / admin123`。开发时可用 `LANLINK_ADMIN_PASSWORD` 指定首次初始化密码。浏览器打开 `http://127.0.0.1:3210`。Linux/macOS 源码运行与各平台服务端的启动、systemd 示例和防火墙说明见 [LINUX.md](LINUX.md)。
 
 端口被占用时换 `--port 3211`。用于局域网手机测试时监听 `0.0.0.0`（默认），并先用控制台打印的 LAN 地址访问。数据目录可随用随删（临时测试），不要删除正式数据。
 
@@ -83,10 +83,11 @@ bun run server/src/index.mjs --port 3210 --data-dir ./lanlink-data --no-open
 | `server/src/plugins.mjs` | PluginService：服务端插件记录、内置安装、`.tgz` manifest 校验与解包、DSH patch 路径改写、成员启用表、运行上下文与 `plugins:update` 广播 |
 | `server/src/remote-service.mjs` | RemoteService：设备注册/偏好、pending/active 会话状态机、授权与输入校验、JPEG 帧与输入中转、历史/超时/断线清理 |
 | `server/src/frp-service.mjs` | FrpService：frp_config 读写、配置校验、frpc.toml 生成、frpc 启停/状态/日志、内置 frpc 延迟解压 |
-| `server/src/embedded-frp.mjs` | 生成的 frpc gzip 嵌入模块（不要手改），由 scripts/embed-frp.mjs 从 assets/frp/frpc.exe.gz 生成 |
+| `server/src/embedded-frp.mjs` | 生成的 frpc gzip 嵌入模块（不要手改），由 scripts/embed-frp.mjs 按目标从 Windows `frpc.exe.gz` 或 Linux/macOS 的 `frpc-v0.72.1-<goos>-<goarch>.gz` 生成 |
 | `shared/dsh-proc.mjs` | 用真实 Node 启动 DSH CLI、JSON-RPC initialize/session/resume/session/prompt/session/wait、事件解析、超时与工具锁定 patch；v1.3.0 先加载已启用插件的 patch，再加载最终安全 patch，追加可选提示词技能并建立插件 `node_modules` junction |
 | `shared/ai-host.mjs` | Electron 设备 AI 主机：登记信息、连接 `/api/ai/hosts/ws`、串行执行 host:run、上报结果、重连；员工任务只派给绑定的主机 |
 | `tests/v15.test.mjs` / `tests/frp.test.mjs` | v1.5.0 注册审核、员工绑定/群协作/接力，以及 FRP 配置与 frpc.toml/状态测试 |
+| `shared/platform.mjs` / `tests/v17.test.mjs` | v1.7.0 跨平台目标表/产物名/CLI 映射；目标 DSH 归档、Linux/macOS 服务端 ELF/Mach-O 头与 LLDSH001 尾标及哈希检查 |
 | `server/src/embedded-web.mjs` | 生成的嵌入资源表（base64 + size + sha256），不要手改 |
 
 测试时 `createLanLinkServer({ port: 0, hostname: "127.0.0.1", dataDir, webDir, quiet: true })` 返回 `{ server, db, port, dataDir, uploadDir, stop, pluginService, aiService, remoteService, frpService, ... }`，用 `server.stop` 停止。HTTP 响应是 Bun 的 `Response`；路由通过 `add(method, pattern, handler, options)` 注册，处理函数拿到 `{ user, session, body, params, url, req }`。
@@ -101,7 +102,7 @@ bun run server/src/index.mjs --port 3210 --data-dir ./lanlink-data --no-open
 ## 测试
 
 ~~~powershell
-bun run test:all          # bun test tests（47 个测试）+ 23 步 UI 冒烟
+bun run test:all          # bun test tests（58 个测试）+ 23 步 UI 冒烟
 bun run test:ai-host      # 只跑 3 个设备 AI 主机测试
 bun run test:client       # first 与 saved 两个 Electron main mock 场景
 bun run runtime:verify    # 真实内置 DSH + mock Messages API，含团队时钟与会议纪要插件
@@ -114,7 +115,8 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 - `tests/plugins.test.mjs`（v1.3.0，7 个后端用例）：空市场与权限、内置 DSH 工具安装与 `plugins:update`、成员启用是否触发服务器主机约束、卸载清空启用/删除冲突/重装、上传提示词技能与运行上下文、重装与删除归档、归档/manifest/越界路径校验和拒绝原生 DSH bundle、自定义 DSH patch 绝对路径改写与依赖链接、缺失插件文件时启动前报 `DSH_PLUGIN_MISSING`、内置标识删除后仍禁止上传占用。上传夹具用 `Bun.Archive.write` 临时生成 `.tgz`，不依赖网络或真实 LLM；真实内置 DSH 的插件加载、工具注册与执行另由 `runtime:verify` 覆盖。
 - `tests/remote.test.mjs`（v1.4.0，9 个后端用例）：`/api/remote/sessions` 与 `/ws/remote` 需要登录；设备注册、capable、跨用户设备 ID 占用与共享偏好门禁；拒绝 / 取消 / 过期与陈旧响应；仅查看会阻断输入但仍转发主机 JPEG 帧；控制模式转发清洗后的鼠标 / 键 / 文本输入并支持两个控制设备同时查看 / 控制同一主机；断线 / 登出清理会话与历史仅参与者可见。测试只使用 WebSocket 与 JPEG 文件头夹具，不启动真实 Electron 窗口或 Windows 输入注入。
 - `tests/v15.test.mjs`（v1.5.0，4 个后端用例）：管理员切换 closed/approval/open 注册方式、审核通过后登录；管理员绑定主机为员工 Agent 并设置人格/技能，任务只发给绑定主机；管理员把员工加入群后 @ 触发、员工回复按 @ 接力；自动接力 8 条上限与新的真人消息重置。
-- `tests/frp.test.mjs`（v1.5.0，3 个后端用例）：FRP 配置校验、认证令牌只写不读且不回显、`frpc.toml` 生成与状态接口。真实 frps/frpc 公网连通性不在自动化范围内。
+ - `tests/frp.test.mjs`（v1.5.0，3 个后端用例）：FRP 配置校验、认证令牌只写不读且不回显、`frpc.toml` 生成与状态接口。真实 frps/frpc 公网连通性不在自动化范围内。
+- `tests/v17.test.mjs`（v1.7.0，11 个用例，后 8 个仅在构建产物存在时运行）：目标名解析/产物与 frpc 命名；四个目标 DSH 归档的 sha256/大小、Node v26.13.1、DSH 0.3.0-rc.4 与 293 包清单；四个 Linux/macOS 服务端二进制头以及 LLDSH001 尾标偏移/长度/归档哈希。当前 Windows 主机未实际执行 Linux/macOS 产物。
 - `tests/ai-host.test.mjs`：3 个 Electron 端 AiHostManager 测试（凭据不泄漏、WebSocket 协议与串行任务、运行错误脱敏、4002 暂停/恢复、持久化等），用注入的 FakeWebSocket 与 runJob，不需要 Electron 窗口或真实 DSH。
 - `scripts/verify-dsh-runtime.mjs`（v1.3.0）：用真实打包的 DSH 0.3.0-rc.4 安装并启用团队时钟（DSH 工具）与会议纪要（提示词技能），对本地 mock Messages API 检查 `lanlink_server_time` 工具声明、技能已在 system 中，并直接用绑定后的 `@deepseek-ai/dsh-tools` 执行有效/无效 IANA 时区输入；它不连接真实 LLM，也不声称模型会自动决定调用工具。
 - UI 冒烟共 23 步：1–18 覆盖登录 / 改密 / IM / 群聊 / AI / 插件；19–20 用 mock Windows 桌面 bridge 验证远程页设备注册、屏幕来源选择、共享偏好、控制请求 / 同意 / 仅查看降级 / 拒绝、overlay 输入门禁、收起与结束、历史和 capture_failed；21 验证审核注册待审提示、管理员审核队列与通过后登录；22 验证管理员绑定员工 Agent 的名称、人格与技能；23 验证 FRP 配置保存、令牌不回显、公网地址与 frps 指南。仍不启动真实 Electron 窗口或屏幕采集。
@@ -133,42 +135,43 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 8. 服务端插件：管理员在“服务端插件”安装团队时钟 / 会议纪要 / 文字润色，成员在“插件”标签只看得到这些已安装插件并可独立启停；上传一个 manifest 合规的提示词技能 `.tgz`，确认成员立即可见、管理员卸载后成员不可见、重装后需成员重新启用、卸载后才能彻底删除。检查普通成员没有任何上传或安装任意包的入口。真实 LLM 下若已配置 Key，可试用团队时钟工具；未执行真实模型调用时应在验证记录明确写“未验证”。
 9. 远程桌面：在两台 Windows 桌面客户端（或同一台机器两个登录用户）打开“远程”，确认彼此设备在线；关闭 / 开启本机共享偏好，选择屏幕，发送请求协助与控制，验证拒绝、仅查看、允许控制、输入、结束、60 秒超时、断线和历史。确认浏览器 / 手机只能看到设备列表；检查只向可信的人授权，共享整块屏幕可能暴露隐私。
 10. v1.5.0：管理后台把注册改为“管理员审核”，提交一条申请确认不会立刻有账号，审核通过后能登录；用桌面客户端登录确认自动登记主机，管理员在“电脑员工 Agent”绑定名称/人格/技能，群里 @ 员工确认只派到该电脑、离线时有提示、两名员工可按 @ 接力且不会超过 8 条；在“公网接入”填 frps 地址/token/remotePort 启动 frpc，并用公网地址从另一网络登录。无真实公网 frps 时只记录未验证。
-11. v1.6.0：在 Windows 上用源码或构建的客户端分别连接 LAN 的 `http://<ip>:3210` 与 FRP/HTTPS 公网地址；安装 Android APK、HarmonyOS HAP（先自行签名）、macOS zip（先解除 quarantine）与 Xcode 自签名的 iOS app，在原生连接页填地址并确认加载同一 Web UI。核对连接失败提示、重试/更换服务器、手机横竖屏、相机/麦克风权限、文件选择与通知；在真实设备上做 1:1 语音/视频、后台与弱网测试。没有 Mac、Xcode 或相应设备时如实记录未验证，不能把编译成功当成真机验证。
-12. 在 `docs/VERIFICATION.md` 记录日期、系统、通过的步骤和未通过的项。
+ 11. v1.6.0：在 Windows 上用源码或构建的客户端分别连接 LAN 的 `http://<ip>:3210` 与 FRP/HTTPS 公网地址；安装 Android APK、HarmonyOS HAP（先自行签名）、macOS zip（先解除 quarantine）与 Xcode 自签名的 iOS app，在原生连接页填地址并确认加载同一 Web UI。核对连接失败提示、重试/更换服务器、手机横竖屏、相机/麦克风权限、文件选择与通知；在真实设备上做 1:1 语音/视频、后台与弱网测试。没有 Mac、Xcode 或相应设备时如实记录未验证，不能把编译成功当成真机验证。
+ 12. v1.7.0：在有图形桌面的 Linux x64/arm64 解压客户端 tar.gz（保留权限与 chrome-sandbox 4755），运行 `./LANLink` 连接 LAN 与公网服务器并做登录/发消息/AI 主机登记；在 Linux（amd64/arm64）与 macOS（Intel/Apple Silicon）运行对应单文件服务端，核对 `--version`、`/api/health`、数据目录持久化、FRP 隧道和浏览器访问；在 HarmonyOS PC 的 Linux 兼容环境中解压 HarmonyOS PC arm64 包并运行 `start-lanlink.sh`。当前无这些系统/硬件，实际未验证；只在 Windows 上做结构、哈希、Windows 回归与版本检查，不能把它们写成实机通过。
+ 13. 在 `docs/VERIFICATION.md` 记录日期、系统、通过的步骤和未通过的项。
 
 ## Electron 客户端
 
-- `client/main.cjs`：BrowserWindow 创建（1400×900，最小 980×640）、菜单、IPC、权限、服务器地址 JSON；`client/preload.cjs` 用 contextBridge 暴露 `window.lanlinkDesktop`；`client/connect.html` 是首次连接表单（纯 HTML/CSS/JS，无 Node 依赖）。修改这些文件后运行 `bun run build:client`。
+- `client/main.cjs`：BrowserWindow 创建（1400×900，最小 980×640）、菜单、IPC、权限、服务器地址 JSON；`client/preload.cjs` 用 contextBridge 暴露 `window.lanlinkDesktop`；`client/connect.html` 是首次连接表单（纯 HTML/CSS/JS，无 Node 依赖）。修改这些文件后运行 `bun run build:client`（Windows）；Linux 客户端用 `python scripts/build-linux-portable.py --arch both` 重新生成。两平台共用同一主进程/页面与 AI 主机管理器，远程桌面的 capability 仍仅 `win32`。
 - 直接跑源码壳：设置好 Node/Electron 后运行 `node_modules/electron/dist/electron.exe .`（在当前目录）。若终端环境误设了 `ELECTRON_RUN_AS_NODE=1`，先清除它；否则 Electron 会把 `main.cjs` 当 Node 脚本执行。
 - Electron 默认沙箱/上下文隔离开启，不要在前端页面引入 `require`。要调用系统能力，新增最小 IPC 并只在 `preload.cjs` 暴露所需方法。
 - 客户端连接规则：`probeServer` 至少要求 `/api/health` 返回 `ok:true` 且 `name === "LANLink"`；HTTP/HTTPS 都可以，拒绝带用户名密码或非根路径的 URL；保存的是 origin。首次连接非 loopback 的 `http://` 地址会加入 Chromium 安全来源列表并 `app.relaunch` 一次，重启后生效。相关逻辑有 `bun run test:client` 的 Node mock 覆盖。
-- 客户端安装包是 electron-builder 的 portable 目标，构建输出 `build-out`，脚本最后复制到 `release/LANLink-Client.exe`。`extraResources` 会把 `runtime/dsh-runtime.tar.gz` 放到打包后的 `resources/dsh-runtime.tar.gz`（构建脚本会验证文件存在）；服务端 exe 则是用 `appendRuntimeArchive` 追加 `LLDSH001` 尾标。Windows 未签名会有 SmartScreen 提示；公开前按 [SECURITY.md](../SECURITY.md) 说明签名边界。
+- 客户端安装包：Windows 是 electron-builder portable 目标，构建输出 `build-out`，脚本最后复制到 `release/LANLink-Client.exe`，`extraResources` 把 `runtime/dsh-runtime.tar.gz` 放到 `resources/dsh-runtime.tar.gz`（构建脚本会验证）；Linux 由 `scripts/build-linux-portable.py` 以 `client/`+`shared/` 的 app.asar、官方 Electron Linux zip 与 `runtime/v17/linux-<arch>/dsh-runtime.tar.gz` 合成的 tar.gz（内保留 chrome-sandbox setuid 4755、启动器与 .desktop）。Windows 未签名会有 SmartScreen 提示；Linux/macOS 产物也未签名，公开前按 [SECURITY.md](../SECURITY.md) 说明签名边界。
 - **AI 设备主机（v1.1.0）**：`main.cjs` 保持一个 `AiHostManager`，配置写入 userData/ai-hosts.json（token 不返回渲染进程），通过 `lanlink:ai-host-*` IPC 与 preload 暴露的 `window.lanlinkDesktop.aiHost*` 方法操作；`package.json` 的 `build.files` 包含 `shared/**/*`，打包后 `app.asar` 内可见 `shared/ai-host.mjs`、`shared/dsh-proc.mjs`。主机在 Electron 后台运行；v1.5.0 登录后自动登记本机，管理员可把它绑定为员工 Agent（员工任务只会派给绑定的那台电脑）；用户可选择让该设备承担普通 AI 任务；不要把它与会执行命令的 shell 工具混为一谈——我们的 `makeDshPatch` 已显式禁用所有终端/文件工具。
 - **内置 DSH 运行时（v1.2.0）**：`shared/dsh-bundle.mjs` 实现归档查找/校验/解压/尾部追加，`shared/dsh-proc.mjs` 在 `runtime.command` 为空时调用它；服务端缓存 `dataDir/ai/homes/runtime/dsh-<sha12>`，客户端 `userData/ai-host/homes/runtime/`。`--patch` 除禁用 shell/文件/日志上传外，还插入联网搜索/网页读取插件。可手工以 `node node_modules/@deepseek-ai/dsh/lib/bin.js --profile sdk-minimal --patch <patch>` 试验；开发时也可用 `LANLINK_DSH_RUNTIME_DIR` 指向已解压运行时。发布构建必须先生成 runtime 归档；`runtime/build/` 是本地临时目录，不要提交。
-- **远程桌面（v1.4.0）**：`client/remote-input.ps1` 是随客户端打包的 Windows PowerShell 输入辅助脚本；`main.cjs` 通过受信任来源 IPC 启动 / 控制它，使用 `desktopCapturer` / `setDisplayMediaRequestHandler` 只提供屏幕来源；`preload.cjs` 仅暴露受限的 `remoteDesktop` API。渲染进程的 `store.remote` 负责 `/ws/remote`、屏幕采集与 JPEG 帧、逐次授权 UI。修改后需运行 `bun run test:ui` / `test:client` 并重新 `build:client`。真实屏幕采集 / 输入注入 / 双机未由自动化覆盖，发布前按手工流程确认。
+- **远程桌面（v1.4.0）**：`client/remote-input.ps1` 是随客户端打包的 Windows PowerShell 输入辅助脚本；`main.cjs` 通过受信任来源 IPC 启动 / 控制它，使用 `desktopCapturer` / `setDisplayMediaRequestHandler` 只提供屏幕来源；`preload.cjs` 仅暴露受限的 `remoteDesktop` API。渲染进程的 `store.remote` 负责 `/ws/remote`、屏幕采集与 JPEG 帧、逐次授权 UI。修改后需运行 `bun run test:ui` / `test:client` 并重新 `build:client`。真实屏幕采集 / 输入注入 / 双机未由自动化覆盖，发布前按手工流程确认；v1.7.0 的 Linux 客户端不启用该能力，不能作为远程桌面控制端或被控端。
 
-## 原生客户端（v1.6.0）
+## 原生客户端（v1.6.0 引入，v1.7.0 重建）
 
 - `mobile/android`：Gradle 工程（AGP 8.9.1、Gradle 8.11.1、applicationId/namespace `com.lanlink.mobile`，Java 源码 `MainActivity.java`，资源与 `assets/connect.html`）；命令 `gradle -p mobile/android --no-daemon --console=plain assembleDebug`，产物 `mobile/android/app/build/outputs/apk/debug/app-debug.apk`。
-- `mobile/harmony`：ArkUI 工程（bundleName `com.lanlink.harmony`，versionCode 1600000，`entry/src/main/ets/`，连接页在 `resources/rawfile/connect.html`），用 DevEco/hvigor 构建；当前发布的是未签名 HAP。
+- `mobile/harmony`：ArkUI 工程（bundleName `com.lanlink.harmony`，versionCode 1700000、versionName 1.7.0，`entry/src/main/ets/`，连接页在 `resources/rawfile/connect.html`），用 DevEco/hvigor 构建；当前发布的是未签名 HAP。Android v1.7.0 的 versionCode 为 170 / versionName 1.7.0，macOS 与 iOS 工程版本也为 1.7.0。
 - `mobile/ios`：`LANLink.xcodeproj` + `LanLink/` 三个 Swift 源文件/Info.plist；只有源码 zip，不含 IPA、证书、Asset Catalog。需在 Mac 的 Xcode 打开、选 Team（个人团队也可）与唯一 Bundle ID 后构建；Swift 工程在当前 Windows 环境未编译。
 - `mobile/macos`：`main.cjs` / `preload.cjs` / `connect.html` / `package.json` 是精简 Electron 连接壳，不含 Windows 专用的 AI 主机与远程桌面 bridge；`build-macos.sh` 走原生 Mac 构建与 ad-hoc 签名路径。发布 zip 实际由 `scripts/build-macos-portable.py --arch both` 生成（重写 plist/ASAR 完整性、不加签名）。
 - 四端都只负责连接页 → 保存 origin → 探测 `/api/health` → 加载同一 Web UI；页面交互与业务仍在 `web/src`。没有新增服务端路由，修改 Web UI 只需重新构建内嵌前端。移动/macOS 壳不会自动登记 AI 工作主机，也没有远程桌面的屏幕采集/输入注入能力。
-- 统一构建/签名/真机检查表与失败恢复见 [MOBILE.md](MOBILE.md)。`docs/mobile-ci.yml` 只是工作流模板，未放入 `.github/workflows`，v1.6.0 发布未运行该 CI。
+- 统一构建/签名/真机检查表与失败恢复见 [MOBILE.md](MOBILE.md)。`docs/mobile-ci.yml` 只是工作流模板，未放入 `.github/workflows`，v1.6.0/v1.7.0 发布均未运行该 CI。v1.7.0 新增 Linux 完整 Electron 客户端以及 Linux/macOS/HarmonyOS PC 服务端，构建与平台边界见 [LINUX.md](LINUX.md)。
 
 ## 版本与发布
 
-1. 同步版本号：`package.json` 的 `version` 和 `server/src/app.mjs` 的 `VERSION`（当前 1.6.0）；`scripts/build-server.mjs` 会读取 package.json 并自动生成四段式文件版本，无需手改。原生端还要同步 Android `versionCode/versionName`、HarmonyOS `versionCode/versionName`、iOS/macOS 的 Info.plist 与 `docs/MOBILE.md`。文档里的版本/哈希按需更新。
-2. 运行 `bun run test:all`、`bun run test:client` 与 `bun run runtime:verify`；先确保 `runtime/dsh-runtime.tar.gz` 存在（首次或升级 DSH 时执行 `node scripts/build-dsh-runtime.mjs`）。
-3. `bun run build`，核对 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 的时间与 SHA-256；`bun run build` 会重新生成 `web/dist` 和 `embedded-web.mjs`。确认服务端 exe 尾部有 `LLDSH001` 归档、客户端资源里有 `dsh-runtime.tar.gz`，并重新生成 `release/SHA256SUMS.txt`。v1.6.0 起还要构建 Android/HarmonyOS，运行 `python scripts/build-macos-portable.py --arch both` 生成两个 macOS zip，并把 `LANLink-iOS-1.6.0-source.zip` 与移动产物一并放进 release/、写入 SHA256SUMS.txt。
-4. 提交源码（不要提交生成物和 `lanlink-data`），推送 `main` 和 tag（如 `v1.6.0`）。在 Windows 本地运行 `bun run build` 并完成移动构建后，用 GitHub CLI 或带认证的 API 创建 Release，上传 `release/LANLink-Server.exe`、`LANLink-Client.exe`、`LANLink-macOS-1.6.0-x64.zip`、`LANLink-macOS-1.6.0-arm64.zip`、`LANLink-Android-1.6.0.apk`、`LANLink-HarmonyOS-1.6.0.hap`、`LANLink-iOS-1.6.0-source.zip` 与 `SHA256SUMS.txt`，例如：`gh release create v1.6.0 release/*.exe release/*.zip release/*.apk release/*.hap release/SHA256SUMS.txt --title "邻语 LANLink v1.6.0" --notes-file RELEASE_NOTES.md`。仓库当前未启用 GitHub Actions，发布由维护者在本地完成；`docs/mobile-ci.yml` 只是可选模板。
-5. 把实际验证结果写入 [VERIFICATION.md](VERIFICATION.md)，并在 Release Notes 写明 Windows/macOS 未签名、Android 调试签名、HarmonyOS 未签名、iOS 只有自签名源码工程而不含 IPA、未做真机/Mac 运行验证等边界。
+1. 同步版本号：`package.json` 的 `version` 和 `server/src/app.mjs` 的 `VERSION`（当前 1.7.0）；`scripts/build-server.mjs` 会读取 package.json 并自动生成 Windows 四段式文件版本，无需手改。原生端同步 Android `versionCode` 170 / `versionName` 1.7.0、HarmonyOS `versionCode` 1700000 / `versionName` 1.7.0、iOS `MARKETING_VERSION` 1.7.0 与 macOS 工程版本。文档里的版本/哈希按需更新。
+2. 运行 `bun run test:all`、`bun run test:client` 与 `bun run runtime:verify`；先确保 `runtime/dsh-runtime.tar.gz`（Windows）与 `runtime/v17/<id>/dsh-runtime.tar.gz`（四个 Linux/macOS 目标）存在；`tests/v17.test.mjs` 会校验已构建产物。缺失目标依赖时按 [LINUX.md](LINUX.md) 第 6 节重建。
+3. 构建 Windows：`bun run build`，核对 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 的时间与 SHA-256；`bun run build` 会重新生成 `web/dist` 和 `embedded-web.mjs`。确认服务端尾部有 `LLDSH001` 归档、客户端资源有 `dsh-runtime.tar.gz`。构建跨平台：按 [LINUX.md](LINUX.md) 生成四个服务端（`--target` 与 `--bun-runtime`）、两个 Linux 客户端 tar.gz、HarmonyOS PC arm64 包；运行 `python scripts/build-macos-portable.py --arch both` 生成两个 macOS zip，重建 Android/HarmonyOS，并确认 `LANLink-iOS-1.7.0-source.zip`。把 14 个附件写入 `release/SHA256SUMS.txt`（v1.7.0 共 14 行：6 个服务端/兼容包、3 个 Windows/Linux 客户端、2 个 macOS zip、Android APK、HarmonyOS HAP、iOS 源码 zip；按实际 release 文件）。
+4. 提交源码（不要提交生成物、.cache/.tools 或 lanlink-data），推送 `main` 和 tag（如 `v1.7.0`）。用 GitHub CLI 或带认证的 API 创建 Release，上传 `release` 下四个平台服务端与 HarmonyOS PC 包、`LANLink-Client.exe`、两个 Linux 客户端 tar.gz、`LANLink-macOS-1.7.0-{x64,arm64}.zip`、`LANLink-Android-1.7.0.apk`、`LANLink-HarmonyOS-1.7.0.hap`、`LANLink-iOS-1.7.0-source.zip` 与 `SHA256SUMS.txt`，例如：`gh release create v1.7.0 release/*.exe release/LANLink-Server-* release/LANLink-Client-Linux-*.tar.gz release/LANLink-macOS-1.7.0-*.zip release/LANLink-Android-1.7.0.apk release/LANLink-HarmonyOS-1.7.0.hap release/LANLink-iOS-1.7.0-source.zip release/SHA256SUMS.txt --title "邻语 LANLink v1.7.0" --notes-file RELEASE_NOTES.md`。仓库当前未启用 GitHub Actions，发布由维护者在本地完成；`docs/mobile-ci.yml` 只是可选模板。
+5. 把实际验证结果写入 [VERIFICATION.md](VERIFICATION.md)，并在 Release Notes 写明 Windows/macOS/Linux 未签名、Android 调试签名、HarmonyOS 未签名、iOS 只有自签名源码而不含 IPA、Linux/macOS/HarmonyOS PC 未实机启动、HarmonyOS PC 包依赖 Linux 兼容环境而不是原生 HAP 等边界。
 
 ## 常见问题
 
 - **`bun run start` 用的不是刚改的前端**：它先构建前端再启动，确认 `web:build` 成功；`bun run server` 不会构建；已编译 exe 需要重新 `build:server`。
 - **Electron 一启动就退出**：确认未设置 `ELECTRON_RUN_AS_NODE`，并在有桌面会话、可创建窗口的环境中启动；受限 CI 可能因 Chromium 沙箱权限失败。
-- **客户端连接地址后一直停在连接页**：先在服务器机访问 `/api/health`；检查服务端控制台监听的 LAN 地址、Windows 防火墙 TCP 3210、同一网段与端口。客户端自动重启一次是正常行为。
+- **客户端连接地址后一直停在连接页**：先在服务器机访问 `/api/health`；检查服务端控制台监听的 LAN 地址、Windows/macOS/Linux 防火墙 TCP 3210、同一网段与端口。客户端自动重启一次是正常行为。
 - **测试服务器残留**：测试各自用临时目录和随机端口；如进程异常退出，清理 `tmp` 或临时 lanlink-data 后重跑。不要杀掉占用的端口而不检查它是否是你自己的服务。
 - **AI 提示“尚未配置可用的 AI 密钥”或运行时未找到**：先确认管理后台 AI 已启用且公司/个人 Key 已设置，并检查 DSH 命令/入口（`docs/AI.md` 的安装示例）。设备主机离线会等待或失败，重新上线主机、切换为服务器内置主机或减少并发即可。
 - **API Key 改动不生效**：AI 设置通过 `ai:update` WS 或重新拉取 `/api/ai/status` 同步；偏好缺失时按另一类 Key 回退。主密钥 `LANLINK_AI_SECRET` 只在进程启动时读取，更换主密钥后旧密文无法解密，需要重新录入 API Key。
@@ -182,7 +185,8 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 - [PLUGINS](PLUGINS.md)：服务端插件市场、管理员生命周期、上传 manifest 契约与信任边界。
 - [REMOTE](REMOTE.md)：远程桌面授权流程、共享设置、协议、输入注入与安全边界。
 - [AGENTS](AGENTS.md)：v1.5.0 注册审核、电脑员工 Agent、群内 @ 协作与公网 FRP 接入。
-- [MOBILE](MOBILE.md)：v1.6.0 macOS、Android、HarmonyOS 与 iOS 原生客户端的连接、构建、签名与验证边界。
+- [LINUX](LINUX.md)：v1.7.0 Linux 客户端、Linux/macOS/HarmonyOS PC 服务端、frpc/目标 DSH 归档的跨平台构建与平台边界。
+- [MOBILE](MOBILE.md)：macOS、Android、HarmonyOS 与 iOS 轻量原生客户端的连接、构建、签名与验证边界（v1.7.0 已重建）。
 - [FEATURES](FEATURES.md)：功能范围与已知边界。
 - [ARCHITECTURE](ARCHITECTURE.md)：模块、数据表、权限、实时与安全边界。
 - [API](API.md)：HTTP 接口、DTO 与 WebSocket。

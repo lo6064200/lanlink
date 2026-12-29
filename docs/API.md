@@ -1,6 +1,6 @@
 # HTTP 与 WebSocket API
 
-本文件描述邻语 LANLink v1.6.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)，macOS/Android/HarmonyOS/iOS 原生客户端见 [MOBILE.md](MOBILE.md)。v1.6.0 的原生壳复用现有 REST/WS，没有新增 API 版本前缀。
+本文件描述邻语 LANLink v1.7.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)，Linux 客户端与跨平台服务端见 [LINUX.md](LINUX.md)，macOS/Android/HarmonyOS/iOS 原生客户端见 [MOBILE.md](MOBILE.md)。v1.7.0 新增 Linux 客户端与 Linux/macOS/HarmonyOS PC 服务端，沿用同一套 REST/WS，没有新增 API 版本前缀或平台专用协议。
 
 ## 约定
 
@@ -476,6 +476,6 @@ WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会
 
 ## 限制与版本
 
-- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version` 和两个 exe 的文件版本中。当前为 `1.6.0`；API 尚无独立版本前缀。
+- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version`、Windows 两个 exe 的文件版本和各平台服务端的 `--version` 中。当前为 `1.7.0`；API 尚无独立版本前缀。
 - 服务端为单进程本地服务，无外部数据库、无 Redis。所有状态以本机 SQLite 与 uploads 文件为准；通话表是内存态。
 - 文件下载鉴权、无 HTTPS/TLS、无速率限制等已知边界请见 [ARCHITECTURE.md](ARCHITECTURE.md) 与根目录 [README.md](../README.md) 的“安全边界与已知限制”。

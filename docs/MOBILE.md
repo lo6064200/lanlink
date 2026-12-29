@@ -1,17 +1,17 @@
-# 原生客户端：Android、HarmonyOS、iOS（自签名）与 macOS（v1.6.0）
+# 原生客户端：Android、HarmonyOS、iOS（自签名）与 macOS（v1.6.0 引入；v1.7.0 重建）
 
-v1.6.0 在原有 Windows Electron 桌面端和浏览器 H5 之外，增加了四个客户端工程。它们**没有新的服务端协议**：本质上都是连接到现有 LANLink 服务器的壳，登录、消息、文件、AI 等功能均由服务器下发的同一套响应式 Web UI 提供。服务器依旧只需部署原来的 `LANLink-Server.exe`（无变化）；也兼容连接已升级到 1.6.0 的服务器。
+v1.6.0 在原有 Windows Electron 桌面端和浏览器 H5 之外，增加了四个客户端工程；v1.7.0 将四端版本统一重建为 1.7.0，并新增 Linux 完整 Electron 客户端与 Linux/macOS/HarmonyOS PC 服务端（见 [LINUX.md](LINUX.md)）。这四个轻量壳**没有新的服务端协议**：本质上都是连接到现有 LANLink 服务器的壳，登录、消息、文件、AI 等功能均由服务器下发的同一套响应式 Web UI 提供。服务器仍可部署 Windows 的 `LANLink-Server.exe`，v1.7.0 也支持 Linux/macOS 服务端与 HarmonyOS PC 兼容包；客户端兼容连接 1.7.0 服务器。
 
 ## 1. 客户端矩阵
 
 | 平台 | 工程 / 技术 | 最低版本 | 发布产物 | 真实构建状态（本机） |
 | --- | --- | --- | --- | --- |
-| macOS | `mobile/macos`，Electron 45.8.2 + 独立连接页 | macOS 13+ | `LANLink-macOS-1.6.0-x64.zip`、`LANLink-macOS-1.6.0-arm64.zip` | 两架构 zip 已用跨平台打包脚本生成并通过 ASAR/包结构检查；未在 Mac 上启动 |
-| Android | `mobile/android`，Java + AndroidX WebView 1.12.1 | Android 8.0（API 26），target 34 / compile 35 | `LANLink-Android-1.6.0.apk` | Gradle assembleDebug 成功，APK 的 versionCode=160、versionName=1.6.0 |
-| HarmonyOS | `mobile/harmony`，ArkUI + ArkWeb | compatibleSdk 26.0.0 | `LANLink-HarmonyOS-1.6.0.hap` | hvigor assembleHap 成功（未签名）；versionCode=1600000、versionName=1.6.0 |
-| iOS | `mobile/ios`，SwiftUI + WKWebView，Xcode 工程 | iOS 15.0 | `LANLink-iOS-1.6.0-source.zip`（源码工程，不是 IPA） | 未在 Mac/Xcode 上编译或签名；需用户自签名构建 |
+| macOS | `mobile/macos`，Electron 45.8.2 + 独立连接页 | macOS 13+ | `LANLink-macOS-1.7.0-x64.zip`、`LANLink-macOS-1.7.0-arm64.zip` | v1.7.0 两架构 zip 已用跨平台打包脚本重建并通过 ASAR/包结构检查；未在 Mac 上启动 |
+| Android | `mobile/android`，Java + AndroidX WebView 1.12.1 | Android 8.0（API 26），target 34 / compile 35 | `LANLink-Android-1.7.0.apk` | v1.7.0 Gradle assembleDebug 成功，APK 的 versionCode=170、versionName=1.7.0 |
+| HarmonyOS | `mobile/harmony`，ArkUI + ArkWeb | compatibleSdk 26.0.0 | `LANLink-HarmonyOS-1.7.0.hap` | v1.7.0 hvigor assembleHap 成功（未签名）；versionCode=1700000、versionName=1.7.0 |
+| iOS | `mobile/ios`，SwiftUI + WKWebView，Xcode 工程 | iOS 15.0 | `LANLink-iOS-1.7.0-source.zip`（源码工程，不是 IPA） | 未在 Mac/Xcode 上编译或签名；需用户自签名构建 |
 
-Windows x64 的 `LANLink-Server.exe` / `LANLink-Client.exe` 仍由原有构建脚本生成。macOS zip 是未做开发者签名与公证的 app；Android 的 `app-debug.apk` 使用调试签名；HarmonyOS HAP 没有签名配置。发布前或安装前请核对 `SHA256SUMS.txt`。
+Windows x64 的 `LANLink-Server.exe` / `LANLink-Client.exe` 仍由原有构建脚本生成；v1.7.0 另有 Linux/macOS 单文件服务端、Linux 完整客户端与 HarmonyOS PC 兼容包（见 [LINUX.md](LINUX.md)）。macOS zip 是未做开发者签名与公证的 app；Android 的 `app-debug.apk` 使用调试签名；HarmonyOS HAP 没有签名配置。发布前或安装前请核对 `SHA256SUMS.txt`。
 
 ## 2. 连接与使用
 
@@ -35,7 +35,7 @@ Windows x64 的 `LANLink-Server.exe` / `LANLink-Client.exe` 仍由原有构建�
 
 ### 3.2 Android
 
-- 单 Activity `MainActivity` + `WebView`：启用 JS、DOM Storage、数据库；`allowFileAccess=false`、`allowContentAccess=true`；允许混合内容兼容模式；UA 追加 `LANLinkMobile/1.6.0 Android`。
+- 单 Activity `MainActivity` + `WebView`：启用 JS、DOM Storage、数据库；`allowFileAccess=false`、`allowContentAccess=true`；允许混合内容兼容模式；UA 追加 `LANLinkMobile/1.7.0 Android`。
 - 应用清单声明 INTERNET、ACCESS_NETWORK_STATE、POST_NOTIFICATIONS、CAMERA、RECORD_AUDIO、MODIFY_AUDIO_SETTINGS；摄像头和麦克风被标为可选硬件。`usesCleartextTraffic=true` 以支持局域网 HTTP 服务器，正式公网建议 HTTPS。
 - 首次页面加载后，Android 13+ 会请求通知权限。页面脚本的 `Notification` 被壳注入的 Shim 替换，调用原生通知频道 `lanlink_messages`；`window.LanLinkAndroid` 桥接连接页的保存、探测与连接状态。
 - WebChromeClient 收到页面的摄像头/麦克风请求时，先向 Android 运行时申请权限，再决定 `grant` 或 `deny`；文件选择（`onShowFileChooser`）调用系统文件选择器。
@@ -60,7 +60,7 @@ Windows x64 的 `LANLink-Server.exe` / `LANLink-Client.exe` 仍由原有构建�
 ### 3.5 共同边界
 
 - Android/HarmonyOS/iOS/macOS 壳复用 Web UI，所以聊天、文件基础能力与服务器上的 UI 一致，但 WebRTC 通话、麦克风录音、系统通知、相机扫码等要依赖具体系统的 WebView 实现与用户授权。**未做真机通话、录音、屏幕旋转、前后台切换、弱网或推送验证。**
-- 手机与 macOS 客户端**不会自动登记为电脑员工 Agent**。只有 Windows 桌面客户端有 AI 工作主机/远程桌面主机能力；手机和 macOS 仍可登录进群、查看员工状态、用 Web 界面发消息（包括在允许时 @ 员工），但不能被绑定为员工电脑或接受远程屏幕控制。
+- 手机与 macOS 轻量壳**不会自动登记为电脑员工 Agent**。完整 Electron 桌面客户端（Windows 已验证；Linux 共用入口但未实机验证）才有 AI 工作主机能力；远程桌面主机/输入注入仍只支持 Windows。手机和 macOS 仍可登录进群、查看员工状态、用 Web 界面发消息（包括在允许时 @ 员工），但不能被绑定为员工电脑或接受远程屏幕控制。
 - 没有 UniPush / APNs / FCM 离线推送，也没有独立原生聊天 UI 或微信小程序包。
 
 ## 4. 从源码构建
@@ -82,7 +82,7 @@ bash mobile/macos/build-macos.sh
 
 ```powershell
 python scripts/build-macos-portable.py --arch both
-# 可选 --electron-dir <存放 electron-v45.8.2-darwin-*.zip 的目录>，--out <目录>，--version 1.6.0
+# 可选 --electron-dir <存放 electron-v45.8.2-darwin-*.zip 的目录>，--out <目录>，--version 1.7.0
 ```
 
 该脚本需要 Python 3.10+ 与 Pillow（用于生成 `.icns`），从官方 GitHub/Electron release 获取两架构 zip；它不会调用 `codesign`，因此输出是未签名包。生成的 zip 保留 Unix 权限与符号链接，并写入 ASAR 完整性信息。
@@ -97,7 +97,7 @@ xattr -dr com.apple.quarantine /Applications/LANLink.app
 
 ### 4.2 Android：Gradle
 
-需要 JDK 17+（本机用 JDK 21）、Android SDK 35 与 Build Tools 35、Gradle 8.11.1（AGP 8.9.1；仓库不附 Gradle wrapper）。在 `mobile/android/app/build.gradle` 里 `compileSdk 35`、`minSdk 26`、`targetSdk 34`、`versionCode 160`、`versionName 1.6.0`。
+需要 JDK 17+（本机用 JDK 21）、Android SDK 35 与 Build Tools 35、Gradle 8.11.1（AGP 8.9.1；仓库不附 Gradle wrapper）。在 `mobile/android/app/build.gradle` 里 `compileSdk 35`、`minSdk 26`、`targetSdk 34`、`versionCode 170`、`versionName 1.7.0`。
 
 ```powershell
 # 示例：路径按你的 SDK/缓存位置修改
@@ -130,7 +130,7 @@ $env:NODE_PATH = (Resolve-Path '<hvigor 工具目录>/node_modules').Path
 
 ### 4.4 iOS：Xcode 自签名（在 Mac 上）
 
-`LANLink-iOS-1.6.0-source.zip` 只包含 `mobile/ios/LANLink.xcodeproj` 与 Swift 源码/Info.plist，不包含 IPA 或签名证书。步骤：
+`LANLink-iOS-1.7.0-source.zip` 只包含 `mobile/ios/LANLink.xcodeproj` 与 Swift 源码/Info.plist，不包含 IPA 或签名证书。步骤：
 
 1. 在 Mac App Store 安装当前 Xcode，解压源码包；
 2. 打开 `mobile/ios/LANLink.xcodeproj`，选择 `LANLink` target → Signing & Capabilities → 勾选 Automatically manage signing，选择你的 Team（个人 Apple ID 的 Personal Team 也可用于设备自签），并把 `Bundle Identifier` 从 `com.lanlink.mobile` 改成你拥有的唯一值；
@@ -141,15 +141,16 @@ $env:NODE_PATH = (Resolve-Path '<hvigor 工具目录>/node_modules').Path
 
 ## 5. 验证结果与边界
 
-- 自动化：v1.6.0 下 `bun run test:all` = 47 个服务端/WS 测试、784 个断言通过 + 23 步 UI smoke 通过（0 console.error）；`bun run test:client` 仍通过。详见 [VERIFICATION.md](VERIFICATION.md)。
-- 本机重新构建并核验：Windows Server/Client exe（FileVersion 1.6.0）、Android APK（versionCode 160 / versionName 1.6.0）、HarmonyOS HAP（versionCode 1600000 / versionName 1.6.0）和 macOS x64/arm64 zip。macOS zip 检查了 ASAR 与包结构；没有 Mac 启动日志。
+- 自动化：v1.7.0 下 `bun run test:all` = 58 个服务端/WS 测试、862 条断言通过 + 23 步 UI smoke 通过（0 console.error）；`bun run test:client` 仍通过。v1.7.0 另有 11 个 `tests/v17.test.mjs` 用例覆盖目标运行时/服务端结构。详见 [VERIFICATION.md](VERIFICATION.md)。
+- 本机重新构建并核验：Windows Server/Client exe（FileVersion 1.7.0）、Android APK（versionCode 170 / versionName 1.7.0）、HarmonyOS HAP（versionCode 1700000 / versionName 1.7.0）和 macOS x64/arm64 zip（1.7.0）。macOS zip 检查了 ASAR 与包结构；没有 Mac 启动日志；Linux/macOS 服务端和 Linux 客户端仅作结构/哈希/头检查，未实机启动。
 - 未验证：iOS 编译/签名/运行、macOS app 实际启动、Android/HarmonyOS 真机安装与运行、真机摄像头/麦克风授权、通知权限/点击、文件选择、WebRTC 语音视频通话、后台/弱网/多端同步、系统 DownloadManager 和 Harmony 文件下载。我们也不声称 iOS 工程一定能无改动编译。
 - 若要接入公网，先按 [AGENTS.md](AGENTS.md) 配置 FRP；客户端连接地址与端口必须可达。公网 HTTP/WS 为明文，建议再加 HTTPS 反向代理或 VPN。
 
 ## 6. 相关文档
 
 - [README.md](../README.md)：下载清单、功能矩阵与快速启动；
-- [VERIFICATION.md](VERIFICATION.md)：v1.6.0 实际命令、测试结果与哈希；
+- [LINUX.md](LINUX.md)：v1.7.0 Linux 完整客户端、Linux/macOS/HarmonyOS PC 服务端、跨平台构建与限制；
+- [VERIFICATION.md](VERIFICATION.md)：v1.7.0 实际命令、测试结果与哈希；
 - [AGENTS.md](AGENTS.md)：注册审核、员工 Agent、群聊指令与 FRP 公网接入；
 - [REMOTE.md](REMOTE.md)：远程桌面仅支持 Windows Electron 主机；
 - [DEVELOPMENT.md](DEVELOPMENT.md)：本地开发、测试、版本发布。

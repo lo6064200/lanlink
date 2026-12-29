@@ -3,6 +3,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { HttpError, now } from "./util.mjs";
+import { frpBinaryName } from "../../shared/platform.mjs";
 
 export const FRP_VERSION = "0.72.1";
 const PROXY_NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -243,15 +244,16 @@ export class FrpService {
 
   _candidatePaths() {
     const out = [];
+    const binaryName = frpBinaryName(process.platform);
     if (process.env.LANLINK_FRPC_PATH) out.push(path.resolve(process.env.LANLINK_FRPC_PATH));
-    out.push(path.join(this.dir, "bin", "frpc.exe"));
-    out.push(path.join(this.dataDir, "tools", "frpc.exe"));
-    if (process.resourcesPath) out.push(path.join(process.resourcesPath, "frpc.exe"));
-    try { out.push(path.join(path.dirname(process.execPath), "frpc.exe")); } catch {}
+    out.push(path.join(this.dir, "bin", binaryName));
+    out.push(path.join(this.dataDir, "tools", binaryName));
+    if (process.resourcesPath) out.push(path.join(process.resourcesPath, binaryName));
+    try { out.push(path.join(path.dirname(process.execPath), binaryName)); } catch {}
     try {
       const here = path.dirname(fileURLToPath(import.meta.url));
-      out.push(path.resolve(here, "..", "..", "assets", "frp", "frpc.exe"));
-      out.push(path.resolve(here, "..", "..", "..", "assets", "frp", "frpc.exe"));
+      out.push(path.resolve(here, "..", "..", "assets", "frp", binaryName));
+      out.push(path.resolve(here, "..", "..", "..", "assets", "frp", binaryName));
     } catch {}
     try { const w = Bun.which("frpc"); if (w) out.push(w); } catch {}
     return [...new Set(out)];
@@ -265,7 +267,12 @@ export class FrpService {
     try {
       const mod = await import("./embedded-frp.mjs");
       if (mod && mod.frpcGzipBase64) {
-        const p = path.join(this.dir, "bin", "frpc.exe");
+        const currentTarget = process.platform + "-" + process.arch;
+        if (mod.frpTarget && mod.frpTarget !== currentTarget) {
+          this.binaryInfo = { available: false, path: null, source: null, version: FRP_VERSION, error: "内置 frpc 的目标平台 (" + mod.frpTarget + ") 与当前服务器 (" + currentTarget + ") 不匹配，请使用对应平台的 LANLink 服务端。" };
+          return this.binaryInfo;
+        }
+        const p = path.join(this.dir, "bin", frpBinaryName(process.platform));
         fs.mkdirSync(path.dirname(p), { recursive: true });
         if (!fs.existsSync(p) || fs.statSync(p).size === 0) {
           const gz = Buffer.from(mod.frpcGzipBase64, "base64");
@@ -274,11 +281,12 @@ export class FrpService {
           fs.writeFileSync(tmp, raw);
           fs.renameSync(tmp, p);
         }
+        if (process.platform !== "win32") fs.chmodSync(p, 0o755);
         this.binaryInfo = { available: true, path: p, source: "embedded", version: mod.frpVersion || FRP_VERSION };
         return this.binaryInfo;
       }
     } catch {}
-    this.binaryInfo = { available: false, path: null, source: null, version: FRP_VERSION, error: "未找到 frpc 可执行文件。可设置 LANLINK_FRPC_PATH 或从官方 frp 发布包中放置 frpc.exe。" };
+    this.binaryInfo = { available: false, path: null, source: null, version: FRP_VERSION, error: "未找到 frpc 可执行文件。可设置 LANLINK_FRPC_PATH 或在数据目录 tools/ 放置 " + frpBinaryName(process.platform) + "。" };
     return this.binaryInfo;
   }
 

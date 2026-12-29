@@ -122,8 +122,8 @@ async function probeServer(input) {
     } catch {}
     return { ok: true, url, version: data.version || '', siteName: (config && config.siteName) || '邻语 LANLink', mode: config && config.mode || '' };
   } catch (e) {
-    if (e && (e.name === 'AbortError' || e.name === 'TimeoutError')) return { ok: false, error: '连接超时，请确认服务器已启动且与本机处于同一局域网' };
-    return { ok: false, error: '无法连接到服务器，请确认服务端已启动、地址和端口正确，并检查 Windows 防火墙' };
+    if (e && (e.name === 'AbortError' || e.name === 'TimeoutError')) return { ok: false, error: '连接超时，请确认服务器已启动且地址和端口可访问' };
+    return { ok: false, error: '无法连接到服务器，请确认服务端已启动、地址和端口正确，并检查服务器电脑的防火墙' };
   } finally { t.done(); }
 }
 

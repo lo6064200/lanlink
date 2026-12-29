@@ -38,7 +38,8 @@ const args = parseArgs(process.argv.slice(2));
 if (args.version) { console.log("LANLink Server " + VERSION); process.exit(0); }
 if (args.help) {
   console.log("LANLink Server " + VERSION);
-  console.log("用法: LANLink-Server.exe [--port 3210] [--host 0.0.0.0] [--data-dir 目录] [--no-open]");
+  const command = isCompiled() ? path.basename(process.execPath) : "bun server/src/index.mjs";
+  console.log("用法: " + command + " [--port 3210] [--host 0.0.0.0] [--data-dir 目录] [--no-open]");
   console.log("首次启动默认管理员: admin / admin123（可用环境变量 LANLINK_ADMIN_PASSWORD 覆盖）");
   process.exit(0);
 }
@@ -69,7 +70,8 @@ if (!args.quiet) {
   console.log("  数据目录     : " + app.dataDir);
   console.log("  客户端里填写 : " + (nets[0] ? "http://" + nets[0].address + ":" + port : localUrl));
   if (app.bootstrap) console.log("  初始管理员   : admin / " + app.bootstrap.password + "  （首次登录后请修改密码）");
-  console.log("  提示         : 其他电脑若无法访问，请在 Windows 防火墙放行 TCP " + port + " 端口。");
+  const firewallHint = process.platform === "win32" ? "Windows 防火墙" : process.platform === "darwin" ? "macOS 防火墙或路由器" : "Linux 防火墙（如 ufw/firewalld）或路由器";
+  console.log("  提示         : 其他电脑若无法访问，请在 " + firewallHint + " 放行 TCP " + port + " 端口。");
   console.log("  停止服务     : 在此窗口按 Ctrl+C");
   console.log("");
 }

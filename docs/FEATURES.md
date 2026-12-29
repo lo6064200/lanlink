@@ -1,6 +1,6 @@
 # 邻语 LANLink 功能清单
 
-本文记录截至 **v1.6.0** 在服务端、Web/H5、Windows/macOS 桌面端与 Android/HarmonyOS/iOS 原生壳中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
+本文记录截至 **v1.7.0** 在服务端、Web/H5、Windows/Linux 桌面端、轻量 macOS 壳与 Android/HarmonyOS/iOS 原生壳中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
 
 ## 1. 账号、个人资料与安全
 
@@ -144,16 +144,26 @@
 
 ## 15. 原生移动端与 macOS（v1.6.0）
 
+> v1.7.0 已把这四个客户端的版本号与附件更新到 1.7.0；它们仍是同一套轻量连接壳。v1.7.0 新增 Linux 客户端与 Linux/macOS/HarmonyOS PC 服务端见第 16 节。
+- **客户端矩阵**：macOS 13+ 的两个 Electron zip（x64 与 arm64；独立连接页 + 主窗口）；Android 8.0+（API 26）APK（WebView 壳，compileSdk 35 / targetSdk 34，versionCode 170 / versionName 1.7.0）；HarmonyOS HAP（ArkUI/ArkWeb，compatible/targetSdk 26.0.0，versionCode 1700000，未签名）；iOS 15.0+ SwiftUI/WKWebView Xcode 工程（只有源码，不是 IPA）。详见 [MOBILE.md](MOBILE.md)。
 - **客户端矩阵**：macOS 13+ 的两个 Electron zip（x64 与 arm64；独立连接页 + 主窗口）；Android 8.0+（API 26）APK（WebView 壳，compileSdk 35 / targetSdk 34，versionCode 160 / versionName 1.6.0）；HarmonyOS HAP（ArkUI/ArkWeb，compatible/targetSdk 26.0.0，versionCode 1600000，未签名）；iOS 15.0+ SwiftUI/WKWebView Xcode 工程（只有源码，不是 IPA）。详见 [MOBILE.md](MOBILE.md)。
 - **连接任意 LAN/公网服务器**：原生端先显示连接页，可输入 `http://<LAN IPv4>:3210` 或 `https://<公网 IPv4/域名>`（macOS 可省略协议），保存并探测服务器后加载同一套响应式 H5；失败时可重试或更换服务器。支持 LAN、公网 IPv4、FRP 暴露地址与 HTTPS 反向代理入口。
 - **WebView 桥接**：Android/HarmonyOS 端申请摄像头/麦克风权限、处理文件选择与下载、返回键及运行期通知；iOS 通过 WKUserContentController 把 Web Notification 转成运行时本地通知，外部链接交给系统；macOS 精简壳只保留连接/窗口能力。不是独立原生聊天 UI，也不是微信小程序。
 - **边界**：没有 APNs/FCM/UniPush 离线推送；iOS 工程未在 Mac/Xcode 编译，macOS zip 未在 Mac 上启动，Android/HarmonyOS 只验证到构建和静态版本检查；真机摄像头/麦克风/通知/WebRTC/后台行为未验证。Android 为调试签名、HarmonyOS 未签名、macOS 未开发者签名/公证；移动与 macOS 壳不自动登记 AI 工作主机，不能采集/共享屏幕或接受远程控制。详见 [SECURITY.md](../SECURITY.md) 与 [VERIFICATION.md](VERIFICATION.md)。
 
+## 16. Linux 客户端与 Linux / macOS / HarmonyOS PC 服务端（v1.7.0）
+
+- **Linux 客户端**：发布 `LANLink-Client-Linux-x64.tar.gz` 与 `LANLink-Client-Linux-arm64.tar.gz`，包含 Electron 45.8.2 桌面客户端、应用 `app.asar`、带执行位的 Linux 启动器、`.desktop` 入口与对应架构内置 DSH 运行时。解压运行 `./LANLink`，连接 LAN 或公网地址；复用全部 Web IM 界面与 Linux 下的 AI 工作主机入口。仍以 glibc 用户态为目标；远程桌面只支持 Windows，Linux 上的实际启动/AI 主机路径未实机验证。详见 [LINUX.md](LINUX.md)。
+- **跨平台单文件服务端**：新增 `LANLink-Server-Linux-x64`、`LANLink-Server-Linux-arm64`、`LANLink-Server-macOS-x64`、`LANLink-Server-macOS-arm64`，各为对应目标 Bun 编译产物，HTTP/WS、SQLite、Web UI、目标架构的 Node 26.13.1 DSH 运行时与目标平台 `frpc` 均随包；默认监听 `0.0.0.0:3210`，`--version`/健康接口为 1.7.0。未在真实 Linux/macOS 主机启动，也未实机验证 frps 隧道。
+- **HarmonyOS PC arm64 服务端包**：`LANLink-Server-HarmonyOS-PC-arm64.tar.gz` 含 Linux arm64 服务端、`start-lanlink.sh` 与说明，面向可执行 ARM64 Linux ELF 的 HarmonyOS PC **Linux 兼容环境（Linux 子系统 / 融合开发引擎）**；它不是原生 HarmonyOS HAP 服务端，纯原生沙箱仍不能当作 Node 主机。没有 HarmonyOS PC 硬件验证；`mobile/harmony` HAP 仍是手机/平板 WebView 客户端。
+- **构建与验证支持**：`shared/platform.mjs` 统一 Windows/Linux/macOS 目标名、产物名与目标 frpc 名；`scripts/build-dsh-runtime.mjs`、`build-server.mjs`、`embed-frp.mjs` 支持 `--target` 与目标运行时/DSH 归档；`scripts/build-linux-portable.py` 生成 Linux 客户端，`scripts/build-harmony-pc-server.py` 生成 HarmonyOS PC 包；`server/src/frp-service.mjs` 按平台寻找并解压 `frpc`/`frpc.exe`。自动化 `tests/v17.test.mjs` 检查目标映射、归档哈希与 ELF/Mach-O 头/内嵌尾标，见 [VERIFICATION.md](VERIFICATION.md)。
+- **边界**：新产物为未签名构建，macOS 可能被 Gatekeeper 拦截，Linux 需保留 `chrome-sandbox` 的 setuid 位；没有 musl/Alpine、.deb/.rpm/dmg 安装器，也没有原生 HarmonyOS PC HAP 服务端。macOS 的 GUI 连接壳仍是 `mobile/macos` 轻量版而非 Linux/Windows 完整 Electron 主程序；Linux 客户端是完整 Electron 程序但不提供远程桌面。
+
 ## 尚未包含或已知边界
 
 
 - 注册审核没有邮件/短信验证、邀请码、自动过期或提交限流；待审核申请需管理员人工处理。
-- 电脑员工 Agent 只绑定到一台登记的 Windows 电脑，主机离线不会回退；没有任务重试/断点续跑/派单转移、逐员工 token 预算、员工独立系统账号或真正隔离的执行沙箱。员工 `skills` 是文字规范，不是可执行代码；群聊会把最近聊天记录和成员名单发给模型。
+- 电脑员工 Agent 只绑定到一台登记的桌面电脑（已实测绑定与路由的是 Windows；Linux 客户端共用同一 AI 主机路径但未实机验证），主机离线不会回退；没有任务重试/断点续跑/派单转移、逐员工 token 预算、员工独立系统账号或真正隔离的执行沙箱。员工 `skills` 是文字规范，不是可执行代码；群聊会把最近聊天记录和成员名单发给模型。
 - 公网 IPv4 接入只内置 frpc 客户端，**不包含 frps 服务器**，不提供 NAT 打洞或 TLS；需自行准备公网 IPv4 服务器和安全组，公网链路仍是明文，建议加 HTTPS 反向代理或 VPN。当前没有登录限流、验证码、IP 白名单或 WAF。
 - 原生端只提供 macOS、Android、HarmonyOS 的 WebView/Electron 壳与 iOS 自签名工程，没有微信小程序包、PWA 离线缓存或独立原生聊天界面；iOS 不发布 IPA，需自行用 Xcode 签名构建。
 - 没有第三方移动推送、离线推送网关；离线消息会在重新上线后从历史接口加载。

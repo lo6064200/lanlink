@@ -1,6 +1,6 @@
 # 架构设计
 
-邻语 LANLink 的目标是在可信局域网中**零外部依赖**地运行即时通讯：一台机器上的单个 Bun 进程同时提供 API、WebSocket、SQLite 持久化和内嵌的 Vue 3 Web 界面；Windows 用户可以用完整 Electron 桌面客户端连接，v1.6.0 还提供 macOS、Android、HarmonyOS 与 iOS 原生连接壳，复用同一 Web UI。
+邻语 LANLink 的目标是在可信局域网中**零外部依赖**地运行即时通讯：一台机器上的单个 Bun 进程同时提供 API、WebSocket、SQLite 持久化和内嵌的 Vue 3 Web 界面；Windows 与 Linux 用户可以用完整 Electron 桌面客户端连接，v1.6.0 起还提供 macOS、Android、HarmonyOS 与 iOS 轻量连接壳，复用同一 Web UI；v1.7.0 增加 Linux/macOS/HarmonyOS PC 服务端部署。
 
 ## 总览
 
@@ -32,7 +32,8 @@
 - **远程桌面（v1.4.0）**：已登录的 Windows Electron 客户端在独立 `/ws/remote` 注册设备并设置共享偏好；请求方向同事设备或自己的其他设备发 `assist` / `control` 请求，目标逐次同意后才建立会话。服务器 `RemoteService` 校验授权并中转约 5 fps JPEG 截屏与清洗后的鼠标键盘输入；不直连目标、无音频。详见 [REMOTE.md](REMOTE.md)。
 - **一人公司 Agent 控制台（v1.5.0）**：管理员可把注册改为关闭 / 审核 / 开放三档；桌面客户端登录后自动登记为 AI 工作主机，管理员可将某台电脑绑定为带名称、岗位人格与技能文字的员工 Agent。群里 @ 员工后任务只派给其绑定电脑，员工之间可按 @ 继续接力（每轮最多 8 条）；服务端 `FrpService` 管理 frpc 配置并启动随 exe 分发的 frpc，把 3210 服务经公网 IPv4 的 frps 暴露，客户端填公网地址即可连接。详见 [AGENTS.md](AGENTS.md)。
 - **原生移动端与 macOS（v1.6.0）**：`mobile/android`（Java/AndroidX WebView）、`mobile/harmony`（ArkUI/ArkWeb）、`mobile/ios`（SwiftUI/WKWebView）与 `mobile/macos`（Electron 45.8.2 精简连接壳）先在本地连接页填写任意 LAN/公网 http(s) 地址，探测成功后加载同一份响应式 Web UI；没有新增 IM 协议或离线推送，不自动登记 AI 工作主机，也没有 Windows 的远程桌面采集/输入桥。详见 [MOBILE.md](MOBILE.md)。
-- 部署形态为一个 Windows x64 可执行文件服务端 LANLink-Server.exe，前端资源已内嵌；桌面端覆盖 Windows x64（完整功能）与 macOS x64/arm64（连接与 Web IM），移动端为 Android APK、HarmonyOS HAP 与 iOS 自签名 Xcode 工程。
+- **Linux 客户端与跨平台服务端（v1.7.0）**：`shared/platform.mjs` 统一 `win32-x64`、`linux-x64`、`linux-arm64`、`darwin-x64`、`darwin-arm64` 五个构建目标。Linux 客户端以同一 `client/` Electron 主进程、preload 与 `app.asar` 打包，随包带目标架构的 DSH 运行时（共用 AI 工作主机入口，但远程桌面 capability 仍只对 `win32` 开启）。Linux/macOS 服务端是对应目标 Bun `--compile` 单文件，分别带目标架构 Node 26.13.1 DSH 运行时和按平台嵌入的 frpc；HarmonyOS PC arm64 包在 Linux arm64 服务端外加启动脚本，仅面向能执行 Linux ELF 的兼容环境，不是原生 HAP。详见 [LINUX.md](LINUX.md)。
+- 部署形态：Windows x64 的 `LANLink-Server.exe`（原形态）及 v1.7.0 的 Linux x64/arm64、macOS x64/arm64 单文件服务端和 HarmonyOS PC arm64 兼容包，前端资源均内嵌；桌面端覆盖 Windows x64、Linux x64/arm64（完整 Electron，远程桌面仅 Windows）与 macOS x64/arm64（轻量连接壳），移动端为 Android APK、HarmonyOS HAP 与 iOS 自签名 Xcode 工程。
 
 ## 服务端组件
 
@@ -51,7 +52,7 @@
 | shared/dsh-proc.mjs | DSH CLI 的 Node 子进程适配：JSON-RPC 初始化、session/prompt、session/wait、事件收集、超时、退出；生成锁定工具的 patch |
 | shared/ai-host.mjs | Electron 主进程的设备 AI 主机管理器：登记凭据、WebSocket 连接/重连、串行执行 host:run、状态上报 |
 | server/src/embedded-web.mjs | 由 scripts/embed-web.mjs 从 web/dist 生成，不提交到 Git |
-| server/src/embedded-frp.mjs | 由 scripts/embed-frp.mjs 从 assets/frp/frpc.exe.gz 生成，不提交到 Git；运行时解压到 dataDir/frp/bin/frpc.exe |
+| server/src/embedded-frp.mjs | 由 scripts/embed-frp.mjs 按 `--target` 从 assets/frp 的对应 frpc gzip（Windows 为 frpc.exe.gz，非 Windows 为 frpc-v0.72.1-<goos>-<goarch>.gz）生成，不提交到 Git；运行时解压到 dataDir/frp/bin/frpc(.exe) |
 
 createLanLinkServer 返回 { server, db, port, hostname, dataDir, uploadDir, bootstrap, stop, version, pluginService, aiService, remoteService, frpService }；测试使用 port: 0 让系统分配空闲端口。编译产物由 scripts/build-server.mjs 调用 Bun 的 --compile 生成。
 
@@ -149,7 +150,7 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 - **群内触发**：真人发文本/图片并 @ 员工（mentions 或 `@名称`/`@username`），或 @全体Agent，才为每个被选中的启用员工写 ai_runs 并排队；同一会话同一员工已有 queued/running 时跳过。员工回复以普通文本消息发出，其中的 @ 可触发下一位员工。每个真人发言开启的自动协作轮最多 8 条（已自动回复 + 当前排队/运行）；新真人消息重置预算。没有按 token/费用限额。
 - **上下文**：群任务为每个 (conversation, agent) 写 `ai_agent_sessions`，但每次新开 DSH 会话；`_groupContext` 将群规则、成员名单和最近共享聊天记录拼入 prompt，并指示员工在转交时 @ 对方。私聊继续沿用 v1.2.0 的 `ai_sessions` 与 resume。
 - **注册审核**：注册模式来自 `registration_mode`（默认 closed）；approval 时 `POST /api/auth/register` 只写 `registration_requests`（存 scrypt 哈希），返回 pending，不创建用户或 token；管理员在 `/api/admin/registration-requests` 通过/拒绝，通过时才建 users 行。旧的布尔 allowRegistration 仍由设置接口兼容映射。
-- **公网接入**：`FrpService` 把配置写入 `<dataDir>/frp/frpc.toml` 并拉起 frpc（默认 `127.0.0.1:3210` 到 frps 的 TCP 远端端口，或 HTTP 子域/自定义域名）；状态与最近 50 行日志保存在内存中。官方 frp v0.72.1 的 frpc.exe 以 gzip 嵌在服务端源码，首次需要时解压到 `dataDir/frp/bin/frpc.exe`；frps 不在本包内。`GET /api/public/config` 只暴露 `frp: { enabled, running, publicUrl }`，登录页不自动显示，由管理员告知成员。
+- **公网接入**：`FrpService` 把配置写入 `<dataDir>/frp/frpc.toml` 并拉起 frpc（默认 `127.0.0.1:3210` 到 frps 的 TCP 远端端口，或 HTTP 子域/自定义域名）；状态与最近 50 行日志保存在内存中。frp v0.72.1 的 frpc 以对应平台的 gzip 嵌在服务端源码（Windows 为 frpc.exe，Linux/macOS 为 frpc 并按需 chmod），首次需要时解压到 `dataDir/frp/bin/frpc(.exe)`；frps 不在本包内。`GET /api/public/config` 只暴露 `frp: { enabled, running, publicUrl }`，登录页不自动显示，由管理员告知成员。
 
 ## WebSocket 与实时状态
 
@@ -191,17 +192,25 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 - client/connect.html：首次连接页面；输入服务器地址（可省略 http://），调用 /api/health 校验 name=LANLink；
 - 服务器地址保存在 Electron userData 下的 lanlink-desktop.json，不保存 LANLink 密码。支持单实例锁、记住服务器、Ctrl+Shift+S 切换服务器。
 - Chromium 要求 HTTPS 或 localhost 才允许麦克风 / 摄像头 / 通知。对局域网 HTTP 地址，主进程在成功探测后把该 origin 加入 unsafely-treat-insecure-origin-as-secure 并 app.relaunch() / app.exit(0) 一次；重启后按保存的服务器直接打开页面。
-- Windows 桌面版只分发 Windows x64 便携包；electron-builder 配置在 package.json 的 build 字段，产物为 build-out / release 的 LANLink-Client.exe。
+- Windows 桌面版分发 Windows x64 便携包（electron-builder 配置在 package.json 的 build 字段，产物为 build-out / release 的 LANLink-Client.exe）；Linux 版由 `scripts/build-linux-portable.py` 从官方 Electron 45.8.2 Linux zip 重打包为 `LANLink-Client-Linux-{x64,arm64}.tar.gz`，内含同一份 `app.asar`、Linux 启动器与目标架构 DSH 运行时，`chrome-sandbox` 为 setuid 4755。两者均使用同一完整 `client/main.cjs`；远程桌面的采集/输入桥只在 Windows 启用。
 
-## 原生移动端与 macOS（v1.6.0）
+## 轻量原生壳：Android、HarmonyOS、iOS 与 macOS（v1.6.0 起）
 
 - `mobile/android`：Java MainActivity + AndroidX WebView，minSdk 26 / target 34 / compile 35，AGP 8.9.1、Gradle 8.11.1；构建产物 `app-debug.apk`（调试签名）。连接页、WebView 权限/文件选择/下载和返回键由原生侧桥接。
-- `mobile/harmony`：ArkUI + ArkWeb，compatible/targetSdk 26.0.0、bundleName `com.lanlink.harmony`、versionCode 1600000；hvigor 6.26.8 构建得到了未签名 HAP，需用户自己的签名配置才能安装。
+- `mobile/harmony`：ArkUI + ArkWeb，compatible/targetSdk 26.0.0、bundleName `com.lanlink.harmony`、versionCode 1700000（v1.7.0）；hvigor 6.26.8 构建得到了未签名 HAP，需用户自己的签名配置才能安装。
 - `mobile/ios`：SwiftUI + WKWebView 的 Xcode 工程（`LanLink.xcodeproj`，deployment target 15.0、SWIFT_VERSION 5.0、bundle id `com.lanlink.mobile`，Automatic 签名且默认无 Team）；中文本地通知桥在 WKUserContentController 中把 Web Notification 转成原生 postMessage，外部链接交回系统处理。发布物是源码 zip，不是 IPA。
 - `mobile/macos`：独立 Electron 精简壳（`main.cjs` / `preload.cjs` / `connect.html`），复用服务端 Web UI；不包含 Windows 客户端特有的 AI 工作主机、屏幕采集、远程输入等桥接。macOS zip 由 `scripts/build-macos-portable.py` 从 Electron 45.8.2 分发压缩包制作并重写 plist/ASAR 完整性；脚本不调用 codesign，产物未签名/未公证。
 - 连接流程统一为：本地连接页（macOS 可省略协议，手机要求 http/https）→ 保存服务器 origin 并调用 `GET /api/health` 校验 `name=LANLink` → 成功后加载 Web UI；连接失败可重试或更换服务器。服务端不区分客户端类型，仍是同一套 REST/WS 鉴权。
 - 构建：Android 用 `gradle -p mobile/android --no-daemon --console=plain assembleDebug`（需 JDK/SDK，本机验证时另设可写的 `ANDROID_USER_HOME`）；HarmonyOS 用 DevEco/hvigor；macOS 用原生 bash 脚本或 Python 跨平台脚本；iOS 在 Xcode 打开工程并配置 Team。完整环境、签名和命令见 [MOBILE.md](MOBILE.md)。`docs/mobile-ci.yml` 只是未启用的模板。
 - 安全边界：Android/HarmonyOS 用系统 WebView、iOS 用 WKWebView，沿用系统的 TLS 校验、明文 HTTP/WS 与 localStorage token；没有新增端到端加密、证书固定或设备管理，只应连接可信服务器。iOS 工程未在本机编译，macOS zip 未在 Mac 上启动，Android/HAP 未在真机运行；不能把这些构建检查当作设备验证。
+
+## Linux 客户端与跨平台服务端（v1.7.0）
+
+- **目标表**：`shared/platform.mjs` 同时定义服务端/客户端产物名、Node/FRP 文件名、DSH 归档路径与 CLI `--target` 解析；默认 win32-x64 保持原构建行为。Windows 的 runtime 仍在 `runtime/dsh-runtime.tar.gz`，非 Windows 目标在 `runtime/v17/<target>/dsh-runtime.tar.gz`。
+- **目标 DSH 运行时**：`scripts/build-dsh-runtime.mjs --target=<id> --modules=<目标 node_modules> --node=<目标 Node> --node-version=<版本>` 从该目标依赖树收集闭包并归档目标 Node 可执行文件、node_modules 与 manifest.json；v1.7.0 四个目标为 293 个包、Node 26.13.1。`shared/dsh-bundle.mjs` 解压后校验 manifest 的 platform/arch，非 Windows 节点 chmod 755；`shared/dsh-proc.mjs` 在目标平台执行对应 Node。
+- **目标服务端**：`scripts/build-server.mjs --target=<id> --bun-runtime=<目标 Bun>` 生成目标 `embedded-frp.mjs`、用目标 Bun 编译为单文件、chmod 755，并调用 `appendRuntimeArchive` 将目标 DSH 归档以 `LLDSH001` 尾标附在文件尾。映像内 web、SQLite、服务代码一致，健康接口返回 1.7.0；frpc 解压后按目标平台命名并可执行。
+- **Linux 客户端**：`scripts/build-linux-portable.py --arch both` 使用 `client/`、`shared/` 和根 package.json 通过 @electron/asar 生成 app.asar，再与官方 Electron Linux zip、`runtime/v17/linux-<arch>` 归档、图标与 `.desktop` 合并为 tar.gz；保留可执行位与 chrome-sandbox 4755。它是完整桌面 Electron 程序（不是手机 WebView 壳），但远程桌面仍只在 Windows 可用。
+- **HarmonyOS PC**：`scripts/build-harmony-pc-server.py --arch arm64` 将 `release/LANLink-Server-Linux-arm64`、`start-lanlink.sh` 与说明打成 `LANLink-Server-HarmonyOS-PC-arm64.tar.gz`。启动脚本设数据目录并 `--no-open`；运行前提是 HarmonyOS PC 的 Linux 兼容环境可执行 arm64 ELF。没有原生 HAP 服务端，`mobile/harmony` HAP 仍只作手机/平板客户端。
 
 ## 构建与部署
 
@@ -215,9 +224,9 @@ web/src  ──(scripts/build-web.mjs)──▶  web/dist  ──(scripts/embed-
 client/ + electronDist ──(scripts/build-client.mjs)──▶ release/LANLink-Client.exe
 ~~~
 
-- v1.5.0 的 frp：`scripts/embed-frp.mjs` 把 `assets/frp/frpc.exe.gz` 转成 `server/src/embedded-frp.mjs`；`scripts/build-server.mjs` 先运行该脚本再 `bun build --compile`，因此 frpc 压缩包在服务端 exe 内，首次使用时解压到数据目录，可用 `LANLINK_FRPC_PATH` 覆盖外部 frpc。
-- v1.6.0 的原生端是独立工程，不进入 Windows exe：`mobile/` 保存四端源码，`scripts/build-macos-portable.py` 生成两个 macOS zip；Android/HarmonyOS 产物、iOS 源码 zip 与校验和由发布步骤汇总到 release/。`docs/mobile-ci.yml` 未启用。
-- 两个 exe 均为未签名构建；release/、build-out/、web/dist、embedded-web.mjs、embedded-frp.mjs 是生成物，被 .gitignore 排除，发布时由 GitHub Releases 附件或本地构建提供。
+- v1.5.0 的 frp：`scripts/embed-frp.mjs --target=<id>` 从 `assets/frp/` 对应平台 gzip 生成 `server/src/embedded-frp.mjs`；`scripts/build-server.mjs` 先运行该脚本再 `bun build --compile`。Windows 的 gzip 是 `frpc.exe.gz`，Linux/macOS 的四个 gzip 是自 frp v0.72.1 源码用 Go 1.27.5 交叉编译得到（`-tags noweb -trimpath -ldflags "-s -w"`、CGO 禁用），哈希记录于 [VERIFICATION.md](VERIFICATION.md)。frpc 压缩包在服务端二进制内，首次使用时解压到数据目录，可用 `LANLINK_FRPC_PATH` 覆盖外部 frpc。
+- v1.6.0 起原生端是独立工程：`mobile/` 保存 Android/HarmonyOS/iOS/macOS 四端源码，`scripts/build-macos-portable.py` 生成两个 macOS zip；Android/HarmonyOS 产物、iOS 源码 zip 与校验和由发布步骤汇总到 release/。`docs/mobile-ci.yml` 未启用。v1.7.0 增加 `scripts/build-linux-portable.py` 与 `scripts/build-harmony-pc-server.py`，分别生成 Linux 客户端 tar.gz 与 HarmonyOS PC arm64 服务端包。
+- Windows exe 及各平台服务端/客户端均为未签名构建；release/、build-out/、web/dist、embedded-web.mjs、embedded-frp.mjs、runtime/ 是生成物，被 .gitignore 排除，发布时由 GitHub Releases 附件或本地构建提供。
 - 服务端单进程：Bun HTTP + WebSocket + SQLite；适合小型团队 / 可信局域网。没有多实例水平扩展、外部消息队列、Redis 或对象存储适配。
 - 数据持久化在本地目录；部署者负责备份与文件系统权限。只有 HTTPS/TLS 反向代理是部署者选项，程序本身不管理证书。
 
@@ -232,4 +241,5 @@ client/ + electronDist ──(scripts/build-client.mjs)──▶ release/LANLink
 - 远程桌面：登录用户可以列出全部已注册设备并向在线且开启偏好的 Windows 设备发请求；没有好友或同群限制，安全依赖目标逐次同意。截屏（整块屏幕）与鼠标键盘输入经明文 WS 由服务器转发，管理员或抓包者可看到或篡改；默认允许请求不等于自动同意。capable 由客户端自报；无隐私遮罩、剪贴板/文件/音频/录像/无人值守，未支持 UAC 安全桌面或锁屏。详见 [REMOTE.md](REMOTE.md)。
 - v1.5.0 新增边界：注册审核没有邮件/短信验证、邀请码或自动过期；员工 Agent 的 persona/skills 只是提示词，员工能执行的能力仍受 DSH 基础 patch 约束；群聊 @ 会把群成员名单与最近聊天记录送入模型；每个真人消息的自动接力上限为 8 条，但没有 token/费用限额。FRP 面板不会购买或配置公网 frps、云安全组、DNS 或证书；frpc.toml 含明文 frp token，需保护数据目录；公网模式没有自带 IP 白名单、登录限流或 WAF。
 - v1.6.0 新增边界：Android APK 为调试签名、HarmonyOS HAP 未签名、macOS zip 未签名/未公证、iOS 只有源码工程；手机 WebView 壳共享浏览器同源模型与 token，macOS 精简壳不含 Windows 桌面端的 AI 主机/远程桌面桥。它们没有离线推送或原生独立聊天界面，未做真机/Mac 运行验证。
+- v1.7.0 新增边界：Linux 客户端与 Linux/macOS 服务端为交叉构建，尚未在对应系统实际启动；HarmonyOS PC 包依赖 Linux 兼容环境，不是原生 HAP，也未在硬件验证。Linux 客户端可走 AI 主机入口但未实机验证，远程桌面仍仅 Windows。Linux/macOS 新产物均未签名；客户端 tar.gz 需保留 chrome-sandbox setuid 位。
 - 真实 Chromium 窗口、双机 WebRTC 或真实外部 LLM 的实网测试未在当前验证环境执行；远程桌面的自动化只覆盖协议与 JPEG 头，不是实际屏幕采集、输入注入或双机验证。参见 [VERIFICATION.md](VERIFICATION.md)。

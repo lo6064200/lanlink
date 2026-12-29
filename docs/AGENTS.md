@@ -1,10 +1,10 @@
-# 一人公司 Agent 控制台（v1.5.0）
+# 一人公司 Agent 控制台（v1.5.0 引入；v1.7.0 跨平台补充）
 
-LANLink v1.5.0 把「组织成员 + 电脑员工 Agent + 群聊协作 + 公网接入」连在一起：管理员用**注册审核**控制谁可以加入组织，把已登录的 Windows 电脑登记为有名字、岗位人格和技能的**员工 Agent**；员工在群里 @ 某位员工，指令只会在绑定的那台电脑上执行，员工之间还可以用 @ 接力协作。服务端附带 frpc，可把本机 3210 服务经 FRP 暴露到公网 IPv4，客户端填公网地址即可连接。
+LANLink v1.5.0 把「组织成员 + 电脑员工 Agent + 群聊协作 + 公网接入」连在一起：管理员用**注册审核**控制谁可以加入组织，把已登录的桌面电脑登记为有名字、岗位人格和技能的**员工 Agent**（Windows 为实测路径，Linux 完整客户端共用入口但未实机验证）；员工在群里 @ 某位员工，指令只会在绑定的那台电脑上执行，员工之间还可以用 @ 接力协作。服务端附带 frpc，可把本机 3210 服务经 FRP 暴露到公网 IPv4，客户端填公网地址即可连接。
 
-> 定位仍是可信任团队的自托管工具，不是零信任公网 SaaS。下文与源码 v1.5.0 对应。
+> 定位仍是可信任团队的自托管工具，不是零信任公网 SaaS。下述功能自 v1.5.0 起提供，v1.7.0 的服务端/客户端平台新增见文首提示。
 
-> v1.6.0 新增的 macOS、Android、HarmonyOS 与 iOS 原生壳可登录同一服务器并使用本页描述的 Web 群聊/通讯录；它们是轻量连接壳，不会自动登记 AI 工作主机，也没有 Windows 的远程桌面被控/输入桥。员工 Agent 绑定和完整的远程控制仍使用 Windows 桌面客户端。四端连接/构建限制见 [MOBILE.md](MOBILE.md)。
+> v1.7.0 平台边界：Windows 客户端保留完整的员工 Agent 绑定与远程桌面能力；Linux 客户端是同一套完整 Electron 桌面客户端（可连接任意 LAN/公网服务器；共用 AI 工作主机入口但 Linux 实机路径未验证，远程桌面仍仅 Windows）。macOS、Android、HarmonyOS 与 iOS 是轻量连接壳，不会自动登记 AI 工作主机，也没有 Windows 的远程桌面被控/输入桥。员工 Agent 绑定和完整的远程控制仍使用 Windows 桌面客户端；各端限制见 [LINUX.md](LINUX.md) 与 [MOBILE.md](MOBILE.md)。
 
 ## 1. 注册方式：关闭 / 管理员审核 / 开放
 
@@ -28,7 +28,7 @@ LANLink v1.5.0 把「组织成员 + 电脑员工 Agent + 群聊协作 + 公网�
 
 ### 2.1 前提
 
-1. 该电脑用 Windows 版 LANLink 桌面客户端登录（同一个 LANLink 服务器）。客户端登录后会自动把本机登记为「AI 工作主机」，也可在「AI 助手」页手动点击「登记此设备为 AI 工作主机」。
+1. 该电脑用 LANLink 桌面客户端登录（同一个 LANLink 服务器；Windows x64 为已验证路径，Linux Electron 客户端共用该入口但未实机验证）。客户端登录后会自动把本机登记为「AI 工作主机」，也可在「AI 助手」页手动点击「登记此设备为 AI 工作主机」。
 2. 管理员打开「管理后台 → AI 助手 → 电脑员工 Agent」，看到已登记的主机（显示名称、平台、版本、在线/离线、最后在线时间）。主机列表来自全部用户的 `ai_hosts`。
 3. 管理员配置并启用全局 AI、至少配置公司 Key，或允许成员提供个人 Key。员工执行任务同样要调用模型；没有可用 Key 时会按 AI 助手的正常流程提示。
 
@@ -97,7 +97,7 @@ DELETE /api/admin/ai/hosts/:id/employee    → { ok: true, host }
 
 ## 4. 公网 IPv4 接入（内置 frpc）
 
-LANLink 服务端本身监听 `0.0.0.0:3210`，局域网设备可直接访问。要让外网/异地电脑通过公网 IPv4 连接，管理后台提供「公网接入」面板，内置官方 frp **v0.72.1** 的 `frpc` 客户端（压缩后嵌入服务端 exe，首次使用时解压到数据目录）；**frps 服务端不在本包内**，需要你在有公网 IPv4 的服务器上自行运行 frps。
+LANLink 服务端本身监听 `0.0.0.0:3210`，局域网设备可直接访问。要让外网/异地电脑通过公网 IPv4 连接，管理后台提供「公网接入」面板，内置 frp **v0.72.1** 的 `frpc` 客户端（按平台压缩后嵌入对应服务端二进制，首次使用时解压到数据目录并可执行）；Windows 保留原有 frpc.exe，v1.7.0 的 Linux/macOS gzip 由官方 frp v0.72.1 源码以 Go 1.27.5 交叉编译，来源与哈希见 [VERIFICATION.md](VERIFICATION.md)。**frps 服务端不在本包内**，需要你在有公网 IPv4 的服务器上自行运行 frps。
 
 ### 4.1 公网服务器（frps）准备
 
@@ -140,18 +140,18 @@ allowPorts = [{ start = 3210, end = 3210 }]
 - frp 默认只转发明文 HTTP/WebSocket。经公网传输的登录 token、消息、文件和 AI Key 都是明文（除非你自己在反向代理/隧道层加 TLS）；公共 Wi-Fi/不可信网络请使用 HTTPS 入口或 VPN。
 - 公网暴露后没有 LANLink 自带的 IP 白名单、登录速率限制、验证码或 WAF；至少设置强管理员密码、审核注册模式、强 frp token，并限制 3210/7000 的来源（如安全组只允许必要地址）。详见 [SECURITY.md](../SECURITY.md)。
 - `publicUrl` 只是显示值，不会自动生成二维码或证书。HTTP 代理模式对 frps 版本/vhost 配置有要求，建议先用 TCP 模式验证连通，再按需升级到域名/HTTPS。
-- frpc 可执行文件查找顺序：`LANLINK_FRPC_PATH` → `<dataDir>/frp/bin/frpc.exe`、`<dataDir>/tools/frpc.exe` → 资源/可执行文件目录的 `frpc.exe` → 内置嵌入版本。可在 `GET /api/admin/frp` 的 `binary` 查看是否可用、来源与版本。
+- frpc 可执行文件查找顺序：`LANLINK_FRPC_PATH` → `<dataDir>/frp/bin/frpc(.exe)`、`<dataDir>/tools/frpc(.exe)` → 资源/可执行文件目录的 `frpc(.exe)` → 内置嵌入版本（Windows 名 `frpc.exe`，Linux/macOS 名 `frpc`）。可在 `GET /api/admin/frp` 的 `binary` 查看是否可用、来源与版本。
 
 ## 5. 端到端快速演示（同机 mock）
 
 1. 管理员登录并改密，在「常规设置」选择「管理员审核」或「开放」注册。
-2. 用户 A 在 Windows 桌面客户端登录，等待自动登记工作主机；管理员在「AI 助手 → 电脑员工 Agent」把该主机设为「销售助理·小陈」，写人格和技能并启用。
+2. 用户 A 在 Windows（或 Linux 完整版，若已实机验证其 AI 主机路径）桌面客户端登录，等待自动登记工作主机；管理员在「AI 助手 → 电脑员工 Agent」把该主机设为「销售助理·小陈」，写人格和技能并启用。
 3. 管理员（或允许建群的成员）创建一个群，把员工 Agent「小陈」和一个真人成员 B 加入。
 4. B 在群里发「@小陈 整理今天的客户跟进，并 @财务助理 复核」，服务端会把指令派给绑定小陈的那台电脑；小陈的回复若 @ 财务助理，会继续派给财务助理的电脑。
 5. 管理员在「公网接入」填 frps 地址/端口/token/remotePort 后启动，客户端用公网 `http://<IPv4>:3210` 登录。
 
 ## 6. 验证与相关文档
 
-- 自动化：`tests/v15.test.mjs`（注册审核、员工绑定与专属主机路由、群聊 @ 指令与接力、8 条链路上限）、`tests/frp.test.mjs`（配置校验、令牌不回显、frpc.toml 生成/状态）、`tests/ui-smoke.mjs` 第 21–23 步（注册申请审核、员工绑定、公网接入面板）。
+- 自动化：`tests/v15.test.mjs`（注册审核、员工绑定与专属主机路由、群聊 @ 指令与接力、8 条链路上限）、`tests/frp.test.mjs`（配置校验、令牌不回显、frpc.toml 生成/状态）、`tests/v17.test.mjs`（跨平台目标、目标运行时与内嵌 frpc/服务端结构）、`tests/ui-smoke.mjs` 第 21–23 步（注册申请审核、员工绑定、公网接入面板）。
 - 真实公网 frps/frpc 互通、云安全组、真实 LLM 输出与多机协同仍属手工验证范围；当前 CI/本机验证使用本地模拟。
 - 相关：[API.md](API.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[FEATURES.md](FEATURES.md)、[SECURITY.md](../SECURITY.md)、[VERIFICATION.md](VERIFICATION.md)。
