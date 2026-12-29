@@ -174,16 +174,64 @@ describe("LANLink remote desktop relay", () => {
     await notReady.close();
   });
 
-  test("requests are gated by capability, self-target, and the host's assist/control preferences", async () => {
+  test("any logged-in client can request to view; targets still need capability, and hosts can turn requests off", async () => {
     alicePc.send({ type: "remote:request", targetDeviceId: ids.alicePc, mode: "assist" });
     let err = await alicePc.next((m) => m.type === "remote:error" && m.code === "REMOTE_SELF");
     expect(err.action).toBe("request");
 
     charlieWeb.send({ type: "remote:request", targetDeviceId: ids.bobPc, mode: "assist" });
-    err = await charlieWeb.next((m) => m.type === "remote:error" && m.code === "REMOTE_UNSUPPORTED");
+    const webRequest = await charlieWeb.next((m) => m.type === "remote:request:created" && m.request.targetDeviceId === ids.bobPc);
+    expect(webRequest.request.requestedMode).toBe("assist");
+    await bobPc.next((m) => m.type === "remote:request:new" && m.request.id === webRequest.request.id);
+    bobPc.send({ type: "remote:respond", id: webRequest.request.id, accept: false });
+    await charlieWeb.next((m) => m.type === "remote:request:update" && m.request.id === webRequest.request.id && m.request.status === "rejected");
+    await bobPc.next((m) => m.type === "remote:request:update" && m.request.id === webRequest.request.id && m.request.status === "rejected");
 
     alicePc.send({ type: "remote:request", targetDeviceId: ids.charlieWeb, mode: "assist" });
     err = await alicePc.next((m) => m.type === "remote:error" && m.code === "REMOTE_UNSUPPORTED");
+
+    const mobile = await connectRemote(tokens.charlieWeb);
+    await hello(mobile, "u" + charlie.id + "_mobile0001", "小陈的手机", false, "android", "1.8.0");
+    mobile.send({ type: "remote:request", targetDeviceId: ids.bobPc, mode: "control" });
+    err = await mobile.next((m) => m.type === "remote:error" && m.code === "REMOTE_VIEW_ONLY");
+    expect(err.action).toBe("request");
+    mobile.send({ type: "remote:request", targetDeviceId: ids.bobPc, mode: "assist" });
+    const mobileRequest = await mobile.next((m) => m.type === "remote:request:created" && m.request.targetDeviceId === ids.bobPc);
+    await bobPc.next((m) => m.type === "remote:request:new" && m.request.id === mobileRequest.request.id);
+    bobPc.send({ type: "remote:respond", id: mobileRequest.request.id, accept: false });
+    await mobile.next((m) => m.type === "remote:request:update" && m.request.id === mobileRequest.request.id && m.request.status === "rejected");
+    await bobPc.next((m) => m.type === "remote:request:update" && m.request.id === mobileRequest.request.id && m.request.status === "rejected");
+
+    // A mobile viewer may ask for control, but consent always downgrades to view-only and its input is refused.
+    const mobileView = await requestSession(mobile, bobPc, "assist", "control");
+    expect(mobileView.grantedMode).toBe("assist");
+    mobile.send({ type: "remote:input", id: mobileView.id, event: { kind: "text", text: "mobile must not control" } });
+    err = await mobile.next((m) => m.type === "remote:error" && m.code === "REMOTE_VIEW_ONLY");
+    expect(err.action).toBe("input");
+    mobile.send({ type: "remote:end", id: mobileView.id });
+    await Promise.all([
+      mobile.next((m) => m.type === "remote:session:ended" && m.session.id === mobileView.id),
+      bobPc.next((m) => m.type === "remote:session:ended" && m.session.id === mobileView.id),
+    ]);
+    await mobile.close();
+
+    // A Linux desktop host can share its screen for viewing, but input injection is Windows-only.
+    const linuxHost = await connectRemote(tokens.charlieWeb);
+    await hello(linuxHost, "u" + charlie.id + "_linuxhost01", "小陈的 Linux", true, "linux", "1.8.0");
+    alicePc.send({ type: "remote:request", targetDeviceId: linuxHost.deviceId, mode: "control" });
+    err = await alicePc.next((m) => m.type === "remote:error" && m.code === "REMOTE_VIEW_ONLY");
+    expect(err.action).toBe("request");
+    const linuxView = await requestSession(alicePc, linuxHost, "assist");
+    expect(linuxView.grantedMode).toBe("assist");
+    alicePc.send({ type: "remote:input", id: linuxView.id, event: { kind: "text", text: "linux host cannot inject input" } });
+    err = await alicePc.next((m) => m.type === "remote:error" && m.code === "REMOTE_VIEW_ONLY");
+    expect(err.action).toBe("input");
+    alicePc.send({ type: "remote:end", id: linuxView.id });
+    await Promise.all([
+      alicePc.next((m) => m.type === "remote:session:ended" && m.session.id === linuxView.id),
+      linuxHost.next((m) => m.type === "remote:session:ended" && m.session.id === linuxView.id),
+    ]);
+    await linuxHost.close();
 
     bobPc.send({ type: "remote:preferences", allowAssist: false, allowControl: false });
     await alicePc.next((m) => m.type === "remote:devices" && m.devices.some((d) => d.deviceId === ids.bobPc && d.allowAssist === false && d.allowControl === false), 3000);
@@ -335,7 +383,11 @@ describe("LANLink remote desktop relay", () => {
     const adminView = await api.request("/api/remote/sessions", { token: adminToken });
     expect(adminView.status).toBe(200); expect(adminView.data.sessions).toEqual([]);
     const charlieView = await api.request("/api/remote/sessions", { token: tokens.charlieWeb });
-    expect(charlieView.data.sessions).toEqual([]);
+    expect(charlieView.data.sessions.length).toBeGreaterThanOrEqual(2);
+    expect(charlieView.data.sessions.every((s) => (s.requesterUserId === charlie.id || s.targetUserId === charlie.id) && s.status !== "pending" && s.status !== "active")).toBe(true);
+    expect(charlieView.data.sessions.some((s) => s.requesterUserId === charlie.id && s.status === "rejected")).toBe(true);
+    expect(charlieView.data.sessions.some((s) => s.targetUserId === charlie.id && s.grantedMode === "assist" && s.endReason === "ended")).toBe(true);
+    expect(charlieView.data.sessions.some((s) => s.status === "ended" && s.grantedMode === "assist")).toBe(true);
   });
 
   test("logout closes the remote socket and ends that device's active session; host disconnect notifies controller", async () => {

@@ -41,7 +41,7 @@ struct WebViewContainer: UIViewRepresentable {
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        config.applicationNameForUserAgent = "LANLinkMobile/1.7.0"
+        config.applicationNameForUserAgent = "LANLinkMobile/1.8.0"
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator

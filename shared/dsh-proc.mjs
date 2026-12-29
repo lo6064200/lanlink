@@ -322,6 +322,39 @@ function summarizeTurnEvents(events) {
   return { finalResponse, finishReason, errorMessage };
 }
 
+/** Map one DSH session event to the user-visible work-log entries (thinking, text, tools, status). */
+export function workEventsFromDsh(event) {
+  if (!event || typeof event !== "object") return [];
+  const data = event.data || {};
+  const out = [];
+  const clip = (v, n = 6000) => String(v || "").replace(/\u0000/g, "").slice(0, n);
+  const push = (kind, content) => { const text = clip(content); if (text.trim()) out.push({ kind, content: text }); };
+  if (event.type === "assistant/message") {
+    const blocks = data.message && (data.message.content || data.message.contentBlocks);
+    if (Array.isArray(blocks)) {
+      for (const b of blocks) {
+        if (!b) continue;
+        if (b.type === "reasoning" && typeof b.text === "string") push("thinking", b.text);
+        else if (b.type === "text" && typeof b.text === "string") push("text", b.text);
+      }
+    }
+  } else if (event.type === "tool/call") {
+    let args = data.arguments;
+    if (typeof args !== "string") { try { args = JSON.stringify(args || {}); } catch { args = ""; } }
+    push("tool_call", "调用工具 " + String(data.name || "tool") + (args ? "：" + args : ""));
+  } else if (event.type === "tool/result") {
+    const message = data.message || {};
+    const blocks = Array.isArray(message.content) ? message.content : [];
+    const text = blocks.filter((b) => b && b.type === "text").map((b) => b.text).join("\n");
+    push("tool_result", (message.isError ? "工具返回错误：" : "工具返回：") + (text || (data.error && (data.error.reason || data.error.name)) || "（无文本输出）"));
+  } else if (event.type === "turn/end") {
+    const reason = data.reason || {};
+    const kind = String(reason.kind || reason.type || "completed");
+    push("status", kind === "completed" ? "本轮思考与执行完成" : "本轮结束：" + kind);
+  }
+  return out;
+}
+
 /**
  * Run one DSH turn. job = {
  *   workspace, dshHome, apiKey, persona, description, agentName,
@@ -444,6 +477,9 @@ export async function runDshJob(job) {
       if (method !== "session.event" || !params || params.sessionId !== sessionId) return;
       const event = params.event || params;
       if (event && typeof event === "object") events.push(event);
+      for (const item of workEventsFromDsh(event)) {
+        try { job.onWork?.(item); } catch {}
+      }
     });
     let done;
     try {

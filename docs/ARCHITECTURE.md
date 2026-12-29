@@ -1,6 +1,6 @@
 # 架构设计
 
-邻语 LANLink 的目标是在可信局域网中**零外部依赖**地运行即时通讯：一台机器上的单个 Bun 进程同时提供 API、WebSocket、SQLite 持久化和内嵌的 Vue 3 Web 界面；Windows 与 Linux 用户可以用完整 Electron 桌面客户端连接，v1.6.0 起还提供 macOS、Android、HarmonyOS 与 iOS 轻量连接壳，复用同一 Web UI；v1.7.0 增加 Linux/macOS/HarmonyOS PC 服务端部署。
+邻语 LANLink 的目标是在可信局域网中**零外部依赖**地运行即时通讯：一台机器上的单个 Bun 进程同时提供 API、WebSocket、SQLite 持久化和内嵌的 Vue 3 Web 界面；Windows 与 Linux 用户可以用完整 Electron 桌面客户端连接，v1.6.0 起还提供 macOS、Android、HarmonyOS 与 iOS 轻量连接壳，复用同一 Web UI；v1.7.0 增加 Linux/macOS/HarmonyOS PC 服务端部署；v1.8.0 增加管理员维护的 DSH 升级与回滚、自定义职位等级与工作事件流，远程桌面扩展到所有客户端查看。
 
 ## 总览
 
@@ -32,8 +32,8 @@
 - **远程桌面（v1.4.0）**：已登录的 Windows Electron 客户端在独立 `/ws/remote` 注册设备并设置共享偏好；请求方向同事设备或自己的其他设备发 `assist` / `control` 请求，目标逐次同意后才建立会话。服务器 `RemoteService` 校验授权并中转约 5 fps JPEG 截屏与清洗后的鼠标键盘输入；不直连目标、无音频。详见 [REMOTE.md](REMOTE.md)。
 - **一人公司 Agent 控制台（v1.5.0）**：管理员可把注册改为关闭 / 审核 / 开放三档；桌面客户端登录后自动登记为 AI 工作主机，管理员可将某台电脑绑定为带名称、岗位人格与技能文字的员工 Agent。群里 @ 员工后任务只派给其绑定电脑，员工之间可按 @ 继续接力（每轮最多 8 条）；服务端 `FrpService` 管理 frpc 配置并启动随 exe 分发的 frpc，把 3210 服务经公网 IPv4 的 frps 暴露，客户端填公网地址即可连接。详见 [AGENTS.md](AGENTS.md)。
 - **原生移动端与 macOS（v1.6.0）**：`mobile/android`（Java/AndroidX WebView）、`mobile/harmony`（ArkUI/ArkWeb）、`mobile/ios`（SwiftUI/WKWebView）与 `mobile/macos`（Electron 45.8.2 精简连接壳）先在本地连接页填写任意 LAN/公网 http(s) 地址，探测成功后加载同一份响应式 Web UI；没有新增 IM 协议或离线推送，不自动登记 AI 工作主机，也没有 Windows 的远程桌面采集/输入桥。详见 [MOBILE.md](MOBILE.md)。
-- **Linux 客户端与跨平台服务端（v1.7.0）**：`shared/platform.mjs` 统一 `win32-x64`、`linux-x64`、`linux-arm64`、`darwin-x64`、`darwin-arm64` 五个构建目标。Linux 客户端以同一 `client/` Electron 主进程、preload 与 `app.asar` 打包，随包带目标架构的 DSH 运行时（共用 AI 工作主机入口，但远程桌面 capability 仍只对 `win32` 开启）。Linux/macOS 服务端是对应目标 Bun `--compile` 单文件，分别带目标架构 Node 26.13.1 DSH 运行时和按平台嵌入的 frpc；HarmonyOS PC arm64 包在 Linux arm64 服务端外加启动脚本，仅面向能执行 Linux ELF 的兼容环境，不是原生 HAP。详见 [LINUX.md](LINUX.md)。
-- 部署形态：Windows x64 的 `LANLink-Server.exe`（原形态）及 v1.7.0 的 Linux x64/arm64、macOS x64/arm64 单文件服务端和 HarmonyOS PC arm64 兼容包，前端资源均内嵌；桌面端覆盖 Windows x64、Linux x64/arm64（完整 Electron，远程桌面仅 Windows）与 macOS x64/arm64（轻量连接壳），移动端为 Android APK、HarmonyOS HAP 与 iOS 自签名 Xcode 工程。
+- **Linux 客户端与跨平台服务端（v1.7.0）**：`shared/platform.mjs` 统一 `win32-x64`、`linux-x64`、`linux-arm64`、`darwin-x64`、`darwin-arm64` 五个构建目标。Linux 客户端以同一 `client/` Electron 主进程、preload 与 `app.asar` 打包，随包带目标架构的 DSH 运行时（共用 AI 工作主机入口；v1.8.0 起可共享屏幕供只读查看，远程输入仍仅 `win32`）。Linux/macOS 服务端是对应目标 Bun `--compile` 单文件，分别带目标架构 Node 26.13.1 DSH 运行时和按平台嵌入的 frpc；HarmonyOS PC arm64 包在 Linux arm64 服务端外加启动脚本，仅面向能执行 Linux ELF 的兼容环境，不是原生 HAP。详见 [LINUX.md](LINUX.md)。
+- 部署形态：Windows x64 的 `LANLink-Server.exe`（原形态）及 v1.7.0 的 Linux x64/arm64、macOS x64/arm64 单文件服务端和 HarmonyOS PC arm64 兼容包，前端资源均内嵌；桌面端覆盖 Windows x64、Linux x64/arm64（完整 Electron，v1.8.0 起可只读共享屏幕，远程输入仅 Windows）与 macOS x64/arm64（轻量连接壳），移动端为 Android APK、HarmonyOS HAP 与 iOS 自签名 Xcode 工程。
 
 ## 服务端组件
 
@@ -238,8 +238,16 @@ client/ + electronDist ──(scripts/build-client.mjs)──▶ release/LANLink
 - 文件接口的成员校验缺口（见上文“文件”）以及没有 HTTPS，是当前版本的实际边界。
 - 无离线移动推送、无群通话、无 TURN；1:1 WebRTC 通话没有屏幕共享，v1.4.0 的远程桌面是单独的服务器中转截屏 / 输入通道（约 5 fps、无音频、无端到端加密）；浏览器媒体权限受安全上下文限制。
 - AI 凭据虽然加密存储，但管理员可以配置 AI、修改 DSH 命令并读取所有会话；设备主机会通过明文 ws:// 收到本次调用的解密 API Key（设备必须是用户信任的）。DSH：禁止的是配置中的 shell/文件工具，不是操作系统级沙箱；v1.3.0 的管理员安装插件是可选用工具（如只读团队时钟）或提示词技能，当前仍没有终端或文件系统工具。服务端插件没有代码签名或 OS 沙箱，安装即赋予管理员信任的执行能力；只允许可信管理员上传，.tgz 限额仅防误操作与资源滥用，不是安全隔离。未做逐用户配额/计费/审计。
-- 远程桌面：登录用户可以列出全部已注册设备并向在线且开启偏好的 Windows 设备发请求；没有好友或同群限制，安全依赖目标逐次同意。截屏（整块屏幕）与鼠标键盘输入经明文 WS 由服务器转发，管理员或抓包者可看到或篡改；默认允许请求不等于自动同意。capable 由客户端自报；无隐私遮罩、剪贴板/文件/音频/录像/无人值守，未支持 UAC 安全桌面或锁屏。详见 [REMOTE.md](REMOTE.md)。
+- 远程桌面：登录用户可以列出全部已注册设备并向在线且开启偏好的可共享设备发请求；v1.8.0 起任何客户端都能发起查看，移动端只读，仅 Windows 目标接受控制；没有好友或同群限制，安全依赖目标逐次同意。截屏（整块屏幕）与鼠标键盘输入经明文 WS 由服务器转发，管理员或抓包者可看到或篡改；默认允许请求不等于自动同意。capable 由客户端自报；无隐私遮罩、剪贴板/文件/音频/录像/无人值守，未支持 UAC 安全桌面或锁屏。详见 [REMOTE.md](REMOTE.md)。
 - v1.5.0 新增边界：注册审核没有邮件/短信验证、邀请码或自动过期；员工 Agent 的 persona/skills 只是提示词，员工能执行的能力仍受 DSH 基础 patch 约束；群聊 @ 会把群成员名单与最近聊天记录送入模型；每个真人消息的自动接力上限为 8 条，但没有 token/费用限额。FRP 面板不会购买或配置公网 frps、云安全组、DNS 或证书；frpc.toml 含明文 frp token，需保护数据目录；公网模式没有自带 IP 白名单、登录限流或 WAF。
 - v1.6.0 新增边界：Android APK 为调试签名、HarmonyOS HAP 未签名、macOS zip 未签名/未公证、iOS 只有源码工程；手机 WebView 壳共享浏览器同源模型与 token，macOS 精简壳不含 Windows 桌面端的 AI 主机/远程桌面桥。它们没有离线推送或原生独立聊天界面，未做真机/Mac 运行验证。
-- v1.7.0 新增边界：Linux 客户端与 Linux/macOS 服务端为交叉构建，尚未在对应系统实际启动；HarmonyOS PC 包依赖 Linux 兼容环境，不是原生 HAP，也未在硬件验证。Linux 客户端可走 AI 主机入口但未实机验证，远程桌面仍仅 Windows。Linux/macOS 新产物均未签名；客户端 tar.gz 需保留 chrome-sandbox setuid 位。
+- v1.7.0 新增边界：Linux 客户端与 Linux/macOS 服务端为交叉构建，尚未在对应系统实际启动；HarmonyOS PC 包依赖 Linux 兼容环境，不是原生 HAP，也未在硬件验证。Linux 客户端可走 AI 主机入口但未实机验证；v1.8.0 起 Linux Electron 可共享屏幕供只读查看，远程输入仍仅 Windows。Linux/macOS 新产物均未签名；客户端 tar.gz 需保留 chrome-sandbox setuid 位。
 - 真实 Chromium 窗口、双机 WebRTC 或真实外部 LLM 的实网测试未在当前验证环境执行；远程桌面的自动化只覆盖协议与 JPEG 头，不是实际屏幕采集、输入注入或双机验证。参见 [VERIFICATION.md](VERIFICATION.md)。
+
+## v1.8.0：DSH 升级、职位等级与员工工作事件
+
+- **DSH 升级服务**：`server/src/dsh-upgrade.mjs` 读取 `ai_dsh_command` / `ai_dsh_entry` / `ai_dsh_version` 与 npm registry latest。`check()` 写入 `ai_dsh_update_checked_at/latest`；`startUpgrade()` 在 `dataDir/dsh-upgrades/v<version>` 里用 `npm install --omit=dev --ignore-scripts --no-audit --no-fund` 安装、核对 `package.json` 版本和 `lib/bin.js`、通过 `ensureBundledDshRuntime` 取得 Node 可执行文件后切换设置，写 `state.json` 记录上一个命令/入口用于回滚。任务状态只在内存，服务重启后不保留日志。内置 runtime 仍是 0.3.0-rc.4，管理员可在「管理后台 → DSH 升级」检查并可选版本升级；AI 运行仍受原有安全 patch 约束。
+- **职位与组织权限**：`server/src/org-service.mjs` 使用 `org_positions(id,name,rank,can_manage)` 与 `users.position_id`（迁移加列）。`rank` 越高越资深，`can_manage` 决定是否向下管理；全局管理员或「管理权限 + 严格高于」的上级才能编辑、查看工作或派发员工。管理员 API 维护职位/分配，`/api/org/*` 给上级使用。普通成员仍不可通过加人接口把 AI 用户拉群，只有管理员能把员工 Agent 放进群。
+- **工作事件流**：`shared/dsh-proc.mjs` 在 DSH `session.event` 通知中提取 `assistant/message` 的 reasoning/text、`tool/call`、`tool/result`、`turn/end`，回调 `onWork(item)`；服务器直接运行与设备主机（`shared/ai-host.mjs` 发 `host:progress`）都进入 `AiService._recordWork()`，写入 `ai_work_events(run_id,conversation_id,agent_id,seq,kind,content,created_at)` 并向会话广播 `ai:work`，同时推送给管理员和能管理该员工的上级（用于跨会话查看下属工作）。`GET /api/conversations/:id/work` 与 `GET /api/org/agents/:id/work` 提供快照；`POST /api/org/agents/:id/dispatch` 可随时创建/复用与员工的私聊并发任务。有职位的员工之间 @ 接力受职级方向约束，无职位的旧 AI 助手保持 v1.5 行为；上级的新任务 prompt 会附带其下属最近 24 条工作摘要。
+- **全端远程桌面（v1.8.0 修正）**：`remote:hello.capable` 现在表示自己能否共享屏幕（Windows/Linux Electron 均可）；不再要求请求方 capable，浏览器/手机可请求查看。服务端把 `android|ios|iphone|ipad|harmony|mobile` 平台识别为 mobile：拒绝其 control 请求与 `remote:input`，接受时只能降级为 assist。仅 `platform=win32` 的目标可接受 control，Linux 主机只能共享屏幕作 assist 查看。`RemoteControlOverlay.vue` 的控制输入现在通过 store `sendRemoteInput()` 发 `remote:input` 到服务端中转，不再错误地让控制端在本地注入；主机侧 `applyRemoteInput` 才调用 Windows PowerShell 输入辅助。员工绑定主机时 `remoteService.grantControlForUser()` 将其已登记设备的 allow_assist/allow_control 置 1，仍须逐次同意。
+- **v1.8.0 新边界**：DSH 升级使用管理员选定的 npm 包（安装脚本禁用，但依赖代码会加载），需要管理员信任来源并保证目标平台可访问 npm。升级会安装到数据目录，旧版本目录保留；升级失败不改当前入口。工作事件与远程截屏/输入仍通过明文 HTTP/WS，管理员/上级可见员工工作流。并非零信任隔离。

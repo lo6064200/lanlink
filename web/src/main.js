@@ -4,6 +4,7 @@ import "./styles.css";
 import "./ai.css";
 import "./plugins.css";
 import "./remote.css";
+import "./v18.css";
 import { boot } from "./store/index.js";
 
 const app = createApp(App);

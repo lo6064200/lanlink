@@ -213,7 +213,8 @@ class AiHostConnection {
     const secret = msg.job && msg.job.apiKey ? String(msg.job.apiKey) : '';
     const safeError = (e) => { let s = e && e.message ? e.message : String(e || 'AI 主机执行失败'); if (secret) s = s.split(secret).join('***'); return redactSecrets(s); };
     try {
-      const result = await this.manager.executeJob(this.entry, msg.job);
+      const job = { ...msg.job, onWork: (item) => { this._send({ type: "host:progress", runId, item }); } };
+      const result = await this.manager.executeJob(this.entry, job);
       this._send({ type: 'host:result', runId, ok: true, result });
       this.lastJobOkAt = this.manager.now();
     } catch (err) {

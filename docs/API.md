@@ -1,6 +1,6 @@
 # HTTP 与 WebSocket API
 
-本文件描述邻语 LANLink v1.7.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)，Linux 客户端与跨平台服务端见 [LINUX.md](LINUX.md)，macOS/Android/HarmonyOS/iOS 原生客户端见 [MOBILE.md](MOBILE.md)。v1.7.0 新增 Linux 客户端与 Linux/macOS/HarmonyOS PC 服务端，沿用同一套 REST/WS，没有新增 API 版本前缀或平台专用协议。
+本文件描述邻语 LANLink v1.8.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)，Linux 客户端与跨平台服务端见 [LINUX.md](LINUX.md)，macOS/Android/HarmonyOS/iOS 原生客户端见 [MOBILE.md](MOBILE.md)。v1.8.0 新增服务端 DSH 升级、职位等级、员工工作记录与派发、全端远程桌面；沿用同一套 REST/WS，没有新增 API 版本前缀或平台专用协议。
 
 ## 约定
 
@@ -474,8 +474,31 @@ WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会
 
 主机连接、任务派发与主机注册的细节见 [AI.md](AI.md)；API Key 随任务下发给受信任的设备主机，只在明文 ws:// 局域网链路上传输。
 
+### 职位、员工工作与 DSH 升级（v1.8.0）
+
+职位是组织级自定义名称和数字职级：`rank` 为 1–999，数字越大越资深；`canManage=true` 表示可以向下管理（只能管理严格低于自己职级的员工，同级与上级不可管理）。人类管理员（`role=admin`）始终拥有管理权限。
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/org/positions` | 登录 | 职位列表（含 `memberCount`） |
+| `GET /api/org/agents` | 登录 | 员工 Agent 列表；附加 `position` 与 `canManage`。没有管理权限时省略 `persona` |
+| `PUT /api/org/agents/:id` | 管理员或该员工的上级 | 更新员工 `name` / `persona` / `skills` / `description` / `greeting` / `enabled` |
+| `GET /api/org/agents/:id/work?limit=200` | 管理员或该员工的上级 | 该员工最近工作运行与 `ai_work_events`（thinking / text / tool_call / tool_result / status）；上限 1–1000 |
+| `POST /api/org/agents/:id/dispatch` | 管理员或该员工的上级 | 请求体 `{ message }`（≤4000 字）；随时以当前用户身份向员工发起私聊任务，返回 `{ conversation, message, agentId }` |
+| `GET /api/conversations/:id/work?limit=200` | 会话成员 | 该会话的最近运行、工作事件与 `latestRun` |
+| `GET /api/admin/positions` / `POST /api/admin/positions` | 管理员 | 列出/创建职位；创建体 `{ name, rank, canManage }`，名称 ≤30 |
+| `PUT /api/admin/positions/:id` / `DELETE /api/admin/positions/:id` | 管理员 | 修改/删除职位；删除会清空成员的 `position_id` |
+| `PUT /api/admin/users/:id/position` | 管理员 | 请求体 `{ positionId }` 或 `{ positionId: null }`；可赋给真人与员工 Agent |
+| `GET /api/admin/dsh-upgrade` | 管理员 | 当前/内置/最新 DSH 版本、`updateAvailable`、平台、npm 命令、最近升级任务日志与 `canRollback` |
+| `POST /api/admin/dsh-upgrade/check` | 管理员 | 从 npm registry 检查 `@deepseek-ai/dsh` 的 `latest` 并记录时间 |
+| `POST /api/admin/dsh-upgrade/install` | 管理员 | 请求体 `{ version }`；后台 `npm install --ignore-scripts` 到数据目录、校验包版本后切换到该 `lib/bin.js`，广播 `ai:dsh-update` 与 `ai:update` |
+| `POST /api/admin/dsh-upgrade/rollback` / `POST /api/admin/dsh-upgrade/reset-bundled` | 管理员 | 回滚到升级前命令/入口或恢复内置运行时 |
+
+设备主机 WebSocket 新增主机 → 服务端 `{ type: "host:progress", runId, item }`：`item` 的 `kind` 可为 `thinking`、`text`、`tool_call`、`tool_result`、`status`，`content` 最长 6000 字符。服务端写入 `ai_work_events` 并通过 WebSocket 广播 `{ type: "ai:work", event }`；管理员和该员工的所有上级即使不在该会话也会收到（普通成员仅能看自己所在会话的工作记录）。`ai:run` 现在也用于群聊中每个员工独立运行的状态；`ai:run.status` 为 `queued|running|done|failed`。
+
+远程桌面（v1.8.0）：`remote:hello` 的 `capable` 表示该客户端能否共享本机屏幕；请求方不必 `capable`，但移动端（平台含 android/ios/iphone/ipad/harmony/mobile）只能请求查看，服务端拒绝其控制请求与 `remote:input`。仅 `platform=win32` 的目标可授予控制；Linux/macOS Electron 主机可共享屏幕作只读查看，其他平台（浏览器、轻壳）不能共享。管理员把主机绑定为员工 Agent 后，服务端会将该主机所属用户已登记设备的 `allow_assist`/`allow_control` 置 1（仍须逐次同意，非自动接受）。
 ## 限制与版本
 
-- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version`、Windows 两个 exe 的文件版本和各平台服务端的 `--version` 中。当前为 `1.7.0`；API 尚无独立版本前缀。
+- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version`、Windows 两个 exe 的文件版本和各平台服务端的 `--version` 中。当前为 `1.8.0`；API 尚无独立版本前缀。
 - 服务端为单进程本地服务，无外部数据库、无 Redis。所有状态以本机 SQLite 与 uploads 文件为准；通话表是内存态。
 - 文件下载鉴权、无 HTTPS/TLS、无速率限制等已知边界请见 [ARCHITECTURE.md](ARCHITECTURE.md) 与根目录 [README.md](../README.md) 的“安全边界与已知限制”。

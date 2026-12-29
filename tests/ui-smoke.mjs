@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { EventEmitter } from "node:events";
 import { createLanLinkServer } from "../server/src/app.mjs";
 
 const ROOT = path.resolve(import.meta.dir, "..");
@@ -74,6 +75,7 @@ async function api(pathname, method = "GET", body, token) {
   return data;
 }
 let aiHostSocket = null;
+let employeeHostClient = null;
 let remoteUiSocket = null;
 function connectAiHost(hostToken) {
   return new Promise((resolve, reject) => {
@@ -682,9 +684,11 @@ try {
     let composition = new win.Event("compositionend", { bubbles: true });
     Object.defineProperty(composition, "data", { value: "远程文字" });
     doc.querySelector(".remote-ime-input").dispatchEvent(composition);
-    await waitFor(() => bridgeCalls.input.some((x) => x.id === requestId && x.event.kind === "text" && x.event.text === "远程文字"), 4000, "IME text goes to the Electron input bridge for the active control session");
+    const relayedIme = await bobRemote.next((m) => m.type === "remote:input" && m.id === requestId && m.event.kind === "text" && m.event.text === "远程文字", 4000, "relayed IME text for the active control session");
+    assert(relayedIme.event.text === "远程文字", "controller IME text is relayed through the server to the target device");
     win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }));
-    await waitFor(() => bridgeCalls.input.some((x) => x.id === requestId && x.event.kind === "text" && x.event.text === "a"), 4000, "keyboard text goes to the Electron input bridge");
+    const relayedKey = await bobRemote.next((m) => m.type === "remote:input" && m.id === requestId && m.event.kind === "text" && m.event.text === "a", 4000, "relayed keyboard text");
+    assert(relayedKey.event.text === "a", "controller keyboard text is relayed through the server to the target device");
     click(doc.querySelector('.remote-overlay-tool[title*="收起"]'));
     await waitFor(() => state.remote.overlaySessionId === null && !doc.querySelector(".remote-overlay"), 3000, "minimize closes the overlay but keeps the active session");
     assert(state.remote.active.some((s) => s.id === requestId), "session remains active after minimize");
@@ -694,7 +698,8 @@ try {
     composition = new win.Event("compositionend", { bubbles: true });
     Object.defineProperty(composition, "data", { value: "重开后仍可控制" });
     doc.querySelector(".remote-ime-input").dispatchEvent(composition);
-    await waitFor(() => bridgeCalls.input.some((x) => x.event.text === "重开后仍可控制"), 3000, "reopened overlay restores input and sends text");
+    const relayedReopen = await bobRemote.next((m) => m.type === "remote:input" && m.id === requestId && m.event.text === "重开后仍可控制", 4000, "reopened overlay relayed text");
+    assert(relayedReopen.event.kind === "text", "reopened overlay restores input and relays text to the target device");
     overlay = doc.querySelector(".remote-overlay");
     click(buttonByText("结束会话", overlay));
     const ended = await bobRemote.next((m) => m.type === "remote:session:ended" && m.session.id === requestId, 5000, "Bob receives session end");
@@ -791,8 +796,8 @@ try {
     await waitFor(() => state.me === null && !!doc.querySelector("#login-username"), 5000, "logout Dora before employee setup");
     await loginAs("admin", "Admin#456", "UI Smoke Employee Admin");
     const hostRes = await api("/api/ai/hosts", "POST", { name: "运营电脑", platform: "win32", version: "1.5.0" }, state.token);
-    const hostClient = await connectAiHost(hostRes.token);
-    await hostClient.next("host:welcome", 5000, "employee host welcome");
+    employeeHostClient = await connectAiHost(hostRes.token);
+    await employeeHostClient.next("host:welcome", 5000, "employee host welcome");
     ss.selectTab("admin");
     await waitFor(() => state.admin.loaded === true && !!doc.querySelector(".admin-view"), 6000, "admin view for employee host");
     click([...doc.querySelectorAll(".admin-nav-item")].find((b) => b.textContent.includes("AI 助手")));
@@ -832,6 +837,104 @@ try {
     assert(frpStatus.config.hasToken === true && frpStatus.config.enabled === false, "FRP token is stored write-only and tunnel stays stopped");
     assert(frpStatus.publicUrl === "http://203.0.113.20:3210", "server derives the public IPv4 URL used by remote clients");
     assert(doc.querySelector(".frp-help-card")?.textContent.includes("frps.toml"), "FRP panel includes frps setup guidance");
+  });
+
+  await step("24. Admin defines custom positions and assigns them to a human manager and the employee Agent", async () => {
+    click([...doc.querySelectorAll(".admin-nav-item")].find((b) => b.textContent.includes("职位等级")));
+    await waitFor(() => !!doc.querySelector(".pos-form-panel") && state.admin.positions.length === 0, 5000, "positions panel rendered");
+    let posForm = doc.querySelector(".pos-form-panel form");
+    setValue(posForm.querySelector('input[maxlength="30"]'), "董事长");
+    setValue(posForm.querySelector('input[type="number"]'), "100");
+    submitForm(posForm);
+    await waitFor(() => state.admin.positions.some((p) => p.name === "董事长" && p.rank === 100 && p.canManage === true), 5000, "chairman position created");
+    posForm = doc.querySelector(".pos-form-panel form");
+    setValue(posForm.querySelector('input[maxlength="30"]'), "员工");
+    setValue(posForm.querySelector('input[type="number"]'), "10");
+    const manageToggle = posForm.querySelector('.pos-toggle input[type="checkbox"]');
+    manageToggle.checked = false;
+    manageToggle.dispatchEvent(new win.Event("change", { bubbles: true }));
+    submitForm(posForm);
+    await waitFor(() => state.admin.positions.length === 2 && state.admin.positions.some((p) => p.name === "员工" && p.rank === 10 && p.canManage === false), 5000, "staff position created");
+    const chairman = state.admin.positions.find((p) => p.name === "董事长");
+    const staff = state.admin.positions.find((p) => p.name === "员工");
+    const adminRow = [...doc.querySelectorAll(".pos-member-row")].find((r) => r.textContent.includes("@admin"));
+    assert(!!adminRow, "admin appears in the position assignment list");
+    selectOption(adminRow.querySelector(".pos-select"), String(chairman.id));
+    await waitFor(() => state.users.find((u) => u.username === "admin")?.positionName === "董事长", 5000, "human manager position assigned");
+    const agentUser = state.users.find((u) => u.isAgent && u.nickname === "销售助理·小陈");
+    assert(!!agentUser, "employee Agent is present in the assignment list");
+    const agentRow = [...doc.querySelectorAll(".pos-member-row")].find((r) => r.textContent.includes("@" + agentUser.username));
+    assert(!!agentRow && agentRow.textContent.includes("员工 Agent"), "employee Agent row is clearly labelled");
+    selectOption(agentRow.querySelector(".pos-select"), String(staff.id));
+    await waitFor(() => state.users.find((u) => u.id === agentUser.id)?.positionName === "员工", 5000, "employee Agent position assigned");
+    await waitFor(() => state.admin.positions.find((p) => p.id === chairman.id)?.memberCount === 1 && state.admin.positions.find((p) => p.id === staff.id)?.memberCount === 1, 3000, "position member counts reflect assignments");
+    assert(doc.body.textContent.includes("董事长") && doc.body.textContent.includes("员工 Agent"), "custom ranks and agent tag are rendered");
+  });
+
+  await step("25. Manager sees employee Agent thinking/work live and dispatches a new task from the workbench", async () => {
+    ss.selectTab("work");
+    await waitFor(() => !!doc.querySelector(".work-view") && state.org.loaded && state.org.agents.length === 1, 6000, "agent workbench loaded");
+    await waitFor(() => doc.querySelectorAll(".work-agent-card").length === 1, 3000, "manageable employee card rendered");
+    const orgAgent = state.org.agents[0];
+    assert(orgAgent.canManage === true && orgAgent.position?.name === "员工", "workbench exposes the assigned position and management permission");
+    assert(doc.querySelector(".work-agent-card").textContent.includes("员工"), "workbench card shows the employee position");
+    await waitFor(() => !!doc.querySelector("#agent-work-dispatch"), 3000, "work dispatch form rendered");
+    setValue(doc.querySelector("#agent-work-dispatch"), "请整理今日客户跟进并给出下一步行动");
+    submitForm(doc.querySelector(".work-dispatch"));
+    const job = await employeeHostClient.next("host:run", 5000, "workbench dispatch host:run");
+    assert(String(job.job?.prompt).includes("请整理今日客户跟进并给出下一步行动"), "workbench dispatch reaches the bound employee computer");
+    employeeHostClient.send({ type: "host:progress", runId: job.runId, item: { kind: "thinking", content: "先核对今日客户跟进清单，再整理优先级。" } });
+    await waitFor(() => [...doc.querySelectorAll(".work-event.thinking")].some((e) => e.textContent.includes("先核对今日客户跟进清单")), 6000, "thinking stream appears in manager workbench");
+    employeeHostClient.send({ type: "host:progress", runId: job.runId, item: { kind: "tool_call", content: "读取今日客户跟进记录" } });
+    employeeHostClient.send({ type: "host:progress", runId: job.runId, item: { kind: "tool_result", content: "共找到 3 条客户跟进记录" } });
+    await waitFor(() => [...doc.querySelectorAll(".work-event.tool_call")].some((e) => e.textContent.includes("读取今日客户跟进记录")) && [...doc.querySelectorAll(".work-event.tool_result")].some((e) => e.textContent.includes("共找到 3 条客户跟进记录")), 6000, "tool call and tool result appear in workbench");
+    employeeHostClient.send({ type: "host:result", runId: job.runId, ok: true, result: { finalResponse: "今日已跟进 3 位客户，下一步：明天上午回访高意向客户。", dshSessionId: "ui-smoke-v18-session" } });
+    await waitFor(() => doc.querySelector(".work-run-state.done") && [...doc.querySelectorAll(".work-event.text")].some((e) => e.textContent.includes("今日已跟进 3 位客户")), 7000, "final work result appears in workbench");
+    assert([...doc.querySelectorAll(".work-event.status")].some((e) => e.textContent.includes("任务完成")), "completion status is recorded in work log");
+    assert(doc.querySelector(".work-filters") && doc.querySelectorAll(".work-filter").length >= 5, "work log exposes kind filters");
+  });
+
+  await step("26. Admin checks, installs and rolls back a DSH runtime upgrade through the upgrade panel", async () => {
+    const upgrade = server.dshUpgradeService;
+    const prevFetch = upgrade.fetchImpl;
+    const prevSpawn = upgrade.spawnImpl;
+    const prevRuntimeDir = process.env.LANLINK_DSH_RUNTIME_DIR;
+    process.env.LANLINK_DSH_RUNTIME_DIR = path.join(ROOT, "runtime", "build");
+    upgrade.fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ version: "0.4.0-rc.1" }) });
+    upgrade.spawnImpl = (_command, args) => {
+      const prefix = args[args.indexOf("--prefix") + 1];
+      const pkg = path.join(prefix, "node_modules", "@deepseek-ai", "dsh");
+      fs.mkdirSync(path.join(pkg, "lib"), { recursive: true });
+      fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.4.0-rc.1" }), "utf8");
+      fs.writeFileSync(path.join(pkg, "lib", "bin.js"), "// ui smoke stub\n", "utf8");
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
+      setTimeout(() => child.emit("close", 0), 20);
+      return child;
+    };
+    try {
+      ss.selectTab("admin");
+      await waitFor(() => state.admin.loaded === true && !!doc.querySelector(".admin-view"), 5000, "admin view for DSH upgrade");
+      click([...doc.querySelectorAll(".admin-nav-item")].find((b) => b.textContent.includes("DSH 升级")));
+      await waitFor(() => state.admin.dshUpgrade.loaded === true && !!doc.querySelector(".dsh-cards"), 6000, "DSH upgrade panel loaded");
+      assert(state.admin.dshUpgrade.status.current === "0.3.0-rc.4" && state.admin.dshUpgrade.status.source === "bundled", "bundled DSH runtime is shown as current");
+      assert(doc.querySelector(".dsh-cards").textContent.includes("0.3.0-rc.4") && doc.body.textContent.includes("检查更新"), "current runtime version and update controls are rendered");
+      click(buttonByText("检查更新"));
+      await waitFor(() => state.admin.dshUpgrade.status.latest === "0.4.0-rc.1" && state.admin.dshUpgrade.status.updateAvailable === true, 5000, "DSH update check returns latest version");
+      await waitFor(() => !!doc.querySelector(".dsh-banner.update") && doc.querySelector(".dsh-banner.update").textContent.includes("0.4.0-rc.1"), 3000, "update available banner rendered");
+      click(buttonByText("安装 0.4.0-rc.1"));
+      await waitFor(() => state.admin.dshUpgrade.status?.source === "custom" && state.admin.dshUpgrade.status?.current === "0.4.0-rc.1", 9000, "DSH upgrade completes and activates");
+      assert(state.admin.dshUpgrade.status.job?.status === "done" && state.admin.dshUpgrade.status.job?.stage === "done", "upgrade job reports done");
+      await waitFor(() => !!doc.querySelector(".dsh-job-summary.done") && doc.querySelector(".dsh-job-summary.done").textContent.includes("升级完成"), 4000, "upgrade completion is rendered");
+      assert(state.admin.dshUpgrade.status.canRollback === true && state.admin.dshUpgrade.status.rollbackVersion === "0.3.0-rc.4", "rollback target is the previous bundled version");
+      click(buttonByText("回滚到 0.3.0-rc.4"));
+      await waitFor(() => state.admin.dshUpgrade.status.source === "bundled" && state.admin.dshUpgrade.status.current === "0.3.0-rc.4", 5000, "DSH rollback restores bundled runtime");
+      assert(state.admin.dshUpgrade.status.canRollback === false, "rollback clears previous state");
+    } finally {
+      upgrade.fetchImpl = prevFetch;
+      upgrade.spawnImpl = prevSpawn;
+      if (prevRuntimeDir === undefined) delete process.env.LANLINK_DSH_RUNTIME_DIR; else process.env.LANLINK_DSH_RUNTIME_DIR = prevRuntimeDir;
+    }
   });
 
   assert(errors.length === 0, "no Vue/app console.error calls during UI flow (got " + errors.length + ")");

@@ -49,11 +49,12 @@ function hostDto(row, online) {
 
 /** AI agent, credentials, host scheduling and persistent conversation service. */
 export class AiService {
-  constructor({ db, dataDir, vault, plugins, sendToUser, broadcast, sendToConversation, insertMessage, insertSystemMessage }) {
+  constructor({ db, dataDir, vault, plugins, org, sendToUser, broadcast, sendToConversation, insertMessage, insertSystemMessage }) {
     this.db = db;
     this.dataDir = dataDir;
     this.vault = vault || new AiVault(dataDir);
     this.plugins = plugins || null;
+    this.org = org || null;
     this.sendToUser = sendToUser;
     this.broadcast = broadcast;
     this.sendToConversation = sendToConversation;
@@ -66,6 +67,7 @@ export class AiService {
     this.hostBusy = new Map();
     this.hostConnections = new Map();
     this.waiting = new Map();
+    this.workSeq = new Map();
     this._recoverStaleRuns();
   }
 
@@ -415,6 +417,13 @@ export class AiService {
     if (!host) return;
     const [hostId] = host;
     if (msg.type === "host:ping") { try { ws.send(JSON.stringify({ type: "host:pong", time: now() })); } catch {} return; }
+    if (msg.type === "host:progress") {
+      const runId = Number(msg.runId);
+      const wait = this.waiting.get(runId);
+      if (!wait || wait.ws !== ws || wait.hostId !== hostId || !msg.item) return;
+      this._recordWork(runId, msg.item);
+      return;
+    }
     if (msg.type !== "host:result") return;
     const runId = Number(msg.runId);
     const wait = this.waiting.get(runId);
@@ -535,6 +544,15 @@ export class AiService {
     const resume = !isGroup && !!(session && session.dsh_session_id && session.host_id === hostId);
     let skillPrompt = pluginCtx.skillPrompt || "";
     if (agentRow.skills) skillPrompt += "\n\n【岗位技能与工作规范】\n" + agentRow.skills;
+    const agentPosition = this.org?.positionOfUser(agentRow.user_id);
+    if (agentPosition) {
+      skillPrompt += "\n\n【组织职位】你是「" + agentPosition.name + "」（职级 " + agentPosition.rank + "）。";
+      if (agentPosition.canManage) {
+        const subs = this.org.subordinatesForAgent(agentRow.user_id);
+        skillPrompt += "\n你拥有向下管理权限。你的下级 Agent 员工：" + (subs.length ? subs.map((s) => s.nickname + (s.position_name ? "（" + s.position_name + "）" : "")).join("、") : "（暂无）") + "。你可以用 @昵称 给下级员工派活、要求其汇报；不得越级指挥同级或上级。";
+        skillPrompt += this._subordinateWorkContext(agentRow);
+      } else skillPrompt += "\n这是非管理岗位，请专注于本职工作。";
+    }
     if (isGroup) skillPrompt += "\n\n" + this._groupContext(conv, agentRow);
     let prompt = String(promptRow?.content || "");
     if (isGroup && promptRow?.sender_id) {
@@ -564,6 +582,21 @@ export class AiService {
     return "【群聊协作规则】\n你正在 LANLink 群聊「" + String(conv.name || "未命名群聊") + "」中与同事和 Agent 员工协作。\n群成员：" + names + "。\n请像真实的团队成员一样简洁回复，只处理与你岗位相关的工作。需要某位成员接续时，在回复正文中写 @昵称；被 @ 的员工 Agent 会自动收到你的消息。不要 @ 自己，也不要反复 @ 没有新信息的成员。";
   }
 
+  /** Give agent supervisors the same subordinate work ledger human managers can open. */
+  _subordinateWorkContext(agentRow) {
+    const subs = this.org?.subordinatesForAgent(agentRow.user_id) || [];
+    if (!subs.length) return "\n【下级员工最近工作记录】暂无下级员工。";
+    const ids = subs.map((s) => s.agent_id);
+    const rows = this.db.query("SELECT e.*, u.nickname FROM ai_work_events e JOIN ai_agents a ON a.id = e.agent_id JOIN users u ON u.id = a.user_id WHERE e.agent_id IN (" + ids.map(() => "?").join(",") + ") ORDER BY e.id DESC LIMIT 24").all(...ids).reverse();
+    if (!rows.length) return "\n【下级员工最近工作记录】暂无工作记录。";
+    const labels = { thinking: "思考", text: "正文", tool_call: "调用工具", tool_result: "工具结果", status: "状态" };
+    let out = "\n【下级员工最近工作记录】\n以下是下级员工最近的工作记录（含思考、工具调用与结果）。你可以据此验收、追问或安排下一步，但不要凭空编造未记录的内容。\n";
+    for (const row of rows) {
+      out += "- " + (row.nickname || "员工") + " · " + (labels[row.kind] || row.kind) + "：" + String(row.content || "").replace(/\s+/g, " ").slice(0, 500) + "\n";
+    }
+    return out.length > 6000 ? out.slice(0, 6000) + "\n…（工作记录过长，已截断）" : out;
+  }
+
   _emitRun(runId) {
     const row = this.db.query("SELECT * FROM ai_runs WHERE id = ?").get(runId);
     if (row) this.sendToConversation?.(row.conversation_id, { type: "ai:run", run: runDto(row) });
@@ -574,6 +607,59 @@ export class AiService {
     return row ? runDto(row) : null;
   }
 
+  _workDto(row) {
+    return { id: row.id, runId: row.run_id, conversationId: row.conversation_id, agentId: row.agent_id, seq: row.seq, kind: row.kind, content: row.content || "", createdAt: row.created_at };
+  }
+
+  _recordWork(runId, item) {
+    if (!item || typeof item !== "object") return null;
+    const kind = String(item.kind || "").slice(0, 30);
+    if (!["thinking", "text", "tool_call", "tool_result", "status"].includes(kind)) return null;
+    const content = String(item.content || "").replace(/\u0000/g, "").trim().slice(0, 6000);
+    if (!content) return null;
+    const run = this.db.query("SELECT id, conversation_id, agent_id FROM ai_runs WHERE id = ?").get(runId);
+    if (!run) return null;
+    let seq = this.workSeq.get(runId);
+    if (!seq) seq = Number(this.db.query("SELECT COALESCE(MAX(seq), 0) AS n FROM ai_work_events WHERE run_id = ?").get(runId)?.n || 0);
+    seq += 1; this.workSeq.set(runId, seq);
+    const res = this.db.query("INSERT INTO ai_work_events (run_id, conversation_id, agent_id, seq, kind, content, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(runId, run.conversation_id, run.agent_id, seq, kind, content, now());
+    const event = this._workDto(this.db.query("SELECT * FROM ai_work_events WHERE id = ?").get(Number(res.lastInsertRowid)));
+    this.sendToConversation?.(run.conversation_id, { type: "ai:work", event });
+    this._notifyWorkControllers(event);
+    return event;
+  }
+
+  /** Managers may not be members of the conversation, yet must still see live work. */
+  _notifyWorkControllers(event) {
+    if (!event || !this.sendToUser) return;
+    let rows = [];
+    try {
+      rows = this.db.query("SELECT u.id, u.role, u.position_id FROM users u WHERE u.banned = 0 AND u.is_agent = 0 AND (u.role = 'admin' OR u.position_id IS NOT NULL)").all();
+    } catch { return; }
+    for (const row of rows) {
+      if (row.role === "admin" || this.org?.canManageAgent(row.id, event.agentId)) {
+        try { this.sendToUser(row.id, { type: "ai:work", event }); } catch {}
+      }
+    }
+  }
+
+  _workSnapshot(whereSql, args, limit = 200) {
+    const n = Math.max(1, Math.min(1000, Number(limit) || 200));
+    const runs = this.db.query("SELECT * FROM ai_runs WHERE " + whereSql + " ORDER BY id DESC LIMIT 8").all(...args).map(runDto);
+    const ids = runs.map((r) => r.id);
+    let events = [];
+    if (ids.length) events = this.db.query("SELECT * FROM ai_work_events WHERE run_id IN (" + ids.map(() => "?").join(",") + ") ORDER BY id DESC LIMIT ?").all(...ids, n).reverse().map((r) => this._workDto(r));
+    return { runs, events, latestRun: runs[0] || null };
+  }
+
+  workForConversation(conversationId, opts = {}) { return this._workSnapshot("conversation_id = ?", [conversationId], opts.limit); }
+  workForAgent(agentId, opts = {}) {
+    const agent = this.db.query("SELECT a.*, u.nickname, u.username, u.avatar FROM ai_agents a JOIN users u ON u.id = a.user_id WHERE a.id = ?").get(agentId);
+    if (!agent) throw new HttpError(404, "员工 Agent 不存在", "NOT_FOUND");
+    const snap = this._workSnapshot("agent_id = ?", [agentId], opts.limit);
+    return { agent: { ...agentDto(agent, { admin: true }), position: this.org?.positionOfUser(agent.user_id) || null, employeeHostId: this._employeeHostForAgent(agent.id)?.id || null, online: this._employeeHostAvailable(agent.id) }, ...snap };
+  }
+
   _groupAgentRows(conversationId) {
     return this.db.query("SELECT a.*, u.nickname, u.username, u.avatar FROM conversation_members cm JOIN ai_agents a ON a.user_id = cm.user_id JOIN users u ON u.id = a.user_id WHERE cm.conversation_id = ? ORDER BY a.id").all(conversationId);
   }
@@ -582,13 +668,20 @@ export class AiService {
     const body = String(content || "");
     const ids = new Set((Array.isArray(mentions) ? mentions : []).map((v) => Number(v)).filter(Boolean));
     const everyone = /@(?:全体|所有)(?:Agent|agent|AI|ai)/.test(body);
-    return this._groupAgentRows(conversationId).filter((a) => {
+    let result = this._groupAgentRows(conversationId).filter((a) => {
       if (!a.enabled || a.user_id === excludeUserId) return false;
       if (everyone || ids.has(a.user_id)) return true;
       if (a.nickname && body.includes("@" + a.nickname)) return true;
       if (a.username && body.includes("@" + a.username)) return true;
       return false;
     });
+    // An Agent employee holding a management position may only assign work to
+    // lower-ranked Agent employees. Ordinary agents keep the v1.5 peer rules.
+    const sender = excludeUserId ? this.db.query("SELECT is_agent FROM users WHERE id = ?").get(excludeUserId) : null;
+    if (sender?.is_agent && this.org?.positionOfUser(excludeUserId)) {
+      result = result.filter((a) => this.org.canAgentManageAgent(excludeUserId, a.user_id));
+    }
+    return result;
   }
 
   _groupChainCount(conversationId, promptMessageId) {
@@ -601,7 +694,11 @@ export class AiService {
   }
 
   _dispatchGroupAgents(conversationId, message) {
-    const agents = this._mentionedAgents(conversationId, message.content, message.mentions, message.sender_id || 0);
+    // Messages sent over HTTP/WS are hydrated DTOs (senderId), while rows read
+    // from SQLite use sender_id. Without normalizing, an agent's own reply
+    // would look like an anonymous sender and bypass hierarchy filtering.
+    const senderUserId = Number(message.senderId ?? message.sender_id ?? message.sender?.id ?? 0) || 0;
+    const agents = this._mentionedAgents(conversationId, message.content, message.mentions, senderUserId);
     if (!agents.length) return;
     const settings = this.getSettings();
     if (!settings.enabled) { this.insertSystemMessage(conversationId, "管理员已停用 AI 助手功能。"); return; }
@@ -611,7 +708,7 @@ export class AiService {
       if (checked.error) { this.insertSystemMessage(conversationId, checked.error); return; }
     }
     const latestHuman = this.db.query("SELECT m.sender_id FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.conversation_id = ? AND m.revoked_at IS NULL AND u.is_agent = 0 ORDER BY m.id DESC LIMIT 1").get(conversationId);
-    const runUserId = Number(latestHuman?.sender_id || message.sender_id || 0);
+    const runUserId = Number(latestHuman?.sender_id || senderUserId || 0);
     let warned = false;
     for (const agent of agents) {
       if (!this._employeeHostAvailable(agent.id)) {
@@ -695,11 +792,12 @@ export class AiService {
       const start = now();
       this.db.query("UPDATE ai_runs SET status = 'running', host_id = ?, started_at = ?, updated_at = ?, error = '', detail = '' WHERE id = ?").run(hostId, start, start, run.id);
       this._emitRun(run.id);
+      this._recordWork(run.id, { kind: "status", content: "开始执行任务" });
       const job = this._buildJob(run, hostId, credential);
       if (hostId === SERVER_HOST) {
         const workspace = path.join(this.dataDir, "ai", "workspaces", String(run.user_id), String(run.conversation_id));
         const dshHome = path.join(this.dataDir, "ai", "homes", String(run.user_id));
-        runDshJob({ ...job, workspace, dshHome }).then((result) => {
+        runDshJob({ ...job, workspace, dshHome, onWork: (item) => this._recordWork(run.id, item) }).then((result) => {
           this._finishSuccess(run.id, hostId, result);
         }).catch((err) => {
           this._failRun(run.id, hostId, err);
@@ -743,6 +841,9 @@ export class AiService {
         this.db.query("INSERT INTO ai_sessions (conversation_id, agent_id, user_id, dsh_session_id, host_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET agent_id = excluded.agent_id, user_id = excluded.user_id, dsh_session_id = excluded.dsh_session_id, host_id = excluded.host_id, updated_at = excluded.updated_at").run(run.conversation_id, run.agent_id, run.user_id, String(result.dshSessionId), hostId, ts, ts);
       }
       this.db.query("UPDATE ai_runs SET status = 'done', detail = ?, error = '', finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running'").run(text(result.finishReason || "completed", 100), ts, ts, runId);
+      const lastTextEvent = this.db.query("SELECT content FROM ai_work_events WHERE run_id = ? AND kind = 'text' ORDER BY seq DESC LIMIT 1").get(runId);
+      if (!lastTextEvent || lastTextEvent.content !== finalText.slice(0, 6000)) this._recordWork(runId, { kind: "text", content: finalText });
+      this._recordWork(runId, { kind: "status", content: "任务完成" });
       this._emitRun(runId);
       if (conv?.type === "group" && inserted) this._dispatchGroupAgents(run.conversation_id, inserted);
     } catch (err) { this._failRun(runId, hostId, err); }
@@ -755,6 +856,7 @@ export class AiService {
     const message = String(err?.message || err || "AI 运行失败").slice(0, MAX_RUN_ERROR);
     const ts = now();
     this.db.query("UPDATE ai_runs SET status = 'failed', error = ?, finished_at = ?, updated_at = ? WHERE id = ?").run(message, ts, ts, runId);
+    this._recordWork(runId, { kind: "status", content: "任务失败：" + message });
     try { this.insertSystemMessage(run.conversation_id, "⚠️ AI 助手运行失败：" + message); } catch {}
     this._emitRun(runId);
   }

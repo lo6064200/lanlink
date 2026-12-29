@@ -1,6 +1,45 @@
 # 邻语 LANLink 验证记录
 
-## v1.7.0 — 当前版本（2026-12-29）
+## v1.8.0 — 当前版本（2026-12-29）
+
+验证目录：`E:\dsh model\lanlink`；构建/测试主机：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2。本机仍没有 Linux、macOS 或 HarmonyOS PC 运行环境，没有手机真机或 Mac/Xcode。
+
+### 结论（2026-12-29）
+
+- 新增：管理员 DSH 在线升级/回滚、可管理职位等级与向下派发、员工工作事件与「员工工作」页、全端远程桌面查看（移动只读、Linux 仅共享画面、Windows 才可注入控制输入）及控制输入转发修复。源码与文档见 [V18.md](V18.md)、[API.md](API.md)、[AGENTS.md](AGENTS.md)、[REMOTE.md](REMOTE.md)。
+- `bun run test:all` 退出码 0：`bun test tests` **62 个测试通过、0 失败、973 条 `expect()` 断言**（10 个文件，14.41 秒；新增 `tests/v18.test.mjs` 4 个用例）；`bun run test:ui` **26 步冒烟全部通过，0 条 console.error**（新增第 24–26 步：职位等级、员工工作/派发、DSH 升级面板）。`bun run test:client` 两个 Electron 主进程 mock 场景 PASS；`bun run runtime:verify` 退出 0（15,026 ms），真实内置 DSH 0.3.0-rc.4 对本地 mock Messages API 通过，工具/图片/推理强度断言保持不变。没有真实在线 LLM Key 验证。
+- `LANLink-Server.exe --version` 输出 `LANLink Server 1.8.0`；两个 exe 的 FileVersion 为 `1.8.0.0` / `1.8.0`。Android versionCode 180 / versionName 1.8.0，HarmonyOS 1800000 / 1.8.0，macOS package 与 iOS `MARKETING_VERSION` 均为 1.8.0。`release/SHA256SUMS.txt` 的 14 个文件全部重新计算并匹配（清单自身 1,328 B，SHA-256 `fb859c382ed40a2bfb78985792bc33cc046a6da332a6ec6947bca121553c9cc3`）。
+- 一次测试过程记录：交叉平台构建后 gitignored 的 `server/src/embedded-frp.mjs` 留在最后一个 darwin-arm64 目标，`test:all` 的 embedded frpc 用例因此失败；执行 `bun scripts/embed-frp.mjs` 恢复默认 win32-x64 后重跑，全部 62 个测试通过。发布前最终结果以此次通过为准，开发与发布步骤已补充该注意事项。
+
+### v1.8.0 构建与产物（14 个附件 + 清单）
+
+| 发布文件 | 字节数 | SHA-256 | 说明 |
+| --- | ---: | --- | --- |
+| `LANLink-Server.exe` | 322,418,172 | `40c6f7e5fd9381b9e7d72b52c0077c575b3e574e12fed14ae76185cf3d3ba8a9` | Windows x64，FileVersion 1.8.0.0 |
+| `LANLink-Client.exe` | 259,145,225 | `145a47f3de4dcf268d6ea72a2c6e14302f49820d719b54e3c6f603fa2b62f513` | Windows x64，FileVersion 1.8.0 |
+| `LANLink-Server-Linux-x64` | 361,641,802 | `e47166c76df67d8d6e33d27b774817addf34f22386c013744a1ea27b8efe7e34` | ELF x86-64，内嵌 linux-x64 DSH + frpc |
+| `LANLink-Server-Linux-arm64` | 339,218,935 | `4b8c1447723527e78550388a3c85bba415f4f72ce7a22cbd07e5d724a972abde` | ELF AArch64，内嵌 linux-arm64 DSH + frpc |
+| `LANLink-Server-macOS-x64` | 316,702,407 | `8035c19509d1d9fd71cd5fa7c7d2c05b567b51e70a96c93011e7f65cd31b1b4a` | Mach-O x86-64，未签名/未公证 |
+| `LANLink-Server-macOS-arm64` | 300,026,995 | `8263dd43b40b4cde021a317fc1959ad54990d5f152a5aae070936a64aaf99a1c` | Mach-O arm64，未签名/未公证 |
+| `LANLink-Server-HarmonyOS-PC-arm64.tar.gz` | 267,026,777 | `f2e0022758377e7ee8dab7db5556b7ac35b306d911482d933d550dba9c294aad` | arm64 Linux 服务端 + 启动脚本；仅限有 Linux 兼容环境的 HarmonyOS PC |
+| `LANLink-Client-Linux-x64.tar.gz` | 313,383,859 | `721886e5eaf02281eda42fb96259e92539bda477d59331b95a46dd07c9d60b43` | Electron 45.8.2 完整客户端，含 linux-x64 DSH 与 setuid chrome-sandbox |
+| `LANLink-Client-Linux-arm64.tar.gz` | 309,555,487 | `cd3c29e6471265117231bb8351783e9ca56884c30416067730f1e4faf539bfdb` | Electron 45.8.2 完整客户端，含 linux-arm64 DSH |
+| `LANLink-macOS-1.8.0-x64.zip` | 125,043,329 | `a3b4438c123e9769a1973465d40ba5414101f5e232c88820b570577b16ef88be` | Electron 轻量连接壳，未在 Mac 启动 |
+| `LANLink-macOS-1.8.0-arm64.zip` | 120,730,656 | `416b48afcce48667afccde162299fd04ae0e7da0520bbb0ff7cc3de6281a4a1a` | Electron 轻量连接壳，未在 Mac 启动 |
+| `LANLink-Android-1.8.0.apk` | 1,277,167 | `f4d4e4f6f6f35d2369e70d5940d1dc218a282921f0ed31ab48d65300d5267eb3` | WebView 壳，调试签名，versionCode 180 / 1.8.0 |
+| `LANLink-HarmonyOS-1.8.0.hap` | 167,181 | `d9dedf3513e4250e276f9cf7c3dbabfe90a5dc60e442e0ac97bfcfc3d42825ed` | ArkUI/ArkWeb，未签名，versionCode 1800000 / 1.8.0 |
+| `LANLink-iOS-1.8.0-source.zip` | 9,497 | `813bbf1181dede6479dbdd3a73e58fe40da748571beba42889c6b8b0f893021f` | 仅 Xcode 工程 + Swift/Info.plist，**不是 IPA** |
+
+### v1.8.0 验证边界
+
+- 职位权限、上级 @ 约束、员工 thinking/工具事件、随时派发及 DSH 检查/安装/回滚均由本地临时数据库、模拟主机/事件和模拟 npm 覆盖；**未连接真实 npm registry 下载或安装新版本，也未验证升级后新版本 DSH 的真实 AI 任务**。真实升级需管理员按 [V18.md](V18.md) 自行验证并准备回滚。
+- 远程桌面 v1.8 的移动端只读、Linux 仅查看、Windows 控制授权与控制输入转发由 WebSocket/协议/前端 store 自动化覆盖；**未启动真实 Chromium/Electron 窗口、屏幕采集或 SendInput，未做双机/公网测试，也未在 Linux 实机验证共享画面**。
+- 跨平台服务端/客户端、Android/HarmonyOS 壳、macOS zip 与 iOS 源码仍是交叉构建和元数据/结构/哈希检查；没有在目标系统实际启动，iOS 未在 Xcode 编译。全部产物未签名/公证（Android 为调试签名，HarmonyOS 未签名，iOS 仅自签名源码）。
+- 既有边界继续适用：无真实在线 LLM Key 调用，无真实移动设备/摄像头/麦克风/通知/WebRTC 测试，无真实公网 frps/frpc 与云安全组测试；DSH 升级包与插件以服务端用户权限执行，详见 [SECURITY.md](../SECURITY.md)。
+
+---
+
+## v1.7.0 — 历史版本（2026-12-29）
 
 验证目录：`E:\dsh model\lanlink`；构建/测试主机：Windows x64、Bun 1.5.0、Node.js 26.13.1、Go 1.27.5（仅交叉编译 frp）、Electron 45.8.2；Android JDK 21 / SDK 35 / Gradle 8.11.1，HarmonyOS SDK 26.0.0.38 / hvigor 6.26.8。**本机没有 Linux、macOS 或 HarmonyOS PC 运行环境；没有手机真机或 Mac/Xcode。**
 
@@ -43,7 +82,7 @@
 
 ---
 
-## v1.6.0 — 当前版本（2026-12-29）
+## v1.6.0 — 历史版本（2026-12-29）
 
 验证目录：`E:\dsh model\lanlink`；环境：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、electron-builder 26.18.0、JDK 21、Android SDK 35 / Build Tools 35、Gradle 8.11.1、hvigor 6.26.8、HarmonyOS SDK 26.0.0.38 Beta。**没有 Mac / Xcode，也没有 Android/HarmonyOS/iOS 真机**。
 

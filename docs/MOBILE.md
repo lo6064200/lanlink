@@ -141,8 +141,8 @@ $env:NODE_PATH = (Resolve-Path '<hvigor 工具目录>/node_modules').Path
 
 ## 5. 验证结果与边界
 
-- 自动化：v1.7.0 下 `bun run test:all` = 58 个服务端/WS 测试、862 条断言通过 + 23 步 UI smoke 通过（0 console.error）；`bun run test:client` 仍通过。v1.7.0 另有 11 个 `tests/v17.test.mjs` 用例覆盖目标运行时/服务端结构。详见 [VERIFICATION.md](VERIFICATION.md)。
-- 本机重新构建并核验：Windows Server/Client exe（FileVersion 1.7.0）、Android APK（versionCode 170 / versionName 1.7.0）、HarmonyOS HAP（versionCode 1700000 / versionName 1.7.0）和 macOS x64/arm64 zip（1.7.0）。macOS zip 检查了 ASAR 与包结构；没有 Mac 启动日志；Linux/macOS 服务端和 Linux 客户端仅作结构/哈希/头检查，未实机启动。
+- 自动化：v1.8.0 下 `bun run test:all` = 62 个服务端/WS 测试、973 条断言通过 + 26 步 UI smoke 通过（0 console.error）；`bun run test:client` 仍通过。v1.8.0 另有 4 个 `tests/v18.test.mjs` 用例覆盖职位等级、员工工作事件与 DSH 升级面板，11 个 `tests/v17.test.mjs` 用例覆盖目标运行时/服务端结构。详见 [VERIFICATION.md](VERIFICATION.md)。
+- 本机重新构建并核验：Windows Server/Client exe（FileVersion 1.8.0）、Android APK（versionCode 180 / versionName 1.8.0）、HarmonyOS HAP（versionCode 1800000 / versionName 1.8.0）和 macOS x64/arm64 zip（1.8.0）。macOS zip 检查了 ASAR 与包结构；没有 Mac 启动日志；Linux/macOS 服务端和 Linux 客户端仅作结构/哈希/头检查，未实机启动。
 - 未验证：iOS 编译/签名/运行、macOS app 实际启动、Android/HarmonyOS 真机安装与运行、真机摄像头/麦克风授权、通知权限/点击、文件选择、WebRTC 语音视频通话、后台/弱网/多端同步、系统 DownloadManager 和 Harmony 文件下载。我们也不声称 iOS 工程一定能无改动编译。
 - 若要接入公网，先按 [AGENTS.md](AGENTS.md) 配置 FRP；客户端连接地址与端口必须可达。公网 HTTP/WS 为明文，建议再加 HTTPS 反向代理或 VPN。
 

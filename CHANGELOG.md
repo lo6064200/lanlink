@@ -1,5 +1,28 @@
 # 更新日志
 
+## v1.8.0 — 2026-12-29
+
+### 新增：DSH 在线升级、职位等级、员工工作透明与全端远程桌面
+
+- **服务端 DSH 升级**：管理后台新增「DSH 升级」页。只有管理员可检查 npm 上 `@deepseek-ai/dsh` 的 latest、选择版本安装到独立的 `dsh-upgrades/v<version>` 目录、验证入口后切换 `ai_dsh_*` 覆盖，并在需要时回滚或恢复内置 `0.3.0-rc.4`。安装使用 `--omit=dev --ignore-scripts`，进度/日志通过 `ai:dsh-update` 实时同步，支持 `LANLINK_DSH_REGISTRY` / `LANLINK_NPM_COMMAND`。详见 [docs/V18.md](docs/V18.md)。
+- **自定义职位等级与向下管理**：管理员可创建董事长/总经理/部长/主管/经理/组长等职位，定义 1–999 的 rank（越大越高）与 `canManage`；给真人或员工 Agent 分配职位。拥有可管理职位且 rank 更高的上级（含 Agent 上级）可以查看/修改下级员工 Agent 的工作并派发任务，同级、上级和越级 @ 不触发。职位会注入员工系统提示。
+- **员工工作透明与随时派发**：新增「员工工作」页与 `ai_work_events` 表；本地 AI 主机通过 `onWork`，远端主机通过 `host:progress` 上报 `thinking/text/tool_call/tool_result/status`，服务端持久化并向会话成员和有权限的管理者广播 `ai:work`。管理员或上级可以随时通过 `POST /api/org/agents/:id/dispatch` 给员工下新任务；有管理职位的 Agent 任务会附带其下级最近 24 条工作记录作为监督上下文。
+- **全客户端远程桌面**：所有已登录客户端（桌面、macOS 轻壳、移动 WebView、浏览器）都能请求查看远程屏幕；手机/平板只读，必须手动进入「远程」页，不能发控制请求，服务端拒绝移动端 control 并强制降级/拒绝 input。Linux 完整 Electron 客户端可与 Windows 一样共享屏幕供查看，但输入注入仍只有 Windows，服务端仅允许对 `win32` 主机授予 control。修复 v1.4–v1.7 Web 控制层误把输入注入控制端本机的 bug，控制输入现在经 `remote:input` 正确转发。员工主机绑定成功后默认将 `allow_assist/allow_control` 置 1（仍需逐次同意）。
+- **数据与迁移**：新增 `org_positions`、`ai_work_events` 表与 `users.position_id` 列；启动时自动迁移。新增设置 `ai_dsh_version` / `ai_dsh_update_checked_at` / `ai_dsh_update_latest`；升级运行时保存在 `lanlink-data/dsh-upgrades/`。
+- **版本**：Server/Client 及 Windows 打包版本升至 1.8.0；新增 `docs/V18.md`、`tests/v18.test.mjs` 与 UI 冒烟第 24–26 步。
+
+### 安全边界
+
+- 工作事件包含模型的 thinking 与工具结果：仅管理员、有权限的上级（`canManageAgent`）或同一会话成员可读；不会注入 API Key 或系统提示。模型思考可能为空/不完整；群聊内容仍可能影响提示，未新增 AI 沙箱。
+- DSH 升级依赖服务器能访问 npm registry 且本机有 npm；未独立签名校验或自动兼容性回归，升级失败会显示错误，需管理员自行确认后回滚。`--ignore-scripts` 只禁包生命周期脚本，DSH 本体仍是受信任的服务端代码。
+- 远程桌面仍是经服务器中转的明文 WebSocket JPEG（约 5 fps），无 TLS/E2E、音频、剪贴板或文件传输；桌面 Electron 共享需要用户逐次同意。Linux 主机仅可查看（未实机验证屏幕共享）；macOS/移动壳/浏览器不能作为共享主机。
+- 自动化测试使用模拟 npm 进程/registry 与合成 JPEG/输入事件，未验证真实升级后的 0.4 运行时 AI 任务、真实屏幕采集/输入、真实 Electron 窗口或双机/公网链路；未在 Linux 实机验证远程桌面共享。
+
+### 验证
+
+- `bun run test:all`：62 个测试、973 条断言通过；新增 `tests/v18.test.mjs` 4 个用例与远程桌面移动端/Linux 门禁断言；UI 冒烟 26 步、0 console.error。`bun run test:client` 与 `bun run runtime:verify` 通过。
+- Windows Server/Client 重新构建并写入 1.8.0 版本；其余跨平台产物随 1.8.0 一并重建/校验，详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+
 ## v1.7.0 — 2026-12-29
 
 ### 新增：Linux 客户端，Linux/macOS/HarmonyOS PC 服务端

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { state, closeRemoteControl, endRemoteSession, registerRemoteFrameListener, toast } from "../store/index.js";
+import { state, closeRemoteControl, endRemoteSession, registerRemoteFrameListener, sendRemoteInput, toast } from "../store/index.js";
 import {
   MonitorSmartphone, Hand, Eye, Square, Loader2, ShieldAlert, Keyboard, Lock, Maximize2, Minimize2,
   MousePointer2, CircleStop, Info,
@@ -42,14 +42,14 @@ function bridge() { try { return window.lanlinkDesktop && window.lanlinkDesktop.
 function inputSessionId() { return session.value?.id || mountedSessionId; }
 function send(event) {
   if (!control.value) return;
-  const b = bridge(), id = inputSessionId();
-  if (!b || !id) return;
-  try { Promise.resolve(b.sendInput(id, event)).catch(() => {}); } catch {}
+  const id = inputSessionId();
+  if (!id) return;
+  sendRemoteInput(id, event);
 }
 function sendForced(event) {
-  const b = bridge(), id = inputSessionId();
-  if (!b || !id) return;
-  try { Promise.resolve(b.sendInput(id, event)).catch(() => {}); } catch {}
+  const id = inputSessionId();
+  if (!id) return;
+  sendRemoteInput(id, event);
 }
 function sendText(text) {
   const value = String(text || "");

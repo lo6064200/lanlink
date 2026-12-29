@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed } from "vue";
 import { state, selectTab, openConversation, openNewChat, openProfile, logout } from "../store/index.js";
-import { MessageSquare, Building2, UserRound, ShieldCheck, Plus, Search, LogOut, Settings, Pin, BellOff, Wifi, WifiOff, Users, Bot, Puzzle, MonitorSmartphone } from "lucide-vue-next";
+import { MessageSquare, Building2, UserRound, ShieldCheck, Plus, Search, LogOut, Settings, Pin, BellOff, Wifi, WifiOff, Users, Bot, Puzzle, MonitorSmartphone, ClipboardList } from "lucide-vue-next";
 import UserAvatar from "./UserAvatar.vue";
 import { fmtListTime, conversationPreview, avatarBackground } from "../utils/format.js";
 
@@ -22,6 +22,7 @@ const navItems = computed(() => {
     { key: "directory", label: "通讯录", icon: Building2 },
     { key: "friends", label: "好友", icon: UserRound, badge: incomingCount.value },
     { key: "ai", label: "AI 助手", icon: Bot },
+    { key: "work", label: "员工工作", icon: ClipboardList },
     { key: "remote", label: "远程", icon: MonitorSmartphone, badge: remoteIncomingCount.value },
     { key: "plugins", label: "插件", icon: Puzzle },
   ];
@@ -104,7 +105,7 @@ async function doLogout() {
     </template>
     <div v-else class="sidebar-fill">
       <div class="sidebar-fill-icon"><component :is="navItems.find((n) => n.key === state.tab)?.icon || MessageSquare" :size="24" /></div>
-      <p>{{ state.tab === "directory" ? "按部门浏览公司通讯录" : state.tab === "friends" ? "管理你的好友关系" : state.tab === "ai" ? "配置 AI 助手与你的工作主机" : state.tab === "remote" ? "请求协助、远程控制或共享本机屏幕" : state.tab === "plugins" ? "查看服务器统一管理的插件技能" : "LANLink 管理后台" }}</p>
+      <p>{{ state.tab === "directory" ? "按部门浏览公司通讯录" : state.tab === "friends" ? "管理你的好友关系" : state.tab === "ai" ? "配置 AI 助手与你的工作主机" : state.tab === "work" ? "查看员工 Agent 的思考与工作，并随时派活" : state.tab === "remote" ? "请求协助、远程控制或共享本机屏幕" : state.tab === "plugins" ? "查看服务器统一管理的插件技能" : "LANLink 管理后台" }}</p>
     </div>
 
     <div class="sidebar-user">

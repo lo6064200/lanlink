@@ -1,10 +1,10 @@
-# 一人公司 Agent 控制台（v1.5.0 引入；v1.7.0 跨平台补充）
+# 一人公司 Agent 控制台（v1.5.0 引入；v1.8.0 职位与工作透明）
 
 LANLink v1.5.0 把「组织成员 + 电脑员工 Agent + 群聊协作 + 公网接入」连在一起：管理员用**注册审核**控制谁可以加入组织，把已登录的桌面电脑登记为有名字、岗位人格和技能的**员工 Agent**（Windows 为实测路径，Linux 完整客户端共用入口但未实机验证）；员工在群里 @ 某位员工，指令只会在绑定的那台电脑上执行，员工之间还可以用 @ 接力协作。服务端附带 frpc，可把本机 3210 服务经 FRP 暴露到公网 IPv4，客户端填公网地址即可连接。
 
-> 定位仍是可信任团队的自托管工具，不是零信任公网 SaaS。下述功能自 v1.5.0 起提供，v1.7.0 的服务端/客户端平台新增见文首提示。
+> 定位仍是可信任团队的自托管工具，不是零信任公网 SaaS。下述功能自 v1.5.0 起提供；v1.8.0 增加自定义职位等级和向下管理、员工工作事件流与随时派发、服务端 DSH 升级。
 
-> v1.7.0 平台边界：Windows 客户端保留完整的员工 Agent 绑定与远程桌面能力；Linux 客户端是同一套完整 Electron 桌面客户端（可连接任意 LAN/公网服务器；共用 AI 工作主机入口但 Linux 实机路径未验证，远程桌面仍仅 Windows）。macOS、Android、HarmonyOS 与 iOS 是轻量连接壳，不会自动登记 AI 工作主机，也没有 Windows 的远程桌面被控/输入桥。员工 Agent 绑定和完整的远程控制仍使用 Windows 桌面客户端；各端限制见 [LINUX.md](LINUX.md) 与 [MOBILE.md](MOBILE.md)。
+> v1.8.0 平台边界：Windows 与 Linux 完整 Electron 客户端共用 AI 工作主机入口（Windows 已实测，Linux 实机路径未验证）；所有客户端都能请求远程查看，手机只读并须进入「远程」页后显示；Windows 主机可接受控制，Linux 主机只能共享屏幕供只读查看。macOS、Android、HarmonyOS 与 iOS 是轻量连接壳，不会自动登记 AI 工作主机。各端限制见 [LINUX.md](LINUX.md)、[MOBILE.md](MOBILE.md) 与 [REMOTE.md](REMOTE.md)。
 
 ## 1. 注册方式：关闭 / 管理员审核 / 开放
 
@@ -152,6 +152,15 @@ allowPorts = [{ start = 3210, end = 3210 }]
 
 ## 6. 验证与相关文档
 
-- 自动化：`tests/v15.test.mjs`（注册审核、员工绑定与专属主机路由、群聊 @ 指令与接力、8 条链路上限）、`tests/frp.test.mjs`（配置校验、令牌不回显、frpc.toml 生成/状态）、`tests/v17.test.mjs`（跨平台目标、目标运行时与内嵌 frpc/服务端结构）、`tests/ui-smoke.mjs` 第 21–23 步（注册申请审核、员工绑定、公网接入面板）。
+- 自动化：`tests/v15.test.mjs`（注册审核、员工绑定与专属主机路由、群聊 @ 指令与接力、8 条链路上限）、`tests/frp.test.mjs`（配置校验、令牌不回显、frpc.toml 生成/状态）、`tests/v17.test.mjs`（跨平台目标、目标运行时与内嵌 frpc/服务端结构）、`tests/v18.test.mjs`（职位权限、员工工作事件/派发、上级 @ 约束、DSH 升级/回滚）、`tests/remote.test.mjs`（全端只读/移动端门禁/Windows 控制）、`tests/ui-smoke.mjs` 第 21–26 步（注册申请审核、员工绑定、公网接入、职位等级、员工工作、DSH 升级）。
 - 真实公网 frps/frpc 互通、云安全组、真实 LLM 输出与多机协同仍属手工验证范围；当前 CI/本机验证使用本地模拟。
 - 相关：[API.md](API.md)、[ARCHITECTURE.md](ARCHITECTURE.md)、[FEATURES.md](FEATURES.md)、[SECURITY.md](../SECURITY.md)、[VERIFICATION.md](VERIFICATION.md)。
+
+## 7. v1.8.0：职位等级、工作可见与 DSH 升级
+
+- 管理员在「管理后台 → 职位等级」创建职位：名称（≤30 字）、数字职级 `rank`（1–999，越大越资深）、`canManage`。把职位分配给真人成员或员工 Agent；员工列表和群成员会带职位名。
+- 可管理判断：全局管理员可管理全部员工；普通管理者必须是该员工本身或其上级（有 `canManage` 职位且职级严格更高）。同级、上级、没有职位的成员不能查看或派发该员工。没有职位的员工 Agent 之间保留 v1.5 的 @ 接力；一旦有职位，只有其上级（或管理员）的 @ 才会派发。
+- 上级可在左侧「员工工作」页查看可管理员工的最近运行和 thinking / text / tool_call / tool_result / status 事件；事件来自本地 DSH 的 session.event 或设备主机 `host:progress`，写入 `ai_work_events`，通过 `ai:work` 广播。管理员与上级即使不在会话内也会收到；普通成员仅能查询自己所在会话。
+- 「员工工作」页的文本框可以随时向上级可见的员工派发工作（≤4000 字），不必等到群聊 @；服务端创建/复用与员工的私聊、插入消息并触发原 AI 任务队列。上级的新任务会附带其下属最近 24 条工作摘要作为上下文；没有任务取消、历史全量导出或跨主机重试。
+- 管理员在「管理后台 → DSH 升级」检查 npm registry 的 latest、安装指定版本或回滚到升级前/内置版本。升级用 `npm install --omit=dev --ignore-scripts` 到数据目录，校验版本后切换入口；任务日志只在内存。升级不会改变原有 DSH 安全 patch 或工具权限，但所选 npm 依赖代码会在服务器权限下加载，须仅使用可信来源。
+- 把主机绑定为员工 Agent 时，服务端把该主机所属用户已登记远程设备的 allow_assist/allow_control 置 1（默认允许被请求，仍需逐次确认）；远程桌面本身是给外出时向他人展示画面的补充，不是派发 Agent 任务的主通道。完整接口见 [V18.md](V18.md) 与 [API.md](API.md)。

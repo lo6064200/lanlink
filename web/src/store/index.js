@@ -6,7 +6,7 @@ import { sortConversations, msgPreview, conversationPreview, fmtClock } from "..
 function emptyRemoteState() {
   return {
     connected: false, status: "offline", error: "",
-    deviceId: "", deviceName: "", platform: "", capable: false,
+    deviceId: "", deviceName: "", platform: "", capable: false, canShare: false, isMobile: false,
     devices: [], pending: [], active: [], history: [],
     sources: [], selectedSourceId: "", sourcesLoading: false, captureError: "",
     requestBusy: false, respondingId: null, overlaySessionId: null, sharing: false,
@@ -37,9 +37,10 @@ export const state = reactive({
   tab: "chats",
   online: {},
   wsStatus: "offline",
-  ai: { loaded: false, loading: false, status: null, error: "", desktopHosts: [], runs: {} },
+  ai: { loaded: false, loading: false, status: null, error: "", desktopHosts: [], runs: {}, workTick: 0 },
   plugins: { loaded: false, loading: false, items: [], enabledCount: 0 },
-  admin: { loaded: false, sub: "overview", settings: null, groups: [], loading: false, ai: { loaded: false, loading: false, settings: null, agents: [], hosts: [], companyKey: null }, plugins: { loaded: false, loading: false, items: [], catalog: [], stats: { total: 0, installed: 0, userInstalls: 0 } } },
+  org: { loaded: false, loading: false, agents: [], positions: [] },
+  admin: { loaded: false, sub: "overview", settings: null, groups: [], loading: false, positions: [], ai: { loaded: false, loading: false, settings: null, agents: [], hosts: [], companyKey: null }, plugins: { loaded: false, loading: false, items: [], catalog: [], stats: { total: 0, installed: 0, userInstalls: 0 } }, dshUpgrade: { loaded: false, loading: false, status: null } },
   ui: { profileOpen: false, profileTab: "profile", newChatOpen: false, newChatMode: "direct", userCard: null, groupInfoOpen: false, mobileChat: false, lightbox: null, filePreview: null, highlightId: null, replyTo: null },
   toasts: [],
   isNearBottom: true,
@@ -492,8 +493,9 @@ export function clearSessionState() {
   state.me = null; state.conversations = []; state.activeId = null; state.activeDetail = null; state.messages = []; state.members = [];
   state.hasMoreBefore = false; state.hasMoreAfter = false; state.loadingConversation = false; state.loadingOlder = false;
   state.users = []; state.departments = []; state.friends = { friends: [], incoming: [], outgoing: [] };
-  state.tab = "chats"; state.online = {}; state.plugins = { loaded: false, loading: false, items: [], enabledCount: 0 }; state.admin = { loaded: false, sub: "overview", settings: null, groups: [], loading: false, ai: { loaded: false, loading: false, settings: null, agents: [], hosts: [], companyKey: null }, plugins: { loaded: false, loading: false, items: [], catalog: [], stats: { total: 0, installed: 0, userInstalls: 0 } } };
-  state.ai = { loaded: false, loading: false, status: null, error: "", desktopHosts: [], runs: {} };
+  state.tab = "chats"; state.online = {}; state.plugins = { loaded: false, loading: false, items: [], enabledCount: 0 }; state.admin = { loaded: false, sub: "overview", settings: null, groups: [], loading: false, positions: [], ai: { loaded: false, loading: false, settings: null, agents: [], hosts: [], companyKey: null }, plugins: { loaded: false, loading: false, items: [], catalog: [], stats: { total: 0, installed: 0, userInstalls: 0 } }, dshUpgrade: { loaded: false, loading: false, status: null } };
+  state.org = { loaded: false, loading: false, agents: [], positions: [] };
+  state.ai = { loaded: false, loading: false, status: null, error: "", desktopHosts: [], runs: {}, workTick: 0 };
   state.ui.profileOpen = false; state.ui.newChatOpen = false; state.ui.userCard = null; state.ui.groupInfoOpen = false; state.ui.mobileChat = false;
   state.isNearBottom = true; state.wsStatus = "offline";
   helloCount = 0; activeSeq++;
@@ -548,6 +550,13 @@ function remotePlatformLabel() {
   try { if (window.lanlinkDesktop && window.lanlinkDesktop.platform) return window.lanlinkDesktop.platform; } catch {}
   return (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "web";
 }
+function remoteMobileClient() {
+  if (remoteBridge()) return false;
+  const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+  if (/LANLinkMobile|Android|iPhone|iPad|iPod|HarmonyOS|Mobile/i.test(ua)) return true;
+  try { if (window.matchMedia && window.matchMedia("(max-width: 760px)").matches && window.matchMedia("(pointer: coarse)").matches) return true; } catch {}
+  return false;
+}
 function bindRemoteBridge() {
   if (remoteBridgeBound) return;
   const b = remoteBridge();
@@ -568,7 +577,12 @@ export function connectRemote() {
   state.remote.deviceId = ensureRemoteDeviceId();
   try { state.remote.deviceName = localStorage.getItem("lanlink.device") || "LANLink 桌面端"; } catch { state.remote.deviceName = "LANLink 桌面端"; }
   state.remote.platform = remotePlatformLabel();
-  state.remote.capable = !!(b && b.supported);
+  state.remote.isMobile = remoteMobileClient();
+  state.remote.canShare = !!(b && b.supported);
+  // Every client may request/view a shared screen. Only a real desktop shell can host
+  // a screen or inject input; phones identify as "mobile" so the server keeps them read-only.
+  state.remote.capable = state.remote.canShare;
+  if (state.remote.isMobile) state.remote.platform = "mobile";
   state.remote.status = "connecting"; state.remote.error = "";
   let socket;
   try { socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws/remote?token=" + encodeURIComponent(state.token)); }
@@ -695,7 +709,7 @@ function syncRemoteAfterChange() {
   const selfId = state.remote.deviceId;
   if (!state.remote.overlaySessionId) {
     const outgoing = state.remote.active.find((s) => s.requesterDeviceId === selfId);
-    if (outgoing) state.remote.overlaySessionId = outgoing.id;
+    if (outgoing && !state.remote.isMobile) state.remote.overlaySessionId = outgoing.id;
   }
   if (state.remote.overlaySessionId && !state.remote.active.some((s) => s.id === state.remote.overlaySessionId)) state.remote.overlaySessionId = null;
   syncRemoteGates(); syncHostCapture();
@@ -724,6 +738,12 @@ function applyRemoteInput(sessionId, event) {
   const s = state.remote.active.find((x) => x.id === sessionId);
   if (!s || s.targetDeviceId !== state.remote.deviceId || s.grantedMode !== "control") return;
   Promise.resolve(b.sendInput(sessionId, event)).catch(() => {});
+}
+/** Controller -> server relay. Never inject controller-side input locally. */
+export function sendRemoteInput(sessionId, event) {
+  const s = state.remote.active.find((x) => x.id === sessionId);
+  if (!s || s.requesterDeviceId !== state.remote.deviceId || s.grantedMode !== "control") return false;
+  return sendRemote({ type: "remote:input", id: sessionId, event });
 }
 export function requestRemoteAccess(targetDeviceId, mode = "assist", note = "") {
   if (!state.token) { toast("请先登录后再请求远程协助", "error"); return false; }
@@ -784,7 +804,7 @@ async function startHostCapture() {
   if (hostCapture || hostCaptureStarting) return;
   hostCaptureStarting = true;
   try {
-    if (!remoteBridge() || !remoteBridge().supported) throw new Error("仅 Windows 桌面客户端可以共享屏幕");
+    if (!remoteBridge() || !remoteBridge().supported) throw new Error("当前客户端不支持屏幕共享");
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== "function") throw new Error("当前客户端不支持屏幕共享");
     if (!state.remote.sources.length) { try { await loadRemoteSources(); } catch {} }
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: false });
@@ -834,7 +854,7 @@ function syncHostCapture() {
 }
 export async function loadRemoteSources() {
   const b = remoteBridge();
-  if (!b || !b.supported) { state.remote.sources = []; state.remote.captureError = "仅 Windows 桌面客户端支持共享屏幕与远程控制"; return; }
+  if (!b || !b.supported) { state.remote.sources = []; state.remote.captureError = "当前客户端不支持共享本机屏幕"; return; }
   state.remote.sourcesLoading = true;
   try {
     const res = await b.listSources();
@@ -953,6 +973,7 @@ function handleWsMessage(msg) {
     case "ai:update": {
       loadAiStatus().catch(() => {});
       loadDirectory().catch(() => {});
+      if (state.org.loaded) loadOrgAgents().catch(() => {});
       if (state.me && state.me.role === "admin" && state.admin.ai.loaded) loadAdminAi().catch(() => {});
       break;
     }
@@ -961,7 +982,9 @@ function handleWsMessage(msg) {
       if (state.me && state.me.role === "admin" && state.admin.plugins.loaded) loadAdminPlugins();
       break;
     }
-    case "ai:run": if (msg.run) state.ai.runs[msg.run.conversationId] = msg.run; break;
+    case "ai:run": if (msg.run) { state.ai.runs[msg.run.conversationId] = msg.run; state.ai.workTick++; } break;
+    case "ai:work": state.ai.workTick++; break;
+    case "ai:dsh-update": if (msg.status) { state.admin.dshUpgrade.status = msg.status; state.admin.dshUpgrade.loaded = true; } break;
     case "session:revoked": {
       const text = msg.reason === "banned" ? "账号已被封禁，请联系管理员" : "登录状态已失效，请重新登录";
       handleForceLogout(text); break;
@@ -1292,6 +1315,77 @@ export async function removeEmployeeBinding(hostId) {
     await Promise.all([loadAdminAi(), loadDirectory(), loadAiStatus()]);
     return true;
   } catch (err) { toast(err.message || "解除员工 Agent 绑定失败", "error"); throw err; }
+}
+
+// ---------- v1.8 org positions, agent supervision and DSH upgrades ----------
+export async function loadOrgAgents() {
+  state.org.loading = true;
+  try {
+    const res = await api("/api/org/agents");
+    state.org.agents = res.agents || [];
+    state.org.loaded = true;
+    return state.org.agents;
+  } catch (err) { toast(err.message || "加载员工 Agent 失败", "error"); return []; }
+  finally { state.org.loading = false; }
+}
+export async function loadAdminPositions() {
+  if (!state.me || state.me.role !== "admin") return [];
+  const res = await api("/api/admin/positions");
+  state.admin.positions = res.positions || [];
+  state.org.positions = state.admin.positions;
+  return state.admin.positions;
+}
+export async function createPosition(payload) {
+  const res = await api("/api/admin/positions", { method: "POST", json: payload });
+  await loadAdminPositions(); return res.position;
+}
+export async function updatePosition(id, payload) {
+  const res = await api("/api/admin/positions/" + id, { method: "PUT", json: payload });
+  await loadAdminPositions(); return res.position;
+}
+export async function deletePosition(id) {
+  const res = await api("/api/admin/positions/" + id, { method: "DELETE" });
+  await Promise.all([loadAdminPositions(), loadDirectory(), state.org.loaded ? loadOrgAgents() : Promise.resolve()]);
+  return res;
+}
+export async function assignUserPosition(userId, positionId) {
+  const res = await api("/api/admin/users/" + userId + "/position", { method: "PUT", json: { positionId: positionId || null } });
+  await Promise.all([loadDirectory(), loadAdminPositions(), state.org.loaded ? loadOrgAgents() : Promise.resolve()]);
+  return res.user;
+}
+export async function loadAgentWork(agentId, limit = 200) {
+  return await api("/api/org/agents/" + agentId + "/work?limit=" + encodeURIComponent(limit));
+}
+export async function dispatchAgentWork(agentId, message) {
+  const res = await api("/api/org/agents/" + agentId + "/dispatch", { method: "POST", json: { message } });
+  loadConversations().catch(() => {});
+  return res;
+}
+export async function loadDshUpgrade() {
+  if (!state.me || state.me.role !== "admin") return null;
+  state.admin.dshUpgrade.loading = true;
+  try {
+    const status = await api("/api/admin/dsh-upgrade");
+    state.admin.dshUpgrade.status = status; state.admin.dshUpgrade.loaded = true;
+    return status;
+  } catch (err) { toast(err.message || "加载 DSH 升级状态失败", "error"); return null; }
+  finally { state.admin.dshUpgrade.loading = false; }
+}
+export async function checkDshUpgrade() {
+  const status = await api("/api/admin/dsh-upgrade/check", { method: "POST" });
+  state.admin.dshUpgrade.status = status; state.admin.dshUpgrade.loaded = true; return status;
+}
+export async function installDshUpgrade(version) {
+  const status = await api("/api/admin/dsh-upgrade/install", { method: "POST", json: { version } });
+  state.admin.dshUpgrade.status = status; state.admin.dshUpgrade.loaded = true; return status;
+}
+export async function rollbackDshUpgrade() {
+  const status = await api("/api/admin/dsh-upgrade/rollback", { method: "POST" });
+  state.admin.dshUpgrade.status = status; state.admin.dshUpgrade.loaded = true; return status;
+}
+export async function resetBundledDsh() {
+  const status = await api("/api/admin/dsh-upgrade/reset-bundled", { method: "POST" });
+  state.admin.dshUpgrade.status = status; state.admin.dshUpgrade.loaded = true; return status;
 }
 
 if (typeof window !== "undefined" && window.lanlinkDesktop && typeof window.lanlinkDesktop.onAiHostStatus === "function" && !window.__lanlinkAiHostBound) {

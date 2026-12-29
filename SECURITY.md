@@ -4,10 +4,11 @@
 
 | 版本 | 安全修复 |
 | --- | --- |
-| 1.7.x | 当前公开版本，接收安全报告（新增 Linux 完整客户端、Linux/macOS 服务端与 HarmonyOS PC Linux 兼容环境服务端包） |
-| 1.6.x | 旧版本，仍接收安全报告；建议升级到 1.7.x（macOS/Android/HarmonyOS 原生壳与 iOS 自签名工程） |
-| 1.5.x | 旧版本，仍接收安全报告；建议升级到 1.7.x（注册审核、员工 Agent 与群 @、内置 frpc 公网接入） |
-| 1.4.x | 旧版本，仍接收安全报告；建议升级到 1.7.x（服务器中转远程桌面） |
+| 1.8.x | 当前公开版本，接收安全报告（DSH 在线升级、职位等级、员工工作事件与全端远程桌面查看） |
+| 1.7.x | 旧版本，仍接收安全报告；建议升级到 1.8.x（Linux 完整客户端、Linux/macOS 服务端与 HarmonyOS PC Linux 兼容环境服务端包） |
+| 1.6.x | 旧版本，仍接收安全报告；建议升级到 1.8.x（macOS/Android/HarmonyOS 原生壳与 iOS 自签名工程） |
+| 1.5.x | 旧版本，仍接收安全报告；建议升级到 1.8.x（注册审核、员工 Agent 与群 @、内置 frpc 公网接入） |
+| 1.4.x | 旧版本，仍接收安全报告；建议升级到 1.8.x（服务器中转远程桌面） |
 | 1.3.x | 旧版本，仍接收安全报告；建议升级到 1.5.x（服务端插件市场） |
 | 1.2.x | 旧版本，仍接收安全报告；建议升级到 1.5.x（内置 DSH、图片理解、联网搜索/网页读取、深度思考） |
 | 1.1.x | 旧版本，仍接收安全报告；建议升级到 1.2.x |
@@ -47,6 +48,9 @@ LANLink 的定位是**可信局域网内的小型团队自托管即时通讯**�
 - **FRP 公网接入（v1.5.0）**：服务端内置官方 frpc v0.72.1 客户端，**不包含 frps 服务端**，不提供 NAT 打洞或 TLS。经公网入口的登录 token、消息、文件、截屏、远程桌面输入和 AI Key 仍是明文 HTTP/WS；如直接暴露，任何能访问该端口的人都能尝试登录或注册（取决于注册方式）。管理后台的 FRP 令牌只写不读，但 `lanlink-data/frp/frpc.toml` 含明文令牌，应限制文件访问并保护备份。`publicUrl` 只是显示地址，不会验证可达性。
 - **原生移动端与 macOS（v1.6.0）**：Android/HarmonyOS WebView 壳和 iOS WKWebView 复用同一套响应式 Web UI，macOS 是独立的 Electron 连接页/主窗口；它们仍使用明文 HTTP/WS、localStorage token 与系统 WebView 的证书校验，没有端到端加密、证书固定或新的设备级授权。Android APK 是调试签名，不能作为发布者身份；HarmonyOS HAP 未签名；iOS 由用户用自己的 Team 签名；macOS zip 未做开发者签名/公证，发布包均需核对 SHA-256。连接页接受任意 http(s) 地址（iOS ATS 允许任意加载，局域网可直连明文），只应连接可信服务器；原生壳不新增离线推送，也不登记 AI 工作主机/远程被控端，远程桌面采集与控制仍仅 Windows Electron。
 - **Linux 客户端与 Linux/macOS/HarmonyOS PC 服务端（v1.7.0）**：Linux 客户端是完整 Electron 45.8.2 桌面应用，和 Windows 共享同一 `client/`、明文 HTTP/WS、localStorage/Electron 本地 token 与 AI 主机逻辑；Linux 上的 AI 主机路径未实机验证，远程桌面桥按 `process.platform==="win32"` 禁用，**Linux 不能采集屏幕或注入输入**。Linux 服务端（ELF x64/arm64）与 macOS 服务端（Mach-O x64/arm64）是同一 Bun 服务端代码，含内置 DSH 与按目标平台自编译的 frpc；未在目标系统启动/联网/防火墙/录音/FRP 实测，发布文件未签名/公证，首次执行前必须核对 `SHA256SUMS.txt`。服务端权限继承启动用户，勿用 root 运行或把可写 dataDir 暴露给不受信用户。HarmonyOS PC arm64 包只是 Linux 服务端 + 启动脚本，要求系统提供可执行 ELF 的 Linux 兼容环境；**不是原生 HAP 服务，不适用于无该环境的纯原生 HarmonyOS**；兼容层安全/网络/目录权限由 HarmonyOS 宿主决定，本机未验证。目标 npm 依赖树按平台隔离构建，但不构成对这些依赖的安全审计。
+- **远程桌面全端查看（v1.8.0）**：所有已登录客户端可请求查看屏幕；移动端（Android/iOS/HarmonyOS/手机 WebView）与浏览器只读，控制请求会被服务端拒绝/降级，手机需主动进入「远程」页。Linux Electron 主机可共享画面供查看，但输入注入仍仅 Windows；服务端只对 win32 目标授予 control。远程画面/输入仍经明文服务器中转，能查看设备列表的已登录账号可看到全部登记设备（未按好友/群隔离）；无 TLS/E2E、无隐私幕布。v1.8 修正控制输入误注入控制端本机的缺陷，控制输入改为经 `remote:input` 转发给被控主机；远程桌面未在 Linux/手机实机验收，Linux 共享画面亦未实测。
+- **职位等级与员工工作透明（v1.8.0）**：`org_positions` 保存管理员定义的可管理职位与 1–999 的 rank；职位与 `users.position_id` 决定谁能查看/派发哪些员工 Agent（全局管理员或职级严格更高的上级）。`ai_work_events` 保存员工运行中的 thinking/text/tool_call/tool_result/status 事件，可被管理员、可管理该员工的上级及同会话成员读取，并通过 `ai:work` 广播；其中可能包含模型思考、提示内容与工具输出，不要把它当作可公开的审计日志。上级下发的任务会附带其下属最近 24 条工作摘要作为监督上下文；没有 token/费用上限或跨主机重试，权限判断在服务端。
+- **DSH 在线升级（v1.8.0）**：仅管理员可检查 npm registry 的 latest、安装指定版本（`--omit=dev --ignore-scripts` 到 `lanlink-data/dsh-upgrades/`）、回滚或恢复内置 0.3.0-rc.4。升级后所选 npm 包代码以服务端用户权限加载，未做独立签名校验或兼容性回归；`--ignore-scripts` 只禁生命周期脚本，不能使不可信包变安全。升级不会放松原有 DSH 安全 patch（终端/文件工具仍禁用），但生产使用前须由管理员确认来源并验证，失败时回滚。`LANLINK_DSH_REGISTRY` 与 `LANLINK_NPM_COMMAND` 只应由可信管理员设置。
 - **其他**：无群通话、无 TURN/TLS 自动化、无移动推送；未做真实 Chromium 窗口或双机 WebRTC 安全验证。`docs/ARCHITECTURE.md` 与 `docs/VERIFICATION.md` 记录更多边界。
 
 ## 部署者最低加固清单

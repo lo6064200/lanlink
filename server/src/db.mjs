@@ -30,6 +30,9 @@ export const DEFAULT_SETTINGS = {
   frp_local_host: "127.0.0.1",
   frp_binary_path: "",
   frp_public_url: "",
+  ai_dsh_version: "",
+  ai_dsh_update_checked_at: "",
+  ai_dsh_update_latest: "",
 };
 
 const SCHEMA = `
@@ -217,6 +220,26 @@ CREATE TABLE IF NOT EXISTS registration_requests (
   review_note TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_registration_requests_status ON registration_requests(status, created_at);
+CREATE TABLE IF NOT EXISTS org_positions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  rank INTEGER NOT NULL DEFAULT 1,
+  can_manage INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_work_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL,
+  conversation_id INTEGER NOT NULL,
+  agent_id INTEGER NOT NULL,
+  seq INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_work_events_run ON ai_work_events(run_id, seq);
+CREATE INDEX IF NOT EXISTS idx_ai_work_events_conv ON ai_work_events(conversation_id, id);
 `;
 
 export function openDatabase(dataDir, options = {}) {
@@ -230,6 +253,8 @@ export function openDatabase(dataDir, options = {}) {
   if (!agentColumns.includes("skills")) db.exec("ALTER TABLE ai_agents ADD COLUMN skills TEXT NOT NULL DEFAULT ''");
   const hostColumns = db.query("PRAGMA table_info(ai_hosts)").all().map((c) => c.name);
   if (!hostColumns.includes("employee_agent_id")) db.exec("ALTER TABLE ai_hosts ADD COLUMN employee_agent_id INTEGER");
+  const userColumns2 = db.query("PRAGMA table_info(users)").all().map((c) => c.name);
+  if (!userColumns2.includes("position_id")) db.exec("ALTER TABLE users ADD COLUMN position_id INTEGER");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_hosts_employee ON ai_hosts(employee_agent_id) WHERE employee_agent_id IS NOT NULL");
   // v1.5.0: the old boolean allow_registration becomes a three-way mode. Preserve
   // sites that explicitly had open registration enabled before upgrading.

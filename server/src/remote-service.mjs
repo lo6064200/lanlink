@@ -5,6 +5,9 @@ const MAX_PENDING_PER_DEVICE = 5;
 const MAX_PENDING_PER_REQUESTER = 3;
 const MAX_FRAME_BYTES = 4 * 1024 * 1024;
 const MAX_NOTE = 200;
+// Phones/tablets may watch a shared screen but never send keyboard or mouse input.
+// Desktop clients identify themselves with platform strings such as win32/darwin/linux.
+const MOBILE_PLATFORM = /android|ios|iphone|ipad|harmony|mobile/i;
 
 function bool(v, fallback = false) {
   if (v === undefined || v === null) return fallback;
@@ -212,7 +215,7 @@ export class RemoteService {
   }
 
   open(ws, meta) {
-    this.conns.set(ws, { ws, userId: meta.userId, sessionId: meta.sessionId, deviceId: null, capable: false, name: "" });
+    this.conns.set(ws, { ws, userId: meta.userId, sessionId: meta.sessionId, deviceId: null, capable: false, name: "", platform: "", mobile: false });
   }
 
   message(ws, raw) {
@@ -260,6 +263,7 @@ export class RemoteService {
     }
     this.deviceSockets.set(deviceId, conn.ws);
     conn.deviceId = deviceId; conn.capable = !!capable; conn.name = name;
+    conn.platform = platform; conn.mobile = MOBILE_PLATFORM.test(platform);
     const row = this.db.query("SELECT d.*, u.nickname, u.username, u.avatar FROM remote_devices d JOIN users u ON u.id = d.user_id WHERE d.device_id = ?").get(deviceId);
     this._send(conn.ws, {
       type: "remote:welcome", deviceId,
@@ -284,15 +288,17 @@ export class RemoteService {
 
   _request(conn, msg) {
     this._requireRegistered(conn);
-    if (!conn.capable) throw new RemoteError("REMOTE_UNSUPPORTED", "当前客户端不支持远程桌面，请使用 Windows 桌面客户端", "request");
     const mode = msg.mode === "control" ? "control" : msg.mode === "assist" ? "assist" : "";
     if (!mode) throw new RemoteError("REMOTE_BAD_MODE", "远程请求模式无效", "request");
+    if (mode === "control" && conn.mobile) throw new RemoteError("REMOTE_VIEW_ONLY", "移动端只能查看远程画面，不能控制鼠标键盘", "request");
     const targetDeviceId = String(msg.targetDeviceId || "");
     if (targetDeviceId === conn.deviceId) throw new RemoteError("REMOTE_SELF", "不能向当前设备发起远程请求", "request");
     const target = this.db.query("SELECT d.*, u.banned, u.is_agent FROM remote_devices d JOIN users u ON u.id = d.user_id WHERE d.device_id = ?").get(targetDeviceId);
     if (!target || target.banned || target.is_agent) throw new RemoteError("REMOTE_NOT_FOUND", "目标设备不存在", "request");
     if (!this.deviceSockets.has(targetDeviceId)) throw new RemoteError("REMOTE_OFFLINE", "对方设备当前离线", "request");
     if (!target.capable) throw new RemoteError("REMOTE_UNSUPPORTED", "对方设备不支持远程桌面", "request");
+    const targetConn = this.conns.get(this.deviceSockets.get(targetDeviceId));
+    if (mode === "control" && (!targetConn || targetConn.platform !== "win32")) throw new RemoteError("REMOTE_VIEW_ONLY", "目标设备仅支持查看，不能接收远程鼠标键盘控制", "request");
     if (mode === "assist" && !target.allow_assist) throw new RemoteError("REMOTE_DISABLED", "对方已关闭远程协助", "request");
     if (mode === "control" && !target.allow_control) throw new RemoteError("REMOTE_DISABLED", "对方已关闭远程控制", "request");
     const active = this.db.query("SELECT id FROM remote_sessions WHERE status = 'active' AND requester_device_id = ? AND target_device_id = ?").get(conn.deviceId, targetDeviceId);
@@ -325,7 +331,8 @@ export class RemoteService {
     const ts = now();
     if (bool(msg.accept)) {
       let grantedMode = "assist";
-      if (row.requested_mode === "control" && msg.grantedMode === "control") grantedMode = "control";
+      const requesterConn = this.conns.get(this.deviceSockets.get(row.requester_device_id));
+      if (row.requested_mode === "control" && msg.grantedMode === "control" && !requesterConn?.mobile && conn.platform === "win32") grantedMode = "control";
       this.db.query("UPDATE remote_sessions SET status = 'active', granted_mode = ?, accepted_at = ?, expires_at = 0, ended_at = NULL, end_reason = '' WHERE id = ?").run(grantedMode, ts, id);
       const session = this._dto(this._sessionRow(id));
       this._sendDevice(row.requester_device_id, { type: "remote:session:started", session });
@@ -374,6 +381,7 @@ export class RemoteService {
 
   _input(conn, msg) {
     this._requireRegistered(conn);
+    if (conn.mobile) throw new RemoteError("REMOTE_VIEW_ONLY", "移动端只能查看远程画面，不能控制鼠标键盘", "input");
     const id = Number(msg.id);
     const row = this._sessionRow(id);
     if (!row) throw new RemoteError("REMOTE_NOT_FOUND", "远程会话不存在", "input");
@@ -383,6 +391,15 @@ export class RemoteService {
     const event = sanitizeInput(msg.event);
     if (!event) throw new RemoteError("REMOTE_BAD_INPUT", "远程输入事件无效", "input");
     this._sendDevice(row.target_device_id, { type: "remote:input", id: row.id, event });
+  }
+
+  /** Called when an admin marks a computer as an employee Agent: its human owner
+   *  then allows both viewing and control by default (requester still needs approval
+   *  on the target device unless the owner explicitly turns sharing off). */
+  grantControlForUser(userId) {
+    const changed = this.db.query("UPDATE remote_devices SET allow_assist = 1, allow_control = 1 WHERE user_id = ?").run(Number(userId));
+    if (changed.changes) this._broadcastDevices();
+    return changed.changes;
   }
 
   _onBinary(conn, bytes) {

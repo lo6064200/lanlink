@@ -12,8 +12,10 @@ import { AiVault } from "./ai-vault.mjs";
 import { PluginService } from "./plugins.mjs";
 import { RemoteService } from "./remote-service.mjs";
 import { FrpService } from "./frp-service.mjs";
+import { OrgService } from "./org-service.mjs";
+import { DshUpgradeService } from "./dsh-upgrade.mjs";
 
-export const VERSION = "1.7.0";
+export const VERSION = "1.8.0";
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -117,6 +119,9 @@ export async function createLanLinkServer(options = {}) {
       online: onlineSet().has(row.id), createdAt: row.created_at, lastSeenAt: row.last_seen_at || null,
       isAgent: !!row.is_agent,
     };
+    const position = orgService.positionOfUser(row.id);
+    dto.positionId = position?.id ?? null; dto.positionName = position?.name || "";
+    dto.positionRank = position?.rank ?? 0; dto.positionCanManage = !!position?.canManage;
     if (row.is_agent) {
       const employee = aiService.employeeHostForUser(row.id);
       if (employee) { dto.online = !!employee.online; dto.employeeHostId = employee.hostId; dto.isEmployeeAgent = true; }
@@ -150,7 +155,7 @@ export async function createLanLinkServer(options = {}) {
     return db.query("SELECT * FROM conversation_members WHERE conversation_id = ? AND user_id = ?").get(convId, userId);
   }
   function getMemberRows(convId) {
-    return db.query("SELECT cm.*, u.username, u.nickname, u.avatar, u.signature, u.title, u.department_id, u.banned, u.last_seen_at, u.role AS global_role, u.is_agent, d.name AS department_name FROM conversation_members cm JOIN users u ON u.id = cm.user_id LEFT JOIN departments d ON d.id = u.department_id WHERE cm.conversation_id = ? ORDER BY CASE cm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, cm.joined_at ASC, cm.user_id ASC").all(convId);
+    return db.query("SELECT cm.*, u.username, u.nickname, u.avatar, u.signature, u.title, u.department_id, u.banned, u.last_seen_at, u.role AS global_role, u.is_agent, u.position_id, d.name AS department_name FROM conversation_members cm JOIN users u ON u.id = cm.user_id LEFT JOIN departments d ON d.id = u.department_id WHERE cm.conversation_id = ? ORDER BY CASE cm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, cm.joined_at ASC, cm.user_id ASC").all(convId);
   }
   function memberDto(row) {
     const dto = {
@@ -162,6 +167,9 @@ export async function createLanLinkServer(options = {}) {
       banned: !!row.banned, online: onlineSet().has(row.user_id), lastSeenAt: row.last_seen_at || null,
       isAgent: !!row.is_agent,
     };
+    const position = orgService.positionOfUser(row.user_id);
+    dto.positionId = position?.id ?? null; dto.positionName = position?.name || "";
+    dto.positionRank = position?.rank ?? 0; dto.positionCanManage = !!position?.canManage;
     if (row.is_agent) {
       const employee = aiService.employeeHostForUser(row.user_id);
       if (employee) { dto.online = !!employee.online; dto.employeeHostId = employee.hostId; dto.isEmployeeAgent = true; }
@@ -258,14 +266,16 @@ export async function createLanLinkServer(options = {}) {
     return msg;
   }
   const pluginService = new PluginService({ db, dataDir, broadcast });
+  const orgService = new OrgService({ db });
   const aiService = new AiService({
     db, dataDir, vault: new AiVault(dataDir),
-    plugins: pluginService,
+    plugins: pluginService, org: orgService,
     sendToUser, broadcast, sendToConversation,
     insertMessage: insertAssistantMessage, insertSystemMessage,
   });
   const remoteService = new RemoteService({ db });
   const frpService = new FrpService({ db, dataDir });
+  const dshUpgradeService = new DshUpgradeService({ db, dataDir, broadcast });
   function isGroupManager(conv, member, user) {
     return user.role === "admin" || (conv.type === "group" && member && (member.role === "owner" || member.role === "admin"));
   }
@@ -499,6 +509,72 @@ export async function createLanLinkServer(options = {}) {
   add("DELETE", "/api/plugins/:id/install", ({ user, params }) => json(pluginService.uninstallForUser(user.id, String(params.id))));
   add("GET", "/api/remote/sessions", ({ user }) => json({ sessions: remoteService.historyForUser(user.id) }));
 
+  // ---------- Positions, Agent supervision, and work ledger ----------
+  add("GET", "/api/org/positions", () => json({ positions: orgService.listPositions() }));
+  add("GET", "/api/org/agents", ({ user }) => {
+    const agents = aiService.listAgents(true).filter((a) => a.employeeHostId).map((a) => {
+      const canManage = user.role === "admin" || orgService.canManageAgent(user.id, a.id);
+      const out = { ...a, position: orgService.positionOfUser(a.userId), canManage };
+      if (!canManage) delete out.persona;
+      return out;
+    });
+    return json({ agents });
+  });
+  add("PUT", "/api/org/agents/:id", ({ user, params, body }) => {
+    const id = parseId(params.id, "员工 Agent");
+    const agent = aiService.listAgents(true).find((a) => a.id === id && a.employeeHostId);
+    if (!agent) throw new HttpError(404, "员工 Agent 不存在", "AGENT_NOT_FOUND");
+    if (user.role !== "admin" && !orgService.canManageAgent(user.id, id)) throw new HttpError(403, "你没有管理这位员工的权限", "FORBIDDEN");
+    const allowed = {};
+    for (const k of ["name", "persona", "skills", "description", "greeting", "enabled"]) if (body[k] !== undefined) allowed[k] = body[k];
+    return json({ agent: aiService.updateAgent(id, allowed) });
+  });
+  add("GET", "/api/org/agents/:id/work", ({ user, params }) => {
+    const id = parseId(params.id, "员工 Agent");
+    if (user.role !== "admin" && !orgService.canManageAgent(user.id, id)) throw new HttpError(403, "你没有查看这位员工工作的权限", "FORBIDDEN");
+    return json(aiService.workForAgent(id));
+  });
+  add("POST", "/api/org/agents/:id/dispatch", ({ user, params, body }) => {
+    const id = parseId(params.id, "员工 Agent");
+    const agent = aiService.listAgents(true).find((a) => a.id === id && a.employeeHostId);
+    if (!agent) throw new HttpError(404, "员工 Agent 不存在或未绑定电脑", "AGENT_NOT_FOUND");
+    if (user.role !== "admin" && !orgService.canManageAgent(user.id, id)) throw new HttpError(403, "你没有管理这位员工的权限", "FORBIDDEN");
+    if (!agent.enabled) throw new HttpError(409, "该员工 Agent 已停用", "AGENT_DISABLED");
+    const content = String(body.message ?? body.content ?? body.prompt ?? "").trim();
+    if (!content) throw new HttpError(400, "派工内容不能为空", "EMPTY_MESSAGE");
+    if (content.length > 4000) throw new HttpError(400, "派工内容最多 4000 字", "TOO_LONG");
+    const target = getUserRow(agent.userId);
+    if (!target || target.banned) throw new HttpError(404, "该员工的账号不可用", "NOT_FOUND");
+    const key = [user.id, agent.userId].sort((a, b) => a - b).join(":");
+    let conv = db.query("SELECT * FROM conversations WHERE direct_key = ?").get(key);
+    let isNew = false;
+    if (!conv) {
+      const ts = now();
+      db.transaction(() => {
+        const res = db.query("INSERT INTO conversations (type, name, direct_key, created_at, updated_at) VALUES ('direct', '', ?, ?, ?)").run(key, ts, ts);
+        conv = db.query("SELECT * FROM conversations WHERE id = ?").get(Number(res.lastInsertRowid));
+        db.query("INSERT INTO conversation_members (conversation_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)").run(conv.id, user.id, ts);
+        db.query("INSERT INTO conversation_members (conversation_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)").run(conv.id, agent.userId, ts);
+      })();
+      isNew = true;
+    }
+    if (isNew) { sendToUser(user.id, { type: "conversation:new", conversationId: conv.id }); sendToUser(agent.userId, { type: "conversation:new", conversationId: conv.id }); }
+    const ts = now();
+    const res = db.query("INSERT INTO messages (conversation_id, sender_id, type, content, mentions, filtered, created_at) VALUES (?, ?, 'text', ?, '[]', 0, ?)").run(conv.id, user.id, content, ts);
+    db.query("UPDATE conversations SET updated_at = ? WHERE id = ?").run(ts, conv.id);
+    db.query("UPDATE conversation_members SET last_read_id = MAX(last_read_id, ?) WHERE conversation_id = ? AND user_id = ?").run(Number(res.lastInsertRowid), conv.id, user.id);
+    const row = db.query("SELECT * FROM messages WHERE id = ?").get(Number(res.lastInsertRowid));
+    const msg = hydrateMessage(row, user.id, getMemberRows(conv.id).map(memberDto));
+    sendToConversation(conv.id, { type: "message:new", message: msg });
+    try { aiService.onUserMessage(conv.id, msg, user); } catch (err) { if (!options.quiet) console.error("[LANLink AI]", err); }
+    return json({ conversation: conversationDto(conv.id, user.id), message: msg, agentId: id });
+  });
+  add("GET", "/api/conversations/:id/work", ({ user, params, url }) => {
+    const convId = parseId(params.id, "会话");
+    if (!getMemberRow(convId, user.id)) throw new HttpError(403, "你不在该会话中", "FORBIDDEN");
+    return json(aiService.workForConversation(convId, { limit: clampInt(url.searchParams.get("limit"), 1, 1000, 200) }));
+  });
+
   // ---------- Admin ----------
   add("GET", "/api/admin/settings", ({ user }) => json(adminSettings(db)), { admin: true });
   add("PUT", "/api/admin/settings", ({ user, body }) => {
@@ -578,6 +654,23 @@ export async function createLanLinkServer(options = {}) {
   add("POST", "/api/admin/frp/stop", async () => json(await frpService.disableAndStop()), { admin: true });
   add("POST", "/api/admin/frp/restart", async () => json(await frpService.restart()), { admin: true });
 
+  add("GET", "/api/admin/positions", () => json({ positions: orgService.listPositions() }), { admin: true });
+  add("POST", "/api/admin/positions", ({ body }) => json({ position: orgService.createPosition(body) }), { admin: true });
+  add("PUT", "/api/admin/positions/:id", ({ params, body }) => json({ position: orgService.updatePosition(parseId(params.id, "职位"), body) }), { admin: true });
+  add("DELETE", "/api/admin/positions/:id", ({ params }) => json(orgService.deletePosition(parseId(params.id, "职位"))), { admin: true });
+  add("PUT", "/api/admin/users/:id/position", ({ params, body }) => {
+    const id = parseId(params.id, "用户");
+    orgService.assignPosition(id, body.positionId ?? null);
+    broadcast({ type: "directory:update" });
+    return json({ user: userDto(getUserRow(id), { admin: true }) });
+  }, { admin: true });
+
+  add("GET", "/api/admin/dsh-upgrade", () => json(dshUpgradeService.status()), { admin: true });
+  add("POST", "/api/admin/dsh-upgrade/check", async () => json(await dshUpgradeService.check()), { admin: true });
+  add("POST", "/api/admin/dsh-upgrade/install", async ({ body }) => json(await dshUpgradeService.startUpgrade(body.version)), { admin: true });
+  add("POST", "/api/admin/dsh-upgrade/rollback", () => json(dshUpgradeService.rollback()), { admin: true });
+  add("POST", "/api/admin/dsh-upgrade/reset-bundled", () => json(dshUpgradeService.resetBundled()), { admin: true });
+
   add("GET", "/api/admin/ai", () => json({
     settings: aiService.getSettings(), agents: aiService.listAgents(true),
     companyKey: aiService.companyKeyStatus(),
@@ -593,7 +686,13 @@ export async function createLanLinkServer(options = {}) {
     return json({ ok: true, agent });
   }, { admin: true });
   add("GET", "/api/admin/ai/hosts", () => json({ hosts: aiService.listAdminHosts() }), { admin: true });
-  add("POST", "/api/admin/ai/hosts/:id/employee", ({ user, params, body }) => json(aiService.bindEmployeeHost(String(params.id), { ...body, createdBy: user.id })), { admin: true });
+  add("POST", "/api/admin/ai/hosts/:id/employee", ({ user, params, body }) => {
+    const result = aiService.bindEmployeeHost(String(params.id), { ...body, createdBy: user.id });
+    // v1.8: designating an employee computer makes its human owner's device shareable
+    // for remote viewing/control by default. The owner can still revoke it in 远程.
+    if (result.host && result.host.userId) { try { remoteService.grantControlForUser(result.host.userId); } catch {} }
+    return json(result);
+  }, { admin: true });
   add("DELETE", "/api/admin/ai/hosts/:id/employee", ({ params }) => json(aiService.unbindEmployeeHost(String(params.id))), { admin: true });
 
   add("GET", "/api/admin/plugins", () => json(pluginService.adminList()), { admin: true });
@@ -1321,6 +1420,7 @@ export async function createLanLinkServer(options = {}) {
     stopped = true; closing = true;
     clearInterval(sweep);
     try { aiService.stop(); } catch {}
+    try { dshUpgradeService.stop(); } catch {}
     try { remoteService.stop(); } catch {}
     try { await frpService.stop(); } catch {}
     for (const set of socketsByUser.values()) for (const ws of set) { try { ws.close(1001, "server stopping"); } catch {} }
@@ -1332,5 +1432,5 @@ export async function createLanLinkServer(options = {}) {
     process.once("SIGINT", () => { stop().then(() => process.exit(0)); });
     process.once("SIGTERM", () => { stop().then(() => process.exit(0)); });
   }
-  return { server, db, port: server.port, hostname: server.hostname, dataDir, uploadDir, bootstrap, stop, version: VERSION, pluginService, aiService, remoteService, frpService };
+  return { server, db, port: server.port, hostname: server.hostname, dataDir, uploadDir, bootstrap, stop, version: VERSION, pluginService, aiService, remoteService, frpService, orgService, dshUpgradeService };
 }

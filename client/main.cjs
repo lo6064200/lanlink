@@ -260,7 +260,7 @@ async function listRemoteSources() {
   const primarySource = list.find((s) => s.primary) || list[0];
   const chosen = selected || primarySource;
   if (chosen && chosen.displayId) remoteSelectedDisplayId = chosen.displayId;
-  return { sources: list, selectedSourceId: chosen ? chosen.id : '', supported: process.platform === 'win32' };
+  return { sources: list, selectedSourceId: chosen ? chosen.id : '', supported: true };
 }
 
 function selectRemoteSource(id) {

@@ -21,7 +21,8 @@ contextBridge.exposeInMainWorld('lanlinkDesktop', {
     return () => ipcRenderer.removeListener('lanlink:ai-host-status', listener);
   },
   remoteDesktop: {
-    supported: process.platform === 'win32',
+    supported: true,
+    inputSupported: process.platform === 'win32',
     listSources: () => ipcRenderer.invoke('lanlink:remote-list-sources'),
     selectSource: (id) => ipcRenderer.invoke('lanlink:remote-select-source', id),
     setInputAllowed: (sessionId, allowed) => ipcRenderer.invoke('lanlink:remote-set-input-allowed', sessionId, !!allowed),

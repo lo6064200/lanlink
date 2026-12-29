@@ -169,7 +169,7 @@ async function unbindEmployee(h) {
           <input id="ai-dsh-entry" v-model="settingsForm.dshEntry" class="input" maxlength="500" placeholder="node_modules\@deepseek-ai\dsh\lib\bin.js 的绝对路径" />
           <label class="field-label" for="ai-dsh-profile">DSH Profile</label>
           <input id="ai-dsh-profile" v-model="settingsForm.dshProfile" class="input" maxlength="80" placeholder="sdk-minimal" />
-          <p class="field-hint">默认使用随服务端/客户端分发的内置 DSH，内置版本 0.3.0-rc.4。也可以在 Electron 客户端的「AI 助手」页登记「AI 工作主机」，把运行任务放到成员自己的电脑上。</p>
+          <p class="field-hint">默认使用随服务端/客户端分发的内置 DSH；管理员可在「DSH 升级」页检查更新、安装并回滚服务端运行时。也可以在 Electron 客户端的「AI 助手」页登记「AI 工作主机」，把运行任务放到成员自己的电脑上。</p>
           <div class="settings-save-bar"><span><Info :size="15" /> 保存后立即生效，并在客户端下次下发任务时使用新配置。</span><button class="btn btn-primary" type="submit" :disabled="savingSettings"><Loader2 v-if="savingSettings" :size="15" class="spin" /><Save v-else :size="15" /> 保存 AI 设置</button></div>
         </form>
 

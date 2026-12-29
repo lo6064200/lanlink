@@ -9,6 +9,7 @@ import DirectoryView from "./components/DirectoryView.vue";
 import FriendsView from "./components/FriendsView.vue";
 import AdminView from "./components/AdminView.vue";
 import AiView from "./components/AiView.vue";
+import AgentWorkView from "./components/AgentWorkView.vue";
 import PluginMarketplaceView from "./components/PluginMarketplaceView.vue";
 import RemoteDesktopView from "./components/RemoteDesktopView.vue";
 import ProfileDialog from "./components/ProfileDialog.vue";
@@ -75,6 +76,7 @@ onBeforeUnmount(() => { window.removeEventListener("keydown", onKey); document.b
       <DirectoryView v-else-if="state.tab === 'directory'" />
       <FriendsView v-else-if="state.tab === 'friends'" />
       <AiView v-else-if="state.tab === 'ai'" />
+      <AgentWorkView v-else-if="state.tab === 'work'" />
       <PluginMarketplaceView v-else-if="state.tab === 'plugins'" />
       <RemoteDesktopView v-else-if="state.tab === 'remote'" />
       <AdminView v-else-if="state.tab === 'admin'" />

@@ -27,7 +27,7 @@ const activeCount = computed(() => activeOutgoing.value.length + activeHost.valu
 
 onMounted(() => {
   tick = setInterval(() => { now.value = Date.now(); }, 1000);
-  if (state.remote.capable) loadRemoteSources();
+  if (state.remote.canShare) loadRemoteSources();
 });
 onBeforeUnmount(() => { if (tick) clearInterval(tick); });
 
@@ -36,9 +36,12 @@ function platformLabel(p) {
 }
 function userOf(d) { return { id: d.userId, nickname: d.nickname, username: d.username, avatar: d.avatar }; }
 function canRequest(d) {
-  return !!state.remote.capable && !!state.remote.connected && d.capable && d.online && d.deviceId !== state.remote.deviceId;
+  return !!state.remote.connected && d.capable && d.online && d.deviceId !== state.remote.deviceId;
 }
+function canControlDevice(d) { return !state.remote.isMobile && d && d.platform === "win32"; }
 function request(d, mode) {
+  if (mode === "control" && state.remote.isMobile) { toast("移动端只读，只能查看远程画面", "info"); return false; }
+  if (mode === "control" && !canControlDevice(d)) { toast("该设备仅支持查看，远程输入注入目前仅支持 Windows 主机", "info"); return false; }
   const ok = requestRemoteAccess(d.deviceId, mode, note.value.trim());
   if (ok) note.value = "";
   return ok;
@@ -95,9 +98,9 @@ function stopShare() { stopHostSharing(); }
       <span class="remote-trust-tag"><Lock :size="12" /> 逐次授权</span>
     </section>
 
-    <section v-if="!state.remote.capable" class="remote-browser-note panel">
+    <section v-if="!state.remote.canShare" class="remote-browser-note panel">
       <AlertCircle :size="17" />
-      <div><strong>当前客户端只能查看设备列表</strong><p>发起远程协助、远程控制或共享本机屏幕，需要使用 Windows 桌面客户端并授予屏幕录制权限。</p></div>
+      <div><strong>{{ state.remote.isMobile ? "移动端只读模式" : "当前客户端可查看，但不能共享本机屏幕" }}</strong><p>你仍可请求查看他人的屏幕；{{ state.remote.isMobile ? "为保护设备，手机和平板不能发送鼠标键盘控制。" : "共享本机屏幕需要桌面客户端并授予屏幕录制权限。" }}</p></div>
     </section>
     <section v-if="incomingPending.length" class="remote-alert panel">
       <span class="remote-alert-dot"></span><span>有 {{ incomingPending.length }} 个远程请求等待你确认，请在弹窗中选择允许或拒绝。</span>
@@ -107,7 +110,7 @@ function stopShare() { stopHostSharing(); }
 
     <section class="panel remote-block remote-local">
       <div class="remote-block-head">
-        <div><h2><MonitorSmartphone :size="17" /> 本机共享设置</h2><p>只有本机是 Windows 桌面客户端时，才能作为被控端共享屏幕。</p></div>
+        <div><h2><MonitorSmartphone :size="17" /> 本机共享设置</h2><p>{{ state.remote.canShare ? "其他同事请求时，经你确认后可查看这块屏幕。" : "当前客户端不能作为被控端共享屏幕。" }}</p></div>
         <span v-if="currentDevice" class="remote-online" :class="{ on: currentDevice.online }"><span></span>{{ currentDevice.online ? "在线" : "离线" }}</span>
       </div>
       <div v-if="currentDevice" class="remote-local-body">
@@ -124,7 +127,7 @@ function stopShare() { stopHostSharing(); }
             <span><strong>允许请求查看</strong><small>对方只能看到画面，不能操作鼠标键盘</small></span>
           </label>
           <label class="remote-pref" :class="{ disabled: !currentDevice.capable }">
-            <input type="checkbox" :checked="currentDevice.allowControl" :disabled="!currentDevice.capable" @change="togglePref('allowControl', $event.target.checked)" />
+            <input type="checkbox" :checked="currentDevice.allowControl" :disabled="!currentDevice.capable || currentDevice.platform !== 'win32'" @change="togglePref('allowControl', $event.target.checked)" />
             <span><strong>允许请求控制</strong><small>仍需你在每次弹窗中确认后才会生效</small></span>
           </label>
         </div>
@@ -132,7 +135,7 @@ function stopShare() { stopHostSharing(); }
       <div v-else class="remote-waiting"><Loader2 :size="16" class="spin" /> 正在向服务器注册本机设备…</div>
     </section>
 
-    <section v-if="state.remote.capable" class="panel remote-block">
+    <section v-if="state.remote.canShare" class="panel remote-block">
       <div class="remote-block-head">
         <div><h2><ScreenShare :size="17" /> 共享屏幕来源</h2><p>被请求时，将共享选中的这一块屏幕；可在请求到来前先选好。</p></div>
         <button class="btn btn-ghost btn-sm" :disabled="state.remote.sourcesLoading || state.remote.sharing" @click="loadRemoteSources()"><RefreshCw :size="14" :class="{ spin: state.remote.sourcesLoading }" /> 刷新</button>
@@ -194,7 +197,7 @@ function stopShare() { stopHostSharing(); }
       </div>
       <div class="remote-note-row">
         <label for="remote-note"><KeyRound :size="14" /> 留言（可选）</label>
-        <input id="remote-note" v-model="note" class="input" maxlength="200" placeholder="例如：请帮我看一下打印机的连接问题" :disabled="!state.remote.capable" />
+        <input id="remote-note" v-model="note" class="input" maxlength="200" placeholder="例如：请帮我看一下打印机的连接问题" :disabled="!state.remote.connected" />
       </div>
       <div v-if="myDevices.length" class="remote-device-group">
         <h3 class="remote-group-label">我的其他设备</h3>
@@ -208,11 +211,11 @@ function stopShare() { stopHostSharing(); }
             <div class="remote-capabilities">
               <span :class="{ off: !d.capable }"><Monitor :size="12" /> {{ d.capable ? "可共享屏幕" : "不支持被控" }}</span>
               <span :class="{ off: !d.allowAssist }"><Eye :size="12" /> {{ d.allowAssist ? "可请求查看" : "查看已关闭" }}</span>
-              <span :class="{ off: !d.allowControl }"><MousePointer2 :size="12" /> {{ d.allowControl ? "可请求控制" : "控制已关闭" }}</span>
+              <span :class="{ off: !d.allowControl || d.platform !== 'win32' }"><MousePointer2 :size="12" /> {{ d.platform !== 'win32' ? "仅支持查看" : d.allowControl ? "可请求控制" : "控制已关闭" }}</span>
             </div>
             <div class="remote-device-actions">
               <button class="btn btn-ghost btn-sm" :disabled="!canRequest(d) || !d.allowAssist || state.remote.requestBusy" @click="request(d, 'assist')"><Eye :size="14" /> 请求协助</button>
-              <button class="btn btn-soft btn-sm" :disabled="!canRequest(d) || !d.allowControl || state.remote.requestBusy" @click="request(d, 'control')"><Hand :size="14" /> 请求控制</button>
+              <button v-if="canControlDevice(d)" class="btn btn-soft btn-sm" :disabled="!canRequest(d) || !d.allowControl || state.remote.requestBusy" @click="request(d, 'control')"><Hand :size="14" /> 请求控制</button>
             </div>
           </article>
         </div>
@@ -229,11 +232,11 @@ function stopShare() { stopHostSharing(); }
             <div class="remote-capabilities">
               <span :class="{ off: !d.capable }"><Monitor :size="12" /> {{ d.capable ? "可共享屏幕" : "不支持被控" }}</span>
               <span :class="{ off: !d.allowAssist }"><Eye :size="12" /> {{ d.allowAssist ? "可请求查看" : "查看已关闭" }}</span>
-              <span :class="{ off: !d.allowControl }"><MousePointer2 :size="12" /> {{ d.allowControl ? "可请求控制" : "控制已关闭" }}</span>
+              <span :class="{ off: !d.allowControl || d.platform !== 'win32' }"><MousePointer2 :size="12" /> {{ d.platform !== 'win32' ? "仅支持查看" : d.allowControl ? "可请求控制" : "控制已关闭" }}</span>
             </div>
             <div class="remote-device-actions">
               <button class="btn btn-ghost btn-sm" :disabled="!canRequest(d) || !d.allowAssist || state.remote.requestBusy" @click="request(d, 'assist')"><Eye :size="14" /> 请求协助</button>
-              <button class="btn btn-soft btn-sm" :disabled="!canRequest(d) || !d.allowControl || state.remote.requestBusy" @click="request(d, 'control')"><Hand :size="14" /> 请求控制</button>
+              <button v-if="canControlDevice(d)" class="btn btn-soft btn-sm" :disabled="!canRequest(d) || !d.allowControl || state.remote.requestBusy" @click="request(d, 'control')"><Hand :size="14" /> 请求控制</button>
             </div>
           </article>
         </div>
@@ -241,7 +244,7 @@ function stopShare() { stopHostSharing(); }
       <div v-if="!myDevices.length && !otherDevices.length" class="remote-empty">
         <span class="remote-empty-icon"><MonitorSmartphone :size="27" /></span>
         <h3>暂时没有其他可请求的设备</h3>
-        <p>同事在 Windows 客户端登录并开启本机共享后，他们的设备会出现在这里。你也可以从“我的其他设备”选择另一台已登录的电脑。</p>
+        <p>同事在桌面客户端登录并开启本机共享后，他们的设备会出现在这里。你也可以从“我的其他设备”选择另一台已登录的电脑。</p>
       </div>
     </section>
 
