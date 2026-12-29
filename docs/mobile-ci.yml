@@ -1,0 +1,44 @@
+name: Mobile builds
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build macOS x64 and arm64 LANLink zips
+        run: bash mobile/macos/build-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lanlink-macos
+          path: release/LANLink-macOS-*.zip
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show Xcode version
+        run: xcodebuild -version
+      - name: Build unsigned iOS app (Project LANLink, scheme LANLink)
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          xcodebuild -project mobile/ios/LANLink.xcodeproj -scheme LANLink -configuration Release -sdk iphoneos -destination "generic/platform=iOS" -derivedDataPath "$RUNNER_TEMP/lanlink-dd" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$RUNNER_TEMP/lanlink-dd/Build/Products/Release-iphoneos/LANLink.app" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/release/LANLink-iOS-1.6.0-unsigned.ipa" Payload)
+          ls -l release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lanlink-ios-unsigned
+          path: release/LANLink-iOS-1.6.0-unsigned.ipa
+          if-no-files-found: error

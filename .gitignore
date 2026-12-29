@@ -37,3 +37,24 @@ tmp/
 .DS_Store
 Thumbs.db
 *.swp
+
+# native mobile build caches and generated projects
+mobile/android/.gradle/
+mobile/android/.idea/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/local.properties
+mobile/harmony/.hvigor/
+mobile/harmony/.idea/
+mobile/harmony/build/
+mobile/harmony/entry/build/
+mobile/harmony/oh_modules/
+mobile/harmony/entry/oh_modules/
+mobile/harmony/local.properties
+mobile/harmony/entry/local.properties
+mobile/ios/build/
+mobile/ios/DerivedData/
+mobile/ios/LANLink.xcodeproj/xcuserdata/
+mobile/ios/LANLink.xcodeproj/project.xcworkspace/xcuserdata/
+mobile/macos/node_modules/
+mobile/macos/dist/

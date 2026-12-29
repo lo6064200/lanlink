@@ -1,0 +1,7 @@
+{
+  "modelVersion": "26.0.0",
+  "name": "lanlink-harmony",
+  "version": "1.6.0",
+  "description": "LANLink HarmonyOS ArkWeb client",
+  "dependencies": {}
+}

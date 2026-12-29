@@ -13,7 +13,7 @@ import { PluginService } from "./plugins.mjs";
 import { RemoteService } from "./remote-service.mjs";
 import { FrpService } from "./frp-service.mjs";
 
-export const VERSION = "1.5.0";
+export const VERSION = "1.6.0";
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",

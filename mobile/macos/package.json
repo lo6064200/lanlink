@@ -1,0 +1,47 @@
+{
+  "name": "lanlink-macos",
+  "productName": "LANLink",
+  "version": "1.6.0",
+  "description": "LANLink macOS client",
+  "main": "main.cjs",
+  "private": true,
+  "license": "MIT",
+  "author": "LANLink",
+  "devDependencies": {
+    "electron": "45.8.2"
+  },
+  "build": {
+    "appId": "com.lanlink.macos",
+    "productName": "LANLink",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "connect.html",
+      "package.json"
+    ],
+    "electronVersion": "45.8.2",
+    "asar": true,
+    "mac": {
+      "category": "public.app-category.social-networking",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "identity": null,
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "LANLink 需要使用麦克风进行语音消息与音视频通话。",
+        "NSCameraUsageDescription": "LANLink 需要使用摄像头进行拍照、扫码与视频通话。"
+      }
+    }
+  }
+}
