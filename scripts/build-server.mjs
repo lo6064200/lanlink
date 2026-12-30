@@ -16,6 +16,12 @@ const runtimeArchive = runtimeArchivePath(root, target);
 const frpName = frpcGzipAsset(target.platform, target.arch);
 const frpGz = path.join(root, 'assets', 'frp', frpName);
 
+// Pin the release verification key and native update helper into this build.
+for (const [script, extra] of [['embed-update-config.mjs', []], ['build-update-helpers.mjs', ['--target=' + target.id, '--kind=server', '--embed=server/src/embedded-update-helpers.mjs']]]) {
+  const r = Bun.spawnSync([process.execPath, path.join(root, 'scripts', script), ...extra], { cwd: root, stdout: 'inherit', stderr: 'inherit', env: process.env });
+  if (r.exitCode !== 0) { console.error('Update signing/helper build failed: ' + script); process.exit(r.exitCode || 1); }
+}
+if (fs.existsSync(path.join(root, 'server', 'src', 'embedded-update-keys.mjs'))) console.log('Embedding release verification keys from local build configuration');
 if (!fs.existsSync(embedded)) { console.error('embedded-web.mjs missing — run npm run web:embed first'); process.exit(1); }
 if (!fs.existsSync(runtimeArchive)) { console.error(path.relative(root, runtimeArchive) + ' missing — build the target DSH runtime first'); process.exit(1); }
 if (!fs.existsSync(frpGz)) { console.error('assets/frp/' + frpName + ' missing — FRP client cannot be bundled for ' + target.id); process.exit(1); }
@@ -53,3 +59,5 @@ const packed = appendRuntimeArchive(bundledTmp, runtimeArchive, outFile);
 if (!isWin) fs.chmodSync(outFile, 0o755);
 try { fs.rmSync(bundledTmp, { force: true }); } catch {}
 console.log('Server built: ' + path.relative(root, outFile) + ' (' + (fs.statSync(outFile).size / 1024 / 1024).toFixed(1) + ' MB)' + ' + bundled DSH archive ' + packed.sha256.slice(0, 12));
+
+// An installable server uses an explicit launcher/manifest; do not silently wrap every raw exe.

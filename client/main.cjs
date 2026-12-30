@@ -29,6 +29,47 @@ let remoteSourceId = '';
 let remoteSelectedDisplayId = null;
 let remoteInputProc = null;
 const remoteInputGates = new Map();
+let updateService = null;
+let updateInitPromise = null;
+let updateBroadcastQueued = false;
+
+function clientUpdateOriginal() { return process.env.PORTABLE_EXECUTABLE_FILE || process.env.LANLINK_UPDATE_ORIGINAL || process.execPath; }
+function broadcastUpdateStatus() {
+  if (updateBroadcastQueued) return; updateBroadcastQueued = true;
+  const timer = setTimeout(() => {
+    updateBroadcastQueued = false; if (!updateService) return;
+    let status = null; try { status = updateService._status(true); } catch { return; }
+    for (const w of BrowserWindow.getAllWindows()) { try { if (!w || w.isDestroyed?.() || typeof w.webContents?.send !== 'function') continue; w.webContents.send('lanlink:update-status', status); } catch {} }
+  }, 40);
+  if (timer && typeof timer.unref === 'function') timer.unref();
+}
+async function ensureUpdateService() {
+  if (updateService) return updateService;
+  if (!updateInitPromise) updateInitPromise = (async () => {
+    const { UpdateService, helperFor } = await import('../server/src/updater.mjs');
+    const { materializeEmbeddedHelper } = await import('../server/src/update-helper-materialize.mjs');
+    let keys = null; try { keys = (await import('../server/src/embedded-update-keys.mjs')).DEFAULT_KEYS || null; } catch {}
+    if (!keys && process.env.LANLINK_UPDATE_PUBLIC_KEY) { try { keys = JSON.parse(fs.readFileSync(process.env.LANLINK_UPDATE_PUBLIC_KEY, 'utf8')); } catch {} }
+    const original = path.resolve(clientUpdateOriginal());
+    const helper = path.join(path.dirname(original), helperFor('client', process.platform));
+    if (app.isPackaged === true || process.env.PORTABLE_EXECUTABLE_FILE || process.env.LANLINK_UPDATE_ORIGINAL) {
+      try { const helpers = await import('../server/src/embedded-update-helpers.mjs'); materializeEmbeddedHelper({ map: helpers.DEFAULT_UPDATE_HELPERS, kind: 'client', platform: process.platform, arch: process.arch, dir: path.dirname(original) }); } catch {}
+    }
+    updateService = new UpdateService({ version: app.getVersion(), standalone: false, dataDir: app.getPath('userData'), platform: process.platform, arch: process.arch, keys, env: process.env, originalPath: original, helper, args: process.argv.slice(1), onUpdate: broadcastUpdateStatus, spawnHelper: spawn, process, gracefulStop: async () => { try { aiHostManager && aiHostManager.stopAll(); } catch {} try { releaseAllRemoteInput(); } catch {} } });
+    return updateService;
+  })().catch((err) => { updateInitPromise = null; throw err; });
+  return updateInitPromise;
+}
+async function reportClientUpdateReady() {
+  const readyFile = process.env.LANLINK_UPDATE_READY_FILE, jobId = process.env.LANLINK_UPDATE_JOB_ID;
+  if (!readyFile || !jobId) return;
+  try {
+    const hash = require('node:crypto').createHash('sha256');
+    const fd = fs.openSync(path.resolve(clientUpdateOriginal()), 'r'), chunk = Buffer.allocUnsafe(1024 * 1024);
+    try { let n; while ((n = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) hash.update(chunk.subarray(0, n)); } finally { fs.closeSync(fd); }
+    const tmp = readyFile + '.tmp-' + process.pid; fs.writeFileSync(tmp, JSON.stringify({ jobId, sha256: hash.digest('hex'), version: app.getVersion() }), { mode: 0o600 }); fs.renameSync(tmp, readyFile);
+  } catch (err) { console.error('[LANLink update] ready report failed: ' + (err && err.message || err)); }
+}
 try { remoteSourceId = String(readSettings().remoteSourceId || ''); } catch {}
 
 function broadcastAiHosts(list) {
@@ -376,6 +417,10 @@ function registerIpc() {
   ipcMain.handle('lanlink:connect', (_e, input) => connectToServer(input));
   ipcMain.handle('lanlink:open-connect', () => { loadConnectPage(''); return true; });
   ipcMain.handle('lanlink:open-external', (_e, url) => { try { const u = new URL(url); if (u.protocol === 'http:' || u.protocol === 'https:') shell.openExternal(u.toString()); } catch {} return true; });
+  ipcMain.handle('lanlink:update-status', async () => (await ensureUpdateService())._status(true));
+  ipcMain.handle('lanlink:update-check', async () => (await ensureUpdateService()).check());
+  ipcMain.handle('lanlink:update-install', async () => { const s = await ensureUpdateService(); await s.install(); await s.restart(); return s._status(true); });
+  ipcMain.handle('lanlink:update-cancel', async () => (await ensureUpdateService()).cancel());
   ipcMain.handle('lanlink:ai-hosts-list', async () => (await ensureAiHostManager()).list());
   ipcMain.handle('lanlink:ai-host-add', async (_e, input) => (await ensureAiHostManager()).add(input || {}));
   ipcMain.handle('lanlink:ai-host-remove', async (_e, id) => (await ensureAiHostManager()).remove(String(id || '')));
@@ -453,6 +498,7 @@ if (!gotLock) { app.quit(); } else {
       loadConnectPage('');
     }
     traceE2E('initial navigation requested');
+    await reportClientUpdateReady();
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
 }

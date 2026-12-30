@@ -53,6 +53,8 @@ LANLink 的定位是**可信局域网内的小型团队自托管即时通讯**�
 - **DSH 在线升级（v1.8.0）**：仅管理员可检查 npm registry 的 latest、安装指定版本（`--omit=dev --ignore-scripts` 到 `lanlink-data/dsh-upgrades/`）、回滚或恢复内置 0.3.0-rc.4。升级后所选 npm 包代码以服务端用户权限加载，未做独立签名校验或兼容性回归；`--ignore-scripts` 只禁生命周期脚本，不能使不可信包变安全。升级不会放松原有 DSH 安全 patch（终端/文件工具仍禁用），但生产使用前须由管理员确认来源并验证，失败时回滚。`LANLINK_DSH_REGISTRY` 与 `LANLINK_NPM_COMMAND` 只应由可信管理员设置。
 - **其他**：无群通话、无 TURN/TLS 自动化、无移动推送；未做真实 Chromium 窗口或双机 WebRTC 安全验证。`docs/ARCHITECTURE.md` 与 `docs/VERIFICATION.md` 记录更多边界。
 
+- **在线更新（v1.9.0）**：清单信任根是编译进程序的 Ed25519 公钥，不信任清单自带公钥；发布私钥只在发布者本地，不在包内。`verifyFeed` 先验签再解析，拒绝错误密钥、降级/重放（不高于当前版本）、重复包与非 HTTPS URL；下载包必须匹配签名清单中的大小和 SHA-256，限制 512 MiB，通过后才写 helper 任务。Windows 服务端/便携客户端和 Linux 服务端 helper 会替换当前可执行文件并重启，失败尝试回滚；Linux helper 未实机验证。Linux 客户端归档、macOS、手机、网页不自动安装，只提示手动下载。私钥或发布账号泄露会危及已安装客户端，必须保护并离线备份私钥；`LANLINK_UPDATE_URL`、`LANLINK_UPDATE_PUBLIC_KEY` 等环境变量仅供受信管理员/隔离测试使用。更新不会迁移数据或插件，安装期间服务会短暂中断。
+
 ## 部署者最低加固清单
 
 1. 第一次启动立即以管理员登录并修改初始密码（`admin123` 或你设置的初始密码），不要开启默认口令长期使用。

@@ -1,6 +1,6 @@
 # HTTP 与 WebSocket API
 
-本文件描述邻语 LANLink v1.8.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)，Linux 客户端与跨平台服务端见 [LINUX.md](LINUX.md)，macOS/Android/HarmonyOS/iOS 原生客户端见 [MOBILE.md](MOBILE.md)。v1.8.0 新增服务端 DSH 升级、职位等级、员工工作记录与派发、全端远程桌面；沿用同一套 REST/WS，没有新增 API 版本前缀或平台专用协议。
+本文件描述邻语 LANLink v1.9.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)，Linux 客户端与跨平台服务端见 [LINUX.md](LINUX.md)，macOS/Android/HarmonyOS/iOS 原生客户端见 [MOBILE.md](MOBILE.md)。v1.8.0 新增服务端 DSH 升级、职位等级、员工工作记录与派发、全端远程桌面；v1.9.0 新增签名清单在线更新与管理员安装接口。沿用同一套 REST/WS，没有新增 API 版本前缀或平台专用协议；在线更新流程见 [UPDATE.md](UPDATE.md)。
 
 ## 约定
 
@@ -426,6 +426,7 @@ RemoteSession = { id, requesterUserId, requesterNickname, requesterUsername, req
 | type | 说明与常见附带字段 |
 | --- | --- |
 | `hello` | 连接建立；`onlineUserIds` |
+| `update:notice` | 更新状态变化或清单加载完成（v1.9.0）；字段同 `/api/updates/status`，管理员连接另含 `canInstall`、`phase` 等 |
 | `pong` | 回应 ping |
 | `presence:update` | 用户上下线：`userId`、`online`、可能 `lastSeenAt` |
 | `message:new` / `message:update` | 新消息 / 消息撤回后的更新，含完整 `message` |
@@ -497,8 +498,23 @@ WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会
 设备主机 WebSocket 新增主机 → 服务端 `{ type: "host:progress", runId, item }`：`item` 的 `kind` 可为 `thinking`、`text`、`tool_call`、`tool_result`、`status`，`content` 最长 6000 字符。服务端写入 `ai_work_events` 并通过 WebSocket 广播 `{ type: "ai:work", event }`；管理员和该员工的所有上级即使不在该会话也会收到（普通成员仅能看自己所在会话的工作记录）。`ai:run` 现在也用于群聊中每个员工独立运行的状态；`ai:run.status` 为 `queued|running|done|failed`。
 
 远程桌面（v1.8.0）：`remote:hello` 的 `capable` 表示该客户端能否共享本机屏幕；请求方不必 `capable`，但移动端（平台含 android/ios/iphone/ipad/harmony/mobile）只能请求查看，服务端拒绝其控制请求与 `remote:input`。仅 `platform=win32` 的目标可授予控制；Linux/macOS Electron 主机可共享屏幕作只读查看，其他平台（浏览器、轻壳）不能共享。管理员把主机绑定为员工 Agent 后，服务端会将该主机所属用户已登记设备的 `allow_assist`/`allow_control` 置 1（仍须逐次同意，非自动接受）。
+## 在线更新（v1.9.0）
+
+更新清单是 Ed25519 签名信封（`format:"lanlink-update-v1"`、`keyId`、JSON 字符串 `body`、`signature`）。服务端和客户端只信任内嵌公钥，先验签再解析；更新包还必须匹配已签清单中的大小和 SHA-256。详见 [UPDATE.md](UPDATE.md)。
+
+| 方法与路径 | 权限 | 说明 |
+| --- | --- | --- |
+| `GET /api/updates/status` | 公共 | 只读状态：`enabled`、`loaded`、`current`、`latest`、`available`、`reason`、`notes`、`releaseUrl`、`release`；不含管理员任务日志 |
+| `GET /api/updates/client?platform=&arch=&version=&kind=current` | 公共 | 原生/桌面客户端查询自身平台是否有更新；返回 `current`、`latest`、`available`、`canInstall:false`、`downloadUrl`、`manualUrl`、`notes`、`releaseUrl`、`reason`。不执行安装 |
+| `GET /api/admin/updates` | 管理员 | 完整状态：`platform`、`arch`、`phase`、`busy`、`canInstall`、`canCancel`、`restartPending`、`restarted`、`error`、`job{percent,logs}` |
+| `POST /api/admin/updates/check` | 管理员 | 拉取并验签更新清单，设置 `latest` 与可安装目标，写 `verified-manifest.json` |
+| `POST /api/admin/updates/install` | 管理员 | 下载并校验当前平台包，写 `job-<uuid>.json` / `recovery.json`，启动 helper 并退出旧服务端。正在检查/下载/安装时返回 409 `UPDATE_BUSY`；平台不支持时返回 409 `UPDATE_MANUAL` |
+| `POST /api/admin/updates/cancel` | 管理员 | 仅在下载阶段可取消，返回 `{ ok, ...status }` |
+
+WebSocket 事件：`{type:"update:notice", ...status}`。管理员连接含安装状态；普通成员只收到只读公共字段。`reason` 的取值：`not-packaged`、`not-checked`、`not-available`、`manual-client-archive`、`manual-install` 或空字符串。
+
 ## 限制与版本
 
-- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version`、Windows 两个 exe 的文件版本和各平台服务端的 `--version` 中。当前为 `1.8.0`；API 尚无独立版本前缀。
+- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version`、Windows 两个 exe 的文件版本和各平台服务端的 `--version` 中。当前为 `1.9.0`；API 尚无独立版本前缀。
 - 服务端为单进程本地服务，无外部数据库、无 Redis。所有状态以本机 SQLite 与 uploads 文件为准；通话表是内存态。
 - 文件下载鉴权、无 HTTPS/TLS、无速率限制等已知边界请见 [ARCHITECTURE.md](ARCHITECTURE.md) 与根目录 [README.md](../README.md) 的“安全边界与已知限制”。

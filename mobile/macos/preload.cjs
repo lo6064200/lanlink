@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('lanlinkDesktop', {
   isDesktop: true,
   platform: process.platform,
+  appVersion: require('./package.json').version,
   getConnectState: () => ipcRenderer.invoke('lanlink:get-connect-state'),
   probeServer: (url) => ipcRenderer.invoke('lanlink:probe-server', url),
   connect: (url) => ipcRenderer.invoke('lanlink:connect', url),

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onBeforeUnmount, watch } from "vue";
-import { state, selectTab, openProfile, closeProfile, closeNewChat, closeUserCard } from "./store/index.js";
-import { ArrowLeft, Loader2, ShieldAlert } from "lucide-vue-next";
+import { state, selectTab, openProfile, bindDesktopUpdate,updateBridgeAvailable, closeProfile, closeNewChat, closeUserCard } from "./store/index.js";
+import { ArrowLeft, Loader2, ShieldAlert, ArrowUpCircle } from "lucide-vue-next";
 import LoginView from "./components/LoginView.vue";
 import Sidebar from "./components/Sidebar.vue";
 import ChatView from "./components/ChatView.vue";
@@ -21,6 +21,7 @@ import FilePreviewDialog from "./components/FilePreviewDialog.vue";
 import RemoteRequestDialog from "./components/RemoteRequestDialog.vue";
 import RemoteHostBanner from "./components/RemoteHostBanner.vue";
 import RemoteControlOverlay from "./components/RemoteControlOverlay.vue";
+import UpdateCenterView from "./components/UpdateCenterView.vue";
 import ToastStack from "./components/ToastStack.vue";
 
 const mobilePane = computed(() => state.tab !== "chats" || state.ui.mobileChat);
@@ -44,7 +45,7 @@ watch(() => state.config.siteName, (name) => {
 }, { immediate: true });
 watch(mobilePane, (open) => { document.body.classList.toggle("pane-open", !!open); });
 
-onMounted(() => window.addEventListener("keydown", onKey));
+onMounted(() => { window.addEventListener("keydown", onKey); bindDesktopUpdate(); });
 onBeforeUnmount(() => { window.removeEventListener("keydown", onKey); document.body.classList.remove("pane-open"); });
 </script>
 
@@ -72,12 +73,16 @@ onBeforeUnmount(() => { window.removeEventListener("keydown", onKey); document.b
         <span>当前仍在使用初始密码，为了账号安全，请立即修改。</span>
         <button @click="openProfile('security')">去修改</button>
       </div>
+      <div v-if="(state.update.notice?.available || state.update.status?.available) && state.update.dismissedVersion !== (state.update.notice?.latest || state.update.status?.latest) && state.tab !== 'update' && (state.me.role === 'admin' || updateBridgeAvailable())" class="update-promo">
+        <ArrowUpCircle :size="17" /><span>LANLink {{ state.update.notice?.latest || state.update.status?.latest }} 已发布</span><button @click="selectTab('update')">查看更新</button><button class="update-promo-dismiss" aria-label="关闭更新提示" @click="state.update.dismissedVersion = state.update.notice?.latest || state.update.status?.latest">×</button>
+      </div>
       <ChatView v-if="state.tab === 'chats'" />
       <DirectoryView v-else-if="state.tab === 'directory'" />
       <FriendsView v-else-if="state.tab === 'friends'" />
       <AiView v-else-if="state.tab === 'ai'" />
       <AgentWorkView v-else-if="state.tab === 'work'" />
       <PluginMarketplaceView v-else-if="state.tab === 'plugins'" />
+      <UpdateCenterView v-else-if="state.tab === 'update'" />
       <RemoteDesktopView v-else-if="state.tab === 'remote'" />
       <AdminView v-else-if="state.tab === 'admin'" />
     </main>

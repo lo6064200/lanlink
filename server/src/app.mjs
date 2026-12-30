@@ -14,8 +14,9 @@ import { RemoteService } from "./remote-service.mjs";
 import { FrpService } from "./frp-service.mjs";
 import { OrgService } from "./org-service.mjs";
 import { DshUpgradeService } from "./dsh-upgrade.mjs";
+import { UpdateService } from "./updater.mjs";
 
-export const VERSION = "1.8.0";
+export const VERSION = "1.9.0";
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -276,6 +277,15 @@ export async function createLanLinkServer(options = {}) {
   const remoteService = new RemoteService({ db });
   const frpService = new FrpService({ db, dataDir });
   const dshUpgradeService = new DshUpgradeService({ db, dataDir, broadcast });
+  const updateService = new UpdateService({
+    version: VERSION, standalone: options.updateStandalone !== false, dataDir,
+    platform: options.updatePlatform || process.platform, arch: options.updateArch || process.arch,
+    keys: options.updateKeys || null, feedUrl: options.updateFeedUrl, env: options.updateEnv || process.env,
+    originalPath: options.updateOriginalPath, helper: options.updateHelperPath,
+    args: options.updateArgs || process.argv.slice(1), fetchImpl: options.updateFetchImpl,
+    spawnHelper: options.updateSpawnHelper, process: options.updateProcess,
+    gracefulStop: async () => { await stop(); },
+  });
   function isGroupManager(conv, member, user) {
     return user.role === "admin" || (conv.type === "group" && member && (member.role === "owner" || member.role === "admin"));
   }
@@ -1248,6 +1258,17 @@ export async function createLanLinkServer(options = {}) {
     return json({ message: dto });
   });
 
+  // ---------- Signed update center ----------
+  add("GET", "/api/updates/status", () => json(updateService.publicState()), { auth: false });
+  add("GET", "/api/updates/client", async ({ url }) => json(await updateService.clientInfo(
+    url.searchParams.get("kind") || "current", url.searchParams.get("platform") || "",
+    url.searchParams.get("arch") || "", url.searchParams.get("version") || "0.0.0"
+  )));
+  add("GET", "/api/admin/updates", () => json(updateService._status(true)), { admin: true });
+  add("POST", "/api/admin/updates/check", async () => json(await updateService.check()), { admin: true });
+  add("POST", "/api/admin/updates/install", () => json(updateService.adminAction("install")), { admin: true });
+  add("POST", "/api/admin/updates/cancel", () => json(updateService.cancel()), { admin: true });
+
   // ---------- WebSocket + static serving ----------
   async function serveStatic(pathname, req) {
     if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method Not Allowed", { status: 405 });
@@ -1290,7 +1311,7 @@ export async function createLanLinkServer(options = {}) {
       if (url.pathname === "/ws") {
         try {
           const auth = authenticate(req, url, true);
-          const ok = srv.upgrade(req, { data: { userId: auth.user.id, sessionId: auth.session.id } });
+          const ok = srv.upgrade(req, { data: { userId: auth.user.id, sessionId: auth.session.id, role: auth.user.role } });
           if (ok) return;
           return new Response("WebSocket upgrade failed", { status: 400 });
         } catch (err) {
@@ -1363,6 +1384,7 @@ export async function createLanLinkServer(options = {}) {
         if (!set) { set = new Set(); socketsByUser.set(meta.userId, set); }
         set.add(ws);
         sendJson(ws, { type: "hello", onlineUserIds: [...socketsByUser.keys()] });
+        if (updateService.loaded) sendJson(ws, { type: "update:notice", ...updateService._status(meta.role === "admin") });
         if (!wasOnline) broadcast({ type: "presence:update", userId: meta.userId, online: true });
       },
       message(ws, raw) {
@@ -1399,6 +1421,25 @@ export async function createLanLinkServer(options = {}) {
     },
   });
 
+  let updateBroadcastQueued = false;
+  const broadcastUpdate = () => {
+    if (updateBroadcastQueued) return;
+    updateBroadcastQueued = true;
+    setTimeout(() => {
+      updateBroadcastQueued = false;
+      if (closing || stopped) return;
+      for (const set of socketsByUser.values()) for (const ws of set) { try { sendJson(ws, { type: "update:notice", ...updateService._status(wsMeta.get(ws)?.role === "admin") }); } catch {} }
+    }, 40).unref?.();
+  };
+  updateService.onUpdate = broadcastUpdate;
+  let updateTimer = null;
+  if (updateService.enabled && options.updateAutoCheck) {
+    updateTimer = setInterval(() => { updateService.check().catch(() => {}); }, 30 * 60 * 1000);
+    updateTimer.unref?.();
+    const first = setTimeout(() => { updateService.check().catch(() => {}); }, 1500);
+    first.unref?.();
+  }
+
   frpService.setLocalPort(server.port);
   await frpService.autoStart();
 
@@ -1419,8 +1460,10 @@ export async function createLanLinkServer(options = {}) {
     if (stopped) return;
     stopped = true; closing = true;
     clearInterval(sweep);
+    if (updateTimer) clearInterval(updateTimer);
     try { aiService.stop(); } catch {}
     try { dshUpgradeService.stop(); } catch {}
+    try { updateService.stop(); } catch {}
     try { remoteService.stop(); } catch {}
     try { await frpService.stop(); } catch {}
     for (const set of socketsByUser.values()) for (const ws of set) { try { ws.close(1001, "server stopping"); } catch {} }
@@ -1432,5 +1475,5 @@ export async function createLanLinkServer(options = {}) {
     process.once("SIGINT", () => { stop().then(() => process.exit(0)); });
     process.once("SIGTERM", () => { stop().then(() => process.exit(0)); });
   }
-  return { server, db, port: server.port, hostname: server.hostname, dataDir, uploadDir, bootstrap, stop, version: VERSION, pluginService, aiService, remoteService, frpService, orgService, dshUpgradeService };
+  return { server, db, port: server.port, hostname: server.hostname, dataDir, uploadDir, bootstrap, stop, version: VERSION, pluginService, aiService, remoteService, frpService, orgService, dshUpgradeService, updateService };
 }

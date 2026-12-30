@@ -33,6 +33,7 @@ export const state = reactive({
   loadingOlder: false,
   users: [],
   departments: [],
+  update: { loaded:false, checking:false, notice:null, status:null, desktop:null, error:"", busy:false },
   friends: { friends: [], incoming: [], outgoing: [] },
   tab: "chats",
   online: {},
@@ -888,7 +889,7 @@ export function connectWS() {
   try { socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?token=" + encodeURIComponent(state.token)); }
   catch { scheduleReconnect(); return; }
   ws = socket;
-  socket.onopen = () => { if (ws !== socket) return; state.wsStatus = "connected"; reconnectAttempts = 0; startPing(); };
+  socket.onopen = () => { if (ws !== socket) return; state.wsStatus = "connected"; reconnectAttempts = 0; startPing(); checkForUpdates().catch(() => {}); };
   socket.onmessage = (ev) => { let msg; try { msg = JSON.parse(ev.data); } catch { return; } if (ws === socket) handleWsMessage(msg); };
   socket.onerror = () => {};
   socket.onclose = () => {
@@ -985,6 +986,7 @@ function handleWsMessage(msg) {
     case "ai:run": if (msg.run) { state.ai.runs[msg.run.conversationId] = msg.run; state.ai.workTick++; } break;
     case "ai:work": state.ai.workTick++; break;
     case "ai:dsh-update": if (msg.status) { state.admin.dshUpgrade.status = msg.status; state.admin.dshUpgrade.loaded = true; } break;
+    case "update:notice": applyUpdateNotice(msg); break;
     case "session:revoked": {
       const text = msg.reason === "banned" ? "账号已被封禁，请联系管理员" : "登录状态已失效，请重新登录";
       handleForceLogout(text); break;
@@ -1391,4 +1393,68 @@ export async function resetBundledDsh() {
 if (typeof window !== "undefined" && window.lanlinkDesktop && typeof window.lanlinkDesktop.onAiHostStatus === "function" && !window.__lanlinkAiHostBound) {
   window.__lanlinkAiHostBound = true;
   try { window.lanlinkDesktop.onAiHostStatus((list) => { state.ai.desktopHosts = Array.isArray(list) ? list : []; }); } catch {}
+}
+
+// ---------- Signed release updates ----------
+function desktopUpdate() { try { return window.lanlinkDesktop?.update || null; } catch { return null; } }
+export function updateBridgeAvailable() { return !!desktopUpdate()?.status; }
+function applyUpdateNotice(msg) {
+  if (msg?.type !== "update:notice") return; state.update.notice = { ...msg }; state.update.loaded = true; state.update.error = "";
+  if (updateBridgeAvailable()) { bindDesktopUpdate(); return; }
+  if (state.update.client === "server") state.update.status = { ...(state.update.status || {}), ...msg };
+  const ver = msg.latest || msg.release?.latest;
+  if (msg.release?.available && ver && localStorage.getItem("lanlink.update.seen." + ver) !== state.config.siteName) {
+    localStorage.setItem("lanlink.update.seen." + ver,state.config.siteName); toast("发现新版本 LANLink " + ver + "，可在更新中心获取", "info", 6500);
+    try { if ("Notification" in window && Notification.permission === "granted") new Notification("LANLink 有可用更新", { body: "v" + ver + " · 前往更新中心查看发布说明" }); } catch {}
+  }
+}
+function syncUpdateBridge(status) {
+  state.update.status = { ...(status || {}) }; state.update.loaded=true;
+}
+export async function bindDesktopUpdate() {
+  const b=desktopUpdate(); if(!b||state.update.desktopBound)return; state.update.desktopBound=true;
+  if(typeof b.onStatus!=="function" || typeof b.status!=="function")return;
+  b.onStatus(s=>syncUpdateBridge(s));
+  try{syncUpdateBridge(await b.status());}catch(err){state.update.error=err.message||"读取客户端版本失败";}
+}
+export async function checkForUpdates(manual=false) {
+  if (!state.me || state.update.checking) return;
+  const bridge=desktopUpdate(); const shell=(()=>{try{return window.lanlinkDesktop||null}catch{return null}})();
+  state.update.client=bridge?"desktop":shell?"native":state.me.role==="admin"?"server":"web"; state.update.checking=true;
+  try{
+    if(updateBridgeAvailable() && typeof bridge.check==="function"){bindDesktopUpdate();syncUpdateBridge(await bridge.check(manual));}
+    else if(state.update.client==="desktop"){
+      const q=new URLSearchParams({version:state.config.version||"0.0.0",kind:"current",platform:window.lanlinkDesktop.platform||"win32",arch:window.lanlinkDesktop.arch||"x64",server:location.origin});
+      const r=await api("/api/updates/client?"+q); state.update.status={...r,canInstall:false};state.update.notice={...r,type:"update:notice"};state.update.loaded=true;
+    } else if(state.update.client==="native"){
+      let version=shell.appVersion||state.config.version||"0.0.0";
+      if(typeof shell.getConnectState==="function"){try{const cs=await shell.getConnectState();if(cs&&cs.appVersion)version=cs.appVersion;}catch{}}
+      const q=new URLSearchParams({version,kind:"current",platform:shell.platform||"unknown",arch:shell.arch||"unknown",server:location.origin});
+      const r=await api("/api/updates/client?"+q); state.update.status={...r,canInstall:false};state.update.notice={...r,type:"update:notice"};state.update.loaded=true;
+    } else {
+      const r=await api(state.update.client==="server"?"/api/admin/updates/check":"/api/updates/status",state.update.client==="server"?{method:"POST",body:{}}:{});
+      if(state.update.client==="server")state.update.status=r; else state.update.notice=r;state.update.loaded=true;
+    }
+    if(manual)toast("版本检查完成","success");
+  }catch(err){state.update.error=err.message||"版本检查失败";if(manual)toast(state.update.error,"error");}
+  finally{state.update.checking=false;}
+}
+export async function installUpdateLatest() {
+  if(state.update.busy)return;const b=desktopUpdate();const st=state.update.status||{};
+  state.update.busy=true; state.update.error="";
+  try{
+    const desktopBridge=updateBridgeAvailable()&&typeof desktopUpdate().status==="function";
+    if(state.update.client==="native" || state.update.client==="web" || /iPhone|iPad|Android|HarmonyOS/i.test(navigator.userAgent)){throw Error("此原生客户端或网页端请前往官方发布页下载当前设备的完整安装包手动更新");}
+    if(b && updateBridgeAvailable()){if(typeof b.check!=="function")throw Error(state.update.client==="server"?"请在运行 LANLink 服务端的电脑本机管理后台执行更新":"此客户端版本不支持一键更新，请下载官方安装包覆盖使用");
+    if(state.update.client==="server"){syncUpdateBridge(await api("/api/admin/updates/install",{method:"POST",body:{}}));toast("服务端更新已开始，下载和校验期间仍可继续使用","success");return;}if(!st.available && !st.canInstall)throw Error(st.reason==="not-packaged"?"此平台/客户端类型暂无签名安装包，请使用对应发布包":"暂无已校验的签名更新包，请先检查更新");syncUpdateBridge(await b.install());toast("正在验证安装包并准备重启，请保存正在编辑的内容","success");}
+    else {if(!st.canInstall||!state.me||state.me.role!=="admin")throw Error("请在运行服务端的本机管理后台点击更新");syncUpdateBridge(await api("/api/admin/updates/install",{method:"POST",body:{}}));toast("服务端更新已开始，下载和校验期间仍可继续使用","success");}
+  }catch(err){state.update.error=err.message||"无法启动更新";toast(state.update.error,"error");}
+  finally{state.update.busy=false;}
+}
+export async function cancelUpdate() {
+  const b=desktopUpdate();try{const out=b?await b.cancel():await api("/api/admin/updates/cancel",{method:"POST"});toast(out?.ok===false?"当前无法取消下载":"已取消下载","info");if(b&&out)syncUpdateBridge(out);}catch(err){toast(err.message||"取消失败","error");}
+}
+export function openUpdateDownload(url) {
+  let href=null;try{const u=new URL(url);href=u.href;}catch{} if(!href)return;
+  const b=desktopUpdate();if(b?.openExternal)b.openExternal(href);else window.open(href,"_blank","noopener");
 }

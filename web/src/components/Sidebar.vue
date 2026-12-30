@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed } from "vue";
 import { state, selectTab, openConversation, openNewChat, openProfile, logout } from "../store/index.js";
-import { MessageSquare, Building2, UserRound, ShieldCheck, Plus, Search, LogOut, Settings, Pin, BellOff, Wifi, WifiOff, Users, Bot, Puzzle, MonitorSmartphone, ClipboardList } from "lucide-vue-next";
+import { MessageSquare, Building2, UserRound, ShieldCheck, Plus, Search, LogOut, Settings, Pin, BellOff, Wifi, WifiOff, Users, Bot, Puzzle, MonitorSmartphone, ClipboardList, ArrowUpCircle } from "lucide-vue-next";
 import UserAvatar from "./UserAvatar.vue";
 import { fmtListTime, conversationPreview, avatarBackground } from "../utils/format.js";
 
@@ -25,6 +25,7 @@ const navItems = computed(() => {
     { key: "work", label: "员工工作", icon: ClipboardList },
     { key: "remote", label: "远程", icon: MonitorSmartphone, badge: remoteIncomingCount.value },
     { key: "plugins", label: "插件", icon: Puzzle },
+    { key: "update", label: "版本更新", icon: ArrowUpCircle, badgeText: state.update.notice?.release?.available && state.me?.id ? "新版本" : "" },
   ];
   if (state.me && state.me.role === "admin") items.push({ key: "admin", label: "管理", icon: ShieldCheck });
   return items;
@@ -61,7 +62,7 @@ async function doLogout() {
     <nav class="sidebar-nav">
       <button v-for="item in navItems" :key="item.key" class="nav-item" :class="{ active: state.tab === item.key }" @click="selectTab(item.key)">
         <component :is="item.icon" :size="18" />
-        <span>{{ item.label }}</span>
+        <span>{{ item.label }}</span><span v-if="item.badgeText && !item.badge" class="update-nav-badge">{{ item.badgeText }}</span>
         <span v-if="item.key === 'chats' && totalUnread > 0" class="nav-dot"></span>
         <span v-if="item.badge" class="nav-badge">{{ unreadText(item.badge) }}</span>
       </button>

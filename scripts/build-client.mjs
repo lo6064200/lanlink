@@ -16,6 +16,11 @@ const runtimeArchive = path.join(root, 'runtime', 'dsh-runtime.tar.gz');
 if (!fs.existsSync(electronExe)) { console.error('Electron runtime missing: ' + electronExe + '\nRun: node node_modules/electron/install.js'); process.exit(1); }
 if (!fs.existsSync(builderCli)) { console.error('electron-builder missing — run bun install first'); process.exit(1); }
 if (!fs.existsSync(runtimeArchive)) { console.error('runtime/dsh-runtime.tar.gz missing — build the embedded DSH runtime first'); process.exit(1); }
+// The one-click portable update needs both the pinned verification key and the helper beside the exe.
+for (const [script, extra] of [['embed-update-config.mjs', []], ['build-update-helpers.mjs', ['--target=win32-x64', '--kind=client', '--embed=server/src/embedded-update-helpers.mjs']]]) {
+  const r = spawnSync(process.execPath, [path.join(root, 'scripts', script), ...extra], { cwd: root, env: process.env, stdio: 'inherit' });
+  if (r.status !== 0) { console.error('Update signing/helper build failed: ' + script); process.exit(r.status || 1); }
+}
 console.log('Packaging LANLink-Client.exe with electron-builder (portable x64) …');
 const env = { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false', ELECTRON_BUILDER_CACHE: path.join(root, '.cache', 'electron-builder'), ELECTRON_BUILDER_BINARIES_MIRROR: process.env.ELECTRON_BUILDER_BINARIES_MIRROR || 'https://npmmirror.com/mirrors/electron-builder-binaries/' };
 const proc = spawnSync(process.execPath, [builderCli, '--win', 'portable', '--x64', '--publish', 'never'], { cwd: root, env, stdio: 'inherit' });

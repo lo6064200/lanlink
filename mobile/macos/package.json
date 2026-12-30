@@ -1,7 +1,7 @@
 {
   "name": "lanlink-macos",
   "productName": "LANLink",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "LANLink macOS client",
   "main": "main.cjs",
   "private": true,

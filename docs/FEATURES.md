@@ -1,6 +1,6 @@
 # 邻语 LANLink 功能清单
 
-本文记录截至 **v1.8.0** 在服务端、Web/H5、Windows/Linux 桌面端、轻量 macOS 壳与 Android/HarmonyOS/iOS 原生壳中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
+本文记录截至 **v1.9.0** 在服务端、Web/H5、Windows/Linux 桌面端、轻量 macOS 壳与 Android/HarmonyOS/iOS 原生壳中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
 
 ## 1. 账号、个人资料与安全
 
@@ -144,8 +144,8 @@
 
 ## 15. 原生移动端与 macOS（v1.6.0）
 
-> v1.8.0 已把这四个客户端的版本号与附件更新到 1.8.0；它们仍是同一套轻量连接壳。v1.8.0 起手机可只读查看远程画面（见第 17 节）。
-- **客户端矩阵**：macOS 13+ 的两个 Electron zip（x64 与 arm64；独立连接页 + 主窗口）；Android 8.0+（API 26）APK（WebView 壳，compileSdk 35 / targetSdk 34，versionCode 180 / versionName 1.8.0）；HarmonyOS HAP（ArkUI/ArkWeb，compatible/targetSdk 26.0.0，versionCode 1800000，未签名）；iOS 15.0+ SwiftUI/WKWebView Xcode 工程（只有源码，不是 IPA）。详见 [MOBILE.md](MOBILE.md)。
+> v1.9.0 已把这四个客户端的版本号与附件更新到 1.9.0；它们仍是同一套轻量连接壳。v1.8.0 起手机可只读查看远程画面（见第 17 节）。
+- **客户端矩阵**：macOS 13+ 的两个 Electron zip（x64 与 arm64；独立连接页 + 主窗口）；Android 8.0+（API 26）APK（WebView 壳，compileSdk 35 / targetSdk 34，versionCode 190 / versionName 1.9.0）；HarmonyOS HAP（ArkUI/ArkWeb，compatible/targetSdk 26.0.0，versionCode 1900000，未签名）；iOS 15.0+ SwiftUI/WKWebView Xcode 工程（只有源码，不是 IPA）。详见 [MOBILE.md](MOBILE.md)。
 - **连接任意 LAN/公网服务器**：原生端先显示连接页，可输入 `http://<LAN IPv4>:3210` 或 `https://<公网 IPv4/域名>`（macOS 可省略协议），保存并探测服务器后加载同一套响应式 H5；失败时可重试或更换服务器。支持 LAN、公网 IPv4、FRP 暴露地址与 HTTPS 反向代理入口。
 - **WebView 桥接**：Android/HarmonyOS 端申请摄像头/麦克风权限、处理文件选择与下载、返回键及运行期通知；iOS 通过 WKUserContentController 把 Web Notification 转成运行时本地通知，外部链接交给系统；macOS 精简壳只保留连接/窗口能力。不是独立原生聊天 UI，也不是微信小程序。
 - **边界**：没有 APNs/FCM/UniPush 离线推送；iOS 工程未在 Mac/Xcode 编译，macOS zip 未在 Mac 上启动，Android/HarmonyOS 只验证到构建和静态版本检查；真机摄像头/麦克风/通知/WebRTC/后台行为未验证。Android 为调试签名、HarmonyOS 未签名、macOS 未开发者签名/公证；移动与 macOS 壳不自动登记 AI 工作主机，不能采集/共享屏幕或接受远程控制。详见 [SECURITY.md](../SECURITY.md) 与 [VERIFICATION.md](VERIFICATION.md)。
@@ -153,7 +153,7 @@
 ## 16. Linux 客户端与 Linux / macOS / HarmonyOS PC 服务端（v1.7.0）
 
 - **Linux 客户端**：发布 `LANLink-Client-Linux-x64.tar.gz` 与 `LANLink-Client-Linux-arm64.tar.gz`，包含 Electron 45.8.2 桌面客户端、应用 `app.asar`、带执行位的 Linux 启动器、`.desktop` 入口与对应架构内置 DSH 运行时。解压运行 `./LANLink`，连接 LAN 或公网地址；复用全部 Web IM 界面与 Linux 下的 AI 工作主机入口。仍以 glibc 用户态为目标；v1.8.0 起可共享屏幕供只读查看（远程输入仍仅 Windows），Linux 上的实际启动/AI 主机路径未实机验证。详见 [LINUX.md](LINUX.md)。
-- **跨平台单文件服务端**：新增 `LANLink-Server-Linux-x64`、`LANLink-Server-Linux-arm64`、`LANLink-Server-macOS-x64`、`LANLink-Server-macOS-arm64`，各为对应目标 Bun 编译产物，HTTP/WS、SQLite、Web UI、目标架构的 Node 26.13.1 DSH 运行时与目标平台 `frpc` 均随包；默认监听 `0.0.0.0:3210`，`--version`/健康接口为 1.8.0。未在真实 Linux/macOS 主机启动，也未实机验证 frps 隧道。
+- **跨平台单文件服务端**：新增 `LANLink-Server-Linux-x64`、`LANLink-Server-Linux-arm64`、`LANLink-Server-macOS-x64`、`LANLink-Server-macOS-arm64`，各为对应目标 Bun 编译产物，HTTP/WS、SQLite、Web UI、目标架构的 Node 26.13.1 DSH 运行时与目标平台 `frpc` 均随包；默认监听 `0.0.0.0:3210`，`--version`/健康接口为 1.9.0。未在真实 Linux/macOS 主机启动，也未实机验证 frps 隧道。
 - **HarmonyOS PC arm64 服务端包**：`LANLink-Server-HarmonyOS-PC-arm64.tar.gz` 含 Linux arm64 服务端、`start-lanlink.sh` 与说明，面向可执行 ARM64 Linux ELF 的 HarmonyOS PC **Linux 兼容环境（Linux 子系统 / 融合开发引擎）**；它不是原生 HarmonyOS HAP 服务端，纯原生沙箱仍不能当作 Node 主机。没有 HarmonyOS PC 硬件验证；`mobile/harmony` HAP 仍是手机/平板 WebView 客户端。
 - **构建与验证支持**：`shared/platform.mjs` 统一 Windows/Linux/macOS 目标名、产物名与目标 frpc 名；`scripts/build-dsh-runtime.mjs`、`build-server.mjs`、`embed-frp.mjs` 支持 `--target` 与目标运行时/DSH 归档；`scripts/build-linux-portable.py` 生成 Linux 客户端，`scripts/build-harmony-pc-server.py` 生成 HarmonyOS PC 包；`server/src/frp-service.mjs` 按平台寻找并解压 `frpc`/`frpc.exe`。自动化 `tests/v17.test.mjs` 检查目标映射、归档哈希与 ELF/Mach-O 头/内嵌尾标，见 [VERIFICATION.md](VERIFICATION.md)。
 - **边界**：新产物为未签名构建，macOS 可能被 Gatekeeper 拦截，Linux 需保留 `chrome-sandbox` 的 setuid 位；没有 musl/Alpine、.deb/.rpm/dmg 安装器，也没有原生 HarmonyOS PC HAP 服务端。macOS 的 GUI 连接壳仍是 `mobile/macos` 轻量版而非 Linux/Windows 完整 Electron 主程序；Linux 客户端是完整 Electron 程序，v1.8.0 起可只读共享屏幕，远程输入仅 Windows。
@@ -165,6 +165,14 @@
 - **员工工作可见与随时派发**：新增「员工工作」页，管理员或上级选择可管理的员工，实时查看其最近运行及 thinking / text / tool_call / tool_result / status 工作事件，可按类型筛选；也可随时在文本框派发工作（≤4000 字）而不必等到群聊 @。工作事件来自服务器本地 DSH 或设备主机的 `host:progress`，写入 `ai_work_events` 并广播 `ai:work`；上级的新任务会附带下属最近工作摘要。
 - **全端远程桌面**：v1.8.0 起所有客户端可发起远程查看，手机端只有只读页面（进入远程页才显示，不会自动弹出），服务端拒绝移动端控制请求/输入；Windows/Linux Electron 主机可共享屏幕，只有 Windows 目标可授予控制（Linux 仅查看）。修复控制端输入必须经服务器转发到被控主机（此前 UI 会错误本地注入）；绑定员工主机默认把所属用户的远程设备 allow_assist/allow_control 置 1，但仍需逐次同意。
 - **边界**：DSH 升级需要服务器可访问 npm 且管理员信任所选版本；升级脚本被禁用但依赖代码会执行，仍不是 OS 沙箱。工作记录和职位只能由管理员/上级查看，普通成员仅能看自己所在会话的工作记录；没有任务取消、历史全量导出或自动任务重试。远程桌面仍是明文服务器中转约 5 fps JPEG，无音频/剪贴板/文件/隐私遮罩；Linux 共享与移动只读路径未实机双机验证。
+## 18. 在线更新中心（v1.9.0）
+
+- **发布提示**：服务端与完整桌面客户端发现签名清单中的版本高于当前版本时，在「更新中心」显示最新版本、发布说明和可用操作；连上服务器时自动检查一次、之后每 30 分钟。管理员对服务端更新可安装，其他成员收到只读提示。左侧导航的更新入口与顶部横幅可打开更新中心。
+- **签名与包校验**：清单使用固定 Ed25519 公钥验签；下载后校验大小与 SHA-256，失败不会进入安装阶段。下载显示进度、可取消，限制 512 MiB 与单个任务。详见 [UPDATE.md](UPDATE.md)。
+- **一键替换与回滚**：Windows x64 服务端与便携客户端、Linux x64/arm64 单文件服务端通过随包嵌入的 Go helper 完成替换、等待新进程就绪、失败回滚并重启旧版。Windows 路径有本地真实 helper e2e 验证，Linux helper 只交叉编译未实机运行。
+- **明确的平台边界**：Linux 完整 Electron 客户端是目录归档，不能只替换主程序；macOS、Android、HarmonyOS、iOS 与网页端只显示版本提示和官方发布页链接，不调用安装接口。网页/原生壳永远不能触发安装。安装只替换当前平台对应的单文件程序，不迁移数据、插件或 DSH 升级目录；需要原程序与数据目录可写。
+- **验证范围**：单元/API/WS/客户端 mock 与真实 Windows helper 文件替换自动化覆盖；未对真实 GitHub Release 做线上跨版本更新 E2E，也未在 Linux/macOS 实机验证。详见 [VERIFICATION.md](VERIFICATION.md)。
+
 ## 尚未包含或已知边界
 
 

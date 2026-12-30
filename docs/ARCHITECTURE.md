@@ -1,6 +1,6 @@
 # 架构设计
 
-邻语 LANLink 的目标是在可信局域网中**零外部依赖**地运行即时通讯：一台机器上的单个 Bun 进程同时提供 API、WebSocket、SQLite 持久化和内嵌的 Vue 3 Web 界面；Windows 与 Linux 用户可以用完整 Electron 桌面客户端连接，v1.6.0 起还提供 macOS、Android、HarmonyOS 与 iOS 轻量连接壳，复用同一 Web UI；v1.7.0 增加 Linux/macOS/HarmonyOS PC 服务端部署；v1.8.0 增加管理员维护的 DSH 升级与回滚、自定义职位等级与工作事件流，远程桌面扩展到所有客户端查看。
+邻语 LANLink 的目标是在可信局域网中**零外部依赖**地运行即时通讯：一台机器上的单个 Bun 进程同时提供 API、WebSocket、SQLite 持久化和内嵌的 Vue 3 Web 界面；Windows 与 Linux 用户可以用完整 Electron 桌面客户端连接，v1.6.0 起还提供 macOS、Android、HarmonyOS 与 iOS 轻量连接壳，复用同一 Web UI；v1.7.0 增加 Linux/macOS/HarmonyOS PC 服务端部署；v1.8.0 增加管理员维护的 DSH 升级与回滚、自定义职位等级与工作事件流，远程桌面扩展到所有客户端查看；v1.9.0 增加签名清单、下载校验与独立 helper 的原生在线更新。
 
 ## 总览
 
@@ -243,6 +243,14 @@ client/ + electronDist ──(scripts/build-client.mjs)──▶ release/LANLink
 - v1.6.0 新增边界：Android APK 为调试签名、HarmonyOS HAP 未签名、macOS zip 未签名/未公证、iOS 只有源码工程；手机 WebView 壳共享浏览器同源模型与 token，macOS 精简壳不含 Windows 桌面端的 AI 主机/远程桌面桥。它们没有离线推送或原生独立聊天界面，未做真机/Mac 运行验证。
 - v1.7.0 新增边界：Linux 客户端与 Linux/macOS 服务端为交叉构建，尚未在对应系统实际启动；HarmonyOS PC 包依赖 Linux 兼容环境，不是原生 HAP，也未在硬件验证。Linux 客户端可走 AI 主机入口但未实机验证；v1.8.0 起 Linux Electron 可共享屏幕供只读查看，远程输入仍仅 Windows。Linux/macOS 新产物均未签名；客户端 tar.gz 需保留 chrome-sandbox setuid 位。
 - 真实 Chromium 窗口、双机 WebRTC 或真实外部 LLM 的实网测试未在当前验证环境执行；远程桌面的自动化只覆盖协议与 JPEG 头，不是实际屏幕采集、输入注入或双机验证。参见 [VERIFICATION.md](VERIFICATION.md)。
+
+## 在线更新（v1.9.0）
+
+- **签名信任根**：`shared/update-common.mjs` 解析并校验 `lanlink-update-v1` 清单信封；`shared/update-protocol.mjs` 用 Ed25519 验签。`server/src/release-signing.mjs` 仅用于发布构建，用本地 `LANLINK_UPDATE_SIGNING_KEY` 签名并生成 `embedded-update-keys.mjs`。公钥固定在服务端二进制和客户端 `app.asar`，清单不能替换信任根。
+- **更新服务**：`server/src/updater.mjs` 的 `UpdateService` 统一供服务端与 Electron 客户端使用。它每 30 分钟及启动/登录后检查（服务端仅管理员触发检查）；`check()` 验签并写入 `updates/verified-manifest.json`；`install()` 以 HTTPS 流式下载到 `updates/packages/`，进度事件通过 `onUpdate` 发给 UI 或 WS，限制 512 MiB 并核对大小/SHA-256；校验通过才写 `job-<uuid>.json` 与 `recovery.json`。下载可取消，且只允许同时一个任务。
+- **helper**：`updater/` 是独立 Go 更新器，随各目标编译并压缩嵌入服务端（及 Windows 客户端）可执行文件，`server/src/update-helper-materialize.mjs` 首次需要时解压到原程序同目录。helper 校验 job、等待父进程退出、备份原文件、原子替换、重读摘要并启动新程序；新程序写 `LANLINK_UPDATE_READY_FILE` 就绪 JSON 后 helper 判定成功，失败则从 `.previous` 回滚并重启旧版。状态写入 `updates/status-<jobId>.json`。Linux 单文件服务端有交叉编译 helper 但未实机验证，macOS 不内嵌 helper；Linux 客户端是 Electron 归档、手机/网页不可原地替换，只提示手动下载。
+- **API / UI / 桌面桥**：`server/src/app.mjs` 暴露 `/api/updates/status`、`/api/updates/client` 与管理员 `/api/admin/updates*` 路由，广播 `update:notice`；`web/src/components/UpdateCenterView.vue` 和 store 显示提示、发布说明、进度与手动下载边界；`client/main.cjs` 的 IPC `lanlink:update-*` 与 preload `window.lanlinkDesktop.update` 提供桌面状态/检查/安装/取消。`client/main.cjs` 在启动就绪后写 helper 要求的就绪文件。
+- **新边界**：更新信任依赖发布私钥；私钥或发布账号泄露可导致已安装版本接受恶意更新。helper 只替换签名清单选中的当前平台单文件，不迁移数据库、插件、DSH 升级目录或数据；不接管外部进程管理器的重启，系统盘不可写时无法一键安装。未在真实 GitHub 线上跨版本或 Linux/macOS 实机验证，详见 [UPDATE.md](UPDATE.md)。
 
 ## v1.8.0：DSH 升级、职位等级与员工工作事件
 

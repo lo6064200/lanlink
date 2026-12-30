@@ -1,12 +1,24 @@
 {
   "name": "lanlink",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "邻语 LANLink — 零配置局域网即时通讯（单文件服务端 + Electron 客户端）",
   "license": "MIT",
   "author": "LANLink contributors",
-  "keywords": ["lan-im", "lanlink", "electron", "vue", "bun", "sqlite", "instant-messaging", "self-hosted"],
+  "keywords": [
+    "lan-im",
+    "lanlink",
+    "electron",
+    "vue",
+    "bun",
+    "sqlite",
+    "instant-messaging",
+    "self-hosted"
+  ],
   "main": "client/main.cjs",
-  "engines": { "bun": ">=1.5.0", "node": ">=22" },
+  "engines": {
+    "bun": ">=1.5.0",
+    "node": ">=22"
+  },
   "scripts": {
     "web:build": "bun run scripts/build-web.mjs",
     "web:embed": "bun run scripts/embed-web.mjs",
@@ -41,7 +53,12 @@
     "files": [
       "client/**/*",
       "shared/**/*",
-      "package.json"
+      "package.json",
+      "server/src/updater.mjs",
+      "server/src/util.mjs",
+      "server/src/update-helper-materialize.mjs",
+      "server/src/embedded-update-keys.mjs",
+      "server/src/embedded-update-helpers.mjs"
     ],
     "extraResources": [
       {

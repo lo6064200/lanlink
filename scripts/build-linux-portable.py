@@ -40,6 +40,12 @@ def build_asar(work: Path, node: str, asar_bin: Path) -> tuple[bytes, str]:
     stage.mkdir(parents=True)
     shutil.copytree(CLIENT, stage / "client")
     shutil.copytree(SHARED, stage / "shared")
+    src = stage / "server" / "src"
+    src.mkdir(parents=True)
+    for name in ("updater.mjs", "update-helper-materialize.mjs", "util.mjs", "embedded-update-keys.mjs"):
+        p = ROOT / "server" / "src" / name
+        if p.exists():
+            shutil.copy2(p, src / name)
     shutil.copy2(ROOT / "package.json", stage / "package.json")
     for extra in ("LICENSE", "LICENSE.md", "NOTICE"):
         if (ROOT / extra).exists():

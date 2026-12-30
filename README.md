@@ -5,9 +5,9 @@
 
 **在局域网里，把即时通讯和 AI 同事一起握在自己手里。**
 
-邻语 LANLink 是一套**局域网内自托管**的即时通讯工具：一台电脑运行服务端的“母 exe”，同事用“子 exe”桌面客户端或浏览器连上来，就能单聊、群聊、发文件、语音/视频通话。**从 v1.2.0 起，AI 助手已内置 DeepSeek Harness（DSH）运行时**，无需另装 Node 或 DSH：管理员创建不同职责的 Agent 与人格，公司统一下发 API Key，或让成员使用自己的 Key；Agent 能**识别图片、联网搜索与读取网页、按可调强度深度思考**。对话保存在服务器，换设备或切换工作主机仍可继续。**v1.3.0 新增服务端插件市场**：管理员统一安装/卸载内置 AI 插件或上传审核后的 `.tgz`，成员只看到服务器已安装的目录并逐项启用，客户端没有上传或任意安装入口。**v1.4.0 新增服务器中转的远程桌面**：登录后向同事或其他设备发起请求，对方逐次授权后可以仅查看或控制鼠标键盘，支持多设备控制，不依赖第三方远控软件。**v1.5.0 升级为一人公司 Agent 控制台**：注册可由管理员审核；每台登录的 Windows 电脑可被标注为有岗位人格和技能的员工 Agent，群聊 @ 指令直接派到其绑定电脑，员工之间可以 @ 接力；内置 frpc 可把服务经公网 IPv4 的 FRP 服务器暴露给异地客户端。**v1.6.0 新增 macOS、Android、HarmonyOS 原生壳和可供用户自签名的 iOS Xcode 工程**：渠道覆盖局域网与经 FRP 暴露的公网 IPv4 地址，手机端可选用原生 WebView 壳访问同一套响应式 Web 界面。**v1.7.0 新增 Linux arm64/x64 完整 Electron 客户端与 Linux x64/arm64、macOS x64/arm64 单文件服务端，并提供 HarmonyOS PC 的 Linux 兼容环境 arm64 服务端包**；不同系统的客户端都可连接同一服务端，鸿蒙电脑包仅支持提供 Linux ELF 兼容环境的 HarmonyOS PC（不是原生 HAP 服务）。**v1.8.0 新增服务端 DSH 在线升级与回滚、自定义职位等级和向下管理、员工思考与工具工作流实时可见及随时派发；远程桌面扩展到所有客户端，移动端只读查看并在进入远程页后显示。** 不需要云账号，不需要另装数据库或第三方 IM SDK。账号、消息和上传文件全部保存在服务端自己的 `lanlink-data` 目录中。
+邻语 LANLink 是一套**局域网内自托管**的即时通讯工具：一台电脑运行服务端的“母 exe”，同事用“子 exe”桌面客户端或浏览器连上来，就能单聊、群聊、发文件、语音/视频通话。**从 v1.2.0 起，AI 助手已内置 DeepSeek Harness（DSH）运行时**，无需另装 Node 或 DSH：管理员创建不同职责的 Agent 与人格，公司统一下发 API Key，或让成员使用自己的 Key；Agent 能**识别图片、联网搜索与读取网页、按可调强度深度思考**。对话保存在服务器，换设备或切换工作主机仍可继续。**v1.3.0 新增服务端插件市场**：管理员统一安装/卸载内置 AI 插件或上传审核后的 `.tgz`，成员只看到服务器已安装的目录并逐项启用，客户端没有上传或任意安装入口。**v1.4.0 新增服务器中转的远程桌面**：登录后向同事或其他设备发起请求，对方逐次授权后可以仅查看或控制鼠标键盘，支持多设备控制，不依赖第三方远控软件。**v1.5.0 升级为一人公司 Agent 控制台**：注册可由管理员审核；每台登录的 Windows 电脑可被标注为有岗位人格和技能的员工 Agent，群聊 @ 指令直接派到其绑定电脑，员工之间可以 @ 接力；内置 frpc 可把服务经公网 IPv4 的 FRP 服务器暴露给异地客户端。**v1.6.0 新增 macOS、Android、HarmonyOS 原生壳和可供用户自签名的 iOS Xcode 工程**：渠道覆盖局域网与经 FRP 暴露的公网 IPv4 地址，手机端可选用原生 WebView 壳访问同一套响应式 Web 界面。**v1.7.0 新增 Linux arm64/x64 完整 Electron 客户端与 Linux x64/arm64、macOS x64/arm64 单文件服务端，并提供 HarmonyOS PC 的 Linux 兼容环境 arm64 服务端包**；不同系统的客户端都可连接同一服务端，鸿蒙电脑包仅支持提供 Linux ELF 兼容环境的 HarmonyOS PC（不是原生 HAP 服务）。**v1.8.0 新增服务端 DSH 在线升级与回滚、自定义职位等级和向下管理、员工思考与工具工作流实时可见及随时派发；远程桌面扩展到所有客户端，移动端只读查看并在进入远程页后显示。** **v1.9.0 新增签名清单驱动的在线更新中心**：服务端与完整桌面客户端发现新版本后显示提示，下载后分别校验 Ed25519 签名清单的 SHA-256 与大小，再在 Windows 服务端/便携客户端和 Linux 单文件服务端上交给独立 helper 替换、重启与失败回滚；Linux 客户端归档、macOS、手机与网页端会明确提示并转向手动下载。 不需要云账号，不需要另装数据库或第三方 IM SDK。账号、消息和上传文件全部保存在服务端自己的 `lanlink-data` 目录中。
 
-> **English:** LANLink is a self-hosted LAN instant messenger for Windows, Linux and macOS — chat, files, WebRTC calls, and DeepSeek Harness powered AI agents bundled in the executables. Admins define personas; a company or personal API key unlocks image understanding, web search/fetch and adjustable deep reasoning. Conversations are server-persisted across devices and can run on the server or a chosen Electron device host. Server-managed AI plugins let an admin install or remove built-in skills/tools or reviewed `.tgz` packages; members can only enable plugins from that installed catalog. Version 1.4.0 adds server-relayed remote desktop with per-session approval. Version 1.5.0 adds registration approval, admin-labelled employee agents bound to a specific Windows computer (group @ commands and agent-to-agent handoff), and a built-in frpc client for publishing the server through a public IPv4 FRP server. Version 1.6.0 adds macOS Electron release zips plus Android WebView, HarmonyOS WebView and self-signable iOS Xcode client projects that can connect to any LAN or public IPv4 LANLink server. Version 1.7.0 adds Linux Electron clients (x64/arm64) and standalone Linux/macOS servers (x64/arm64), plus a HarmonyOS PC arm64 server bundle for hosts providing the HarmonyOS Linux compatibility environment. Version 1.8.0 adds admin-managed DSH runtime upgrades and rollback, custom positions/ranks with downward agent supervision, a live employee thinking/tool work feed with anytime dispatch, and all-client remote viewing (mobile is read-only). Built with Bun, SQLite, Vue 3 and Electron.
+> **English:** LANLink is a self-hosted LAN instant messenger for Windows, Linux and macOS — chat, files, WebRTC calls, and DeepSeek Harness powered AI agents bundled in the executables. Admins define personas; a company or personal API key unlocks image understanding, web search/fetch and adjustable deep reasoning. Conversations are server-persisted across devices and can run on the server or a chosen Electron device host. Server-managed AI plugins let an admin install or remove built-in skills/tools or reviewed `.tgz` packages; members can only enable plugins from that installed catalog. Version 1.4.0 adds server-relayed remote desktop with per-session approval. Version 1.5.0 adds registration approval, admin-labelled employee agents bound to a specific Windows computer (group @ commands and agent-to-agent handoff), and a built-in frpc client for publishing the server through a public IPv4 FRP server. Version 1.6.0 adds macOS Electron release zips plus Android WebView, HarmonyOS WebView and self-signable iOS Xcode client projects that can connect to any LAN or public IPv4 LANLink server. Version 1.7.0 adds Linux Electron clients (x64/arm64) and standalone Linux/macOS servers (x64/arm64), plus a HarmonyOS PC arm64 server bundle for hosts providing the HarmonyOS Linux compatibility environment. Version 1.8.0 adds admin-managed DSH runtime upgrades and rollback, custom positions/ranks with downward agent supervision, a live employee thinking/tool work feed with anytime dispatch, and all-client remote viewing (mobile is read-only). Version 1.9.0 adds a signed release-feed update center with download/hash verification, a native helper for replace/restart/rollback on supported executables, and clear manual-download boundaries for archive/mobile installs. Built with Bun, SQLite, Vue 3 and Electron.
 
 ## 下载与启动
 
@@ -21,12 +21,13 @@
 | `LANLink-Server-HarmonyOS-PC-arm64.tar.gz` | HarmonyOS PC 的 **Linux 兼容环境** arm64 服务端包（Linux 服务端 + 启动脚本 + 说明），不是原生 HAP |
 | `LANLink-Client.exe` | Electron 45 完整桌面客户端（子 exe），Windows x64 便携版 |
 | `LANLink-Client-Linux-x64.tar.gz` / `LANLink-Client-Linux-arm64.tar.gz` | Linux x86-64 / AArch64 完整 Electron 45 桌面客户端便携目录，含 Linux 版内置 DSH |
-| `LANLink-macOS-1.8.0-x64.zip` | macOS 13+ Electron 45 连接壳客户端，Intel x64 |
-| `LANLink-macOS-1.8.0-arm64.zip` | macOS 13+ Electron 45 连接壳客户端，Apple Silicon |
-| `LANLink-Android-1.8.0.apk` | Android 8.0+ 原生 WebView 壳，调试签名，可直接侧载 |
-| `LANLink-HarmonyOS-1.8.0.hap` | HarmonyOS 手机/平板原生 WebView 壳，未签名包，需自行签名后安装 |
-| `LANLink-iOS-1.8.0-source.zip` | iOS SwiftUI/WKWebView Xcode 工程源码，不是 IPA，需在 Mac 上用 Xcode 自签名构建 |
+| `LANLink-macOS-1.9.0-x64.zip` | macOS 13+ Electron 45 连接壳客户端，Intel x64 |
+| `LANLink-macOS-1.9.0-arm64.zip` | macOS 13+ Electron 45 连接壳客户端，Apple Silicon |
+| `LANLink-Android-1.9.0.apk` | Android 8.0+ 原生 WebView 壳，调试签名，可直接侧载 |
+| `LANLink-HarmonyOS-1.9.0.hap` | HarmonyOS 手机/平板原生 WebView 壳，未签名包，需自行签名后安装 |
+| `LANLink-iOS-1.9.0-source.zip` | iOS SwiftUI/WKWebView Xcode 工程源码，不是 IPA，需在 Mac 上用 Xcode 自签名构建 |
 | `SHA256SUMS.txt` | 当次发布全部附件的 SHA-256 校验值 |
+| `update-manifest.json` | 用 Ed25519 签名的更新清单；v1.9.0 起由更新中心读取，不含私钥 |
 
 Windows exe 与 macOS zip **均未签名**，SmartScreen/Gatekeeper 可能提示；Linux 客户端未签名、服务端未公证，Android 包使用调试签名，HarmonyOS 包未签名，iOS 只分发源码工程。请核对校验值后再运行或签名安装：
 
@@ -35,7 +36,7 @@ Get-FileHash LANLink-Server.exe -Algorithm SHA256
 Get-FileHash LANLink-Client.exe -Algorithm SHA256
 Get-FileHash LANLink-Server-Linux-x64 -Algorithm SHA256
 Get-FileHash LANLink-Client-Linux-x64.tar.gz -Algorithm SHA256
-Get-FileHash LANLink-macOS-1.8.0-x64.zip -Algorithm SHA256
+Get-FileHash LANLink-macOS-1.9.0-x64.zip -Algorithm SHA256
 Get-Content SHA256SUMS.txt
 ```
 
@@ -139,6 +140,7 @@ Linux 客户端解压 `LANLink-Client-Linux-x64.tar.gz` 或 `-arm64.tar.gz` 后�
 | 公网 IPv4 接入（v1.5.0） | 内置官方 frpc v0.72.1（无需另装），管理后台填写 frps 地址、端口、令牌、TCP/HTTP 代理参数并启动/重启；令牌只写不读；公网地址可复制给客户端；服务重启自动恢复启用状态 |
 | 职位等级与员工工作（v1.8.0） | 管理员自定义职位名称、1–999 的 rank（越大越高）与 canManage；给真人与员工 Agent 分配职位；有管理职位的上级可查看/修改/派发下级员工任务，Agent 上级可 @ 下级并看到其最近 24 条工作记录；员工「思考/正文/工具调用/工具结果/状态」实时可见并持久化；管理员/上级可随时派发新任务 |
 | 服务端 DSH 升级（v1.8.0） | 管理后台检查 npm latest、选版本安装到独立目录（`--omit=dev --ignore-scripts`）、验证入口后热切换 DSH 覆盖、查看进度/日志、回滚或恢复内置 0.3.0-rc.4；仅管理员可操作，广播 `ai:dsh-update` 实时同步 |
+| 在线更新（v1.9.0） | 固定 Ed25519 公钥验证签名清单，包下载流式显示进度、限制 512 MiB 并校验大小/SHA-256；Windows x64 服务端与便携客户端、Linux 单文件服务端支持原生 helper 原子替换、健康确认和失败回滚；Linux 客户端 tar.gz、macOS、Android/HarmonyOS/iOS 与网页只提示并手动下载；详见 [docs/UPDATE.md](docs/UPDATE.md) |
 
 ## 架构
 
@@ -228,7 +230,7 @@ flowchart LR
 - **服务端插件边界**：插件只能由管理员安装到服务器，成员只能启用目录里已安装的项；上传压缩包上限 12 MB、解压上限 32 MB / 1200 文件，并拒绝越界路径和原生 DSH YAML bundle。**上传的 DSH 插件是受信任的服务端代码，不做签名、沙箱或恶意代码扫描，权限与服务端进程相同**；提示词技能也能改变 AI 行为，所以只应安装可信且审阅过的包。插件功能只影响 AI 助手，不扩展普通 IM 或客户端 Electron。详见 [docs/PLUGINS.md](docs/PLUGINS.md)。
 - **远程桌面边界（v1.8.0）**：所有已登录客户端都能请求查看，但移动端只读、服务端拒绝移动端 control 和 input；只有 Windows/Linux 桌面 Electron 可共享屏幕（Linux 未实机验证），并且**仅 `win32` 主机可被授予 control**（输入注入仍只有 Windows），其余主机只读。受信任的局域网 HTTP 明文下，**截屏画面与键盘鼠标输入都经服务器转发，管理员或能抓包的人能看到**，没有端到端加密。目标端可看到共享提示，授权仅对本次会话有效，60 秒内未确认即过期；默认允许“查看/控制”仅表示**允许别人发请求**，不会自动同意；把主机绑定为员工 Agent 后服务端会把该用户的 allow_assist/allow_control 置 1（仍是逐次确认）。当前仅全屏截图约 5 fps、无音频/文件传输/剪贴板同步/多显示器单屏切换或无人值守。详见 [docs/REMOTE.md](docs/REMOTE.md) 与 [docs/V18.md](docs/V18.md)。
 - **新平台验证边界（v1.7.0；v1.8.0 更新）**：交付了 Linux arm64/x64 客户端、Linux arm64/x64 与 macOS arm64/x64 服务端以及 HarmonyOS PC Linux 兼容环境 arm64 服务端包；但本机没有 Linux、macOS 或 HarmonyOS PC 环境，只验证了交叉编译、文件格式/版本、归档结构、内嵌 DSH 清单及 tar 权限，**没有在对应系统实际启动、联网、安装、运行屏幕/录音/FRP 或做双机验证**。HarmonyOS PC 包不是原生 HAP，必须宿主提供可执行 Linux ELF 的兼容环境。v1.8.0 已让 Linux 客户端走同一远程共享/查看入口，但该路径与 Linux AI 主机仍未实机验收；Linux 主机不可被控制。请按 [docs/LINUX.md](docs/LINUX.md) 在目标系统自行复核后再生产部署。
-- **验证边界（v1.8.0）**：`bun run test:all` 有 62 个测试、973 条断言（10 个文件）与 26 步 happy-dom UI 冒烟，0 个控制台错误；新增 `tests/v18.test.mjs` 的 4 个用例覆盖职位/上下级权限、工作事件实时可见与派发、Agent 上级接力、DSH 升级（模拟 npm/registry）；`tests/remote.test.mjs` 增加移动端只读、Linux 主机仅可查看、绑定员工主机默认允许控制等断言。`bun run runtime:verify` 仍用 Windows 真实内置 DSH + 本地 mock Messages API 检查工具、图片块与推理参数；不代表升级后的 0.4 运行时或 Linux/macOS 运行验收。没有用真实可用 LLM Key 做在线回答/搜索质量测试，也未做真实 npm 安装升级、真实公网 frps/frpc 互通、真实 Chromium/Electron 窗口、真实屏幕采集/输入注入或真机多台设备摄像头/麦克风/WebRTC 通话/远程桌面验证。详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+- **验证边界（v1.9.0）**：`bun run test:all` 有 70 个测试、1,039 条断言（13 个文件，约 22.68 秒）与 26 步 happy-dom UI 冒烟，0 个控制台错误；新增 `tests/update-core.test.mjs`、`tests/update.test.mjs`、`tests/update-api.test.mjs` 覆盖签名清单/包校验/下载安装/API/WS 权限，真实 Windows Go helper e2e 22/22 通过。`bun run test:client` 两个主进程 mock 场景 PASS，`bun run runtime:verify` 用 Windows 内置 DSH + 本地 mock Messages API 通过；没有真实在线 LLM Key 验证。未从真实 GitHub Release 线上跨版本升级、未在真实 Electron 窗口、Linux/macOS 实机或双机验证，详见 [docs/VERIFICATION.md](docs/VERIFICATION.md) 与 [docs/UPDATE.md](docs/UPDATE.md)。
 
 ## 开发、测试与构建
 
@@ -258,9 +260,9 @@ node scripts/build-dsh-runtime.mjs   # 从开发机 node_modules 重建内置 DS
 bun run runtime:verify   # 真实内置 DSH + 本地 mock API：图片、联网工具、推理强度与已安装插件
 ```
 
-当前测试基线（v1.8.0）：`bun test tests` 共 62 个测试、973 个断言通过（在 v1.7.0 的 58 项/862 断言基础上增加 `tests/v18.test.mjs` 的 4 项与远程桌面全端门禁断言）；`bun run test:ui` 26 步真实业务流通过，0 个控制台错误。`bun run runtime:verify` 用 Windows 内置 DSH + 本地 mock Messages API 检查工具、图片块与推理参数，不代表真实在线模型会主动调用工具；也没有跨平台实测或真实公网 frps/frpc 互通、真实 Chromium/Electron 窗口、真实屏幕采集/输入注入或双机验证。发布产物由维护者在 Windows 本地构建并上传到 GitHub Releases。
+当前测试基线（v1.9.0）：`bun test tests` 共 70 个测试、1,039 个断言通过（13 个文件，约 22.68 秒；新增 `tests/update-core.test.mjs`、`tests/update.test.mjs`、`tests/update-api.test.mjs` 覆盖签名清单/包校验/下载安装/API 与 WebSocket）；`bun run test:ui` 26 步真实业务流通过，0 个控制台错误。`bun run test:client` 两个 Electron 主进程 mock 场景 PASS，`bun run runtime:verify` 用 Windows 内置 DSH + 本地 mock Messages API 通过，不代表真实在线模型会主动调用工具；也没有跨平台实测、真实 GitHub Release 跨版本升级、真实 Chromium/Electron 窗口或双机验证。
 
-**v1.8.0 验证**：`bun run test:all` 62 个测试、973 条断言通过，UI 冒烟 26 步 0 个 console.error，`bun run test:client` 与 `bun run runtime:verify` 通过。Windows Server/Client 及跨平台产物按 v1.8.0 重建；新增的 DSH 升级用模拟 npm/registry 测试（未实际联网安装 0.4），职位/工作事件与全端远程桌面门禁用服务端测试验证，未在真实 Electron 窗口、手机或双机环境验收。完整记录见 [docs/VERIFICATION.md](docs/VERIFICATION.md) 与 [docs/V18.md](docs/V18.md)。
+**v1.9.0 发布验证**：`release/update-manifest.json` 3,096 B（keyId `lanlink-9f7ed0460774`）与 `SHA256SUMS.txt`（15 个附件）已生成并复核；Windows Server FileVersion 1.9.0.0 / Client 1.9.0，Android 190 / HarmonyOS 1900000 / macOS 与 iOS 1.9.0。真实 Go helper 的 Windows e2e 22/22 通过；Linux helper 仅交叉编译。未从真实 GitHub Release 线上跨版本升级，也未在真实 Electron 窗口或 Linux/macOS 实机启动，详见 [docs/UPDATE.md](docs/UPDATE.md) 与 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
 
 ### 仓库结构
 
@@ -287,6 +289,7 @@ docs/                  架构、API、AI 指南、开发、验证、安全等文
 | [docs/AI.md](docs/AI.md) | AI 助手：管理员人格配置、Key 策略、**内置 DSH 运行时**、图片识别/联网搜索/深度思考、设备主机与安全边界 |
 | [docs/PLUGINS.md](docs/PLUGINS.md) | 服务端插件市场：管理员安装/上传/卸载，成员启用，清单格式、运行路径与信任边界 |
 | [docs/REMOTE.md](docs/REMOTE.md) | 远程桌面：逐次授权、设备与共享设置、WebSocket 协议、截屏与输入注入、多设备控制及安全边界 |
+| [docs/UPDATE.md](docs/UPDATE.md) | v1.9.0：签名更新清单、校验、平台支持边界、helper 替换/回滚、发布与排错 |
 | [docs/V18.md](docs/V18.md) | v1.8.0：DSH 升级与回滚、职位等级/上下级管理、员工工作事件与随时派发、全端远程桌面（移动端只读）、新增 API 与边界 |
 | [docs/AGENTS.md](docs/AGENTS.md) | 一人公司 Agent 控制台（v1.5.0）：注册审核、电脑员工 Agent 绑定与人格技能、群 @ 指令与接力、FRP 公网接入 |
 | [docs/MOBILE.md](docs/MOBILE.md) | 原生客户端（v1.6.0）：Android、HarmonyOS、iOS 自签名 Xcode 工程与 macOS；构建、连接、权限、签名和验证边界 |
@@ -303,7 +306,7 @@ docs/                  架构、API、AI 指南、开发、验证、安全等文
 
 ## 发布
 
-发布由维护者在 Windows 上完成：运行 `bun run test:all`、`bun run test:client`、`bun run build`，再用目标构建脚本生成 Linux/macOS 服务端、Linux 客户端和 HarmonyOS PC 包（见 [docs/LINUX.md](docs/LINUX.md)），并构建 Android APK、HarmonyOS HAP 与 macOS zip（见 [docs/MOBILE.md](docs/MOBILE.md)）；核对 `release/` 下全部附件的 SHA-256 后创建 Release 上传所有平台附件与 `SHA256SUMS.txt`。具体版本同步与发布步骤见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+发布由维护者在 Windows 上完成：运行 `bun run test:all`、`bun run test:client`、`bun run build`，再用目标构建脚本生成 Linux/macOS 服务端、Linux 客户端和 HarmonyOS PC 包（见 [docs/LINUX.md](docs/LINUX.md)），并构建 Android APK、HarmonyOS HAP 与 macOS zip（见 [docs/MOBILE.md](docs/MOBILE.md)）；核对 `release/` 下全部附件的 SHA-256 后创建 Release 上传所有平台附件与 `SHA256SUMS.txt`。具体版本同步与发布步骤见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。 v1.9.0 发布还必须运行 `scripts/build-update-feed.mjs` 生成签名 `release/update-manifest.json`，并将它与 `SHA256SUMS.txt` 一并上传。
 
 ## 贡献
 

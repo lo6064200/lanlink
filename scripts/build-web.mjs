@@ -93,6 +93,8 @@ const html = [
   '</html>',
   '',
 ].filter(Boolean).join('\n');
+// Native transfer is provided by the installed desktop/server shell. Do not execute downloads in a browser.
+fs.writeFileSync(path.join(distDir, 'native-update.js'), 'globalThis.__lanlinkUpdateFlush=async()=>{};');
 fs.writeFileSync(path.join(distDir, 'index.html'), html, 'utf8');
 for (const o of result.outputs) {
   const rel = path.relative(distDir, o.path).replace(/\\/g, '/');

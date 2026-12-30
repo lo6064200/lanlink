@@ -3,6 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { createLanLinkServer, VERSION } from "./app.mjs";
+import { loadEmbeddedKeys } from "./update-entry.mjs";
+import { materializeEmbeddedHelper } from "./update-helper-materialize.mjs";
+import crypto from "node:crypto";
 
 function parseArgs(argv) {
   const out = { port: Number(process.env.LANLINK_PORT) || 3210, host: process.env.LANLINK_HOST || "0.0.0.0", dataDir: process.env.LANLINK_DATA_DIR || "", webDir: process.env.LANLINK_WEB_DIR || "", open: true, quiet: false };
@@ -49,7 +52,16 @@ const dataDir = args.dataDir || (isCompiled() ? path.join(path.dirname(process.e
 const webDir = args.webDir ? path.resolve(args.webDir) : "";
 let app;
 try {
-  app = await createLanLinkServer({ port: args.port, hostname: args.host, dataDir, webDir, quiet: args.quiet });
+  const updateOriginal = process.env.LANLINK_UPDATE_ORIGINAL || process.execPath;
+  const updateKeys = await loadEmbeddedKeys(process.env.LANLINK_UPDATE_PUBLIC_KEY || "");
+  if (isCompiled()) { try {
+    const { DEFAULT_UPDATE_HELPERS } = await import("./embedded-update-helpers.mjs").catch(() => ({}));
+    let helperDir = path.dirname(updateOriginal); try { helperDir = path.dirname(fs.realpathSync.native(updateOriginal)); } catch {}
+    materializeEmbeddedHelper({ map: DEFAULT_UPDATE_HELPERS, kind: "server", platform: process.platform, arch: process.arch, dir: helperDir });
+  } catch {} }
+  app = await createLanLinkServer({ port: args.port, hostname: args.host, dataDir, webDir, quiet: args.quiet,
+    updateKeys, updateStandalone: isCompiled(), updateAutoCheck: !!updateKeys,
+    updateOriginalPath: updateOriginal });
 } catch (err) {
   console.error("");
   console.error("[LANLink] 服务启动失败: " + (err && err.message ? err.message : String(err)));
@@ -82,3 +94,17 @@ if (args.open && !args.quiet && !process.env.LANLINK_NO_OPEN) {
     Bun.spawn({ cmd: [cmd, ...cmdArgs], stdout: "ignore", stderr: "ignore", stdin: "ignore" }).unref?.();
   } catch {}
 }
+
+// The native helper reads this file after replacing and starting this executable.
+async function reportUpdateReady() {
+  const readyFile = process.env.LANLINK_UPDATE_READY_FILE, jobId = process.env.LANLINK_UPDATE_JOB_ID;
+  if (!readyFile || !jobId) return;
+  try {
+    const hash = crypto.createHash("sha256"), fd = fs.openSync(process.env.LANLINK_UPDATE_ORIGINAL || process.execPath, "r"), chunk = Buffer.allocUnsafe(1024 * 1024);
+    try { let n; while ((n = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) hash.update(chunk.subarray(0, n)); } finally { fs.closeSync(fd); }
+    const tmp = readyFile + ".tmp-" + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify({ jobId, sha256: hash.digest("hex"), version: VERSION }), { mode: 0o600 });
+    fs.renameSync(tmp, readyFile);
+  } catch (err) { console.error("[LANLink update] 无法写入就绪确认: " + (err?.message || err)); }
+}
+await reportUpdateReady();

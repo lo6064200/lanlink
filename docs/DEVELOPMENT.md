@@ -155,7 +155,7 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 ## 原生客户端（v1.6.0 引入，v1.8.0 重建）
 
 - `mobile/android`：Gradle 工程（AGP 8.9.1、Gradle 8.11.1、applicationId/namespace `com.lanlink.mobile`，Java 源码 `MainActivity.java`，资源与 `assets/connect.html`）；命令 `gradle -p mobile/android --no-daemon --console=plain assembleDebug`，产物 `mobile/android/app/build/outputs/apk/debug/app-debug.apk`。
-- `mobile/harmony`：ArkUI 工程（bundleName `com.lanlink.harmony`，versionCode 1800000、versionName 1.8.0，`entry/src/main/ets/`，连接页在 `resources/rawfile/connect.html`），用 DevEco/hvigor 构建；当前发布的是未签名 HAP。Android v1.8.0 的 versionCode 为 180 / versionName 1.8.0，macOS 与 iOS 工程版本也为 1.8.0。
+- `mobile/harmony`：ArkUI 工程（bundleName `com.lanlink.harmony`，versionCode 1900000、versionName 1.9.0，`entry/src/main/ets/`，连接页在 `resources/rawfile/connect.html`），用 DevEco/hvigor 构建；当前发布的是未签名 HAP。Android v1.9.0 的 versionCode 为 190 / versionName 1.9.0，macOS 与 iOS 工程版本也为 1.9.0。
 - `mobile/ios`：`LANLink.xcodeproj` + `LanLink/` 三个 Swift 源文件/Info.plist；只有源码 zip，不含 IPA、证书、Asset Catalog。需在 Mac 的 Xcode 打开、选 Team（个人团队也可）与唯一 Bundle ID 后构建；Swift 工程在当前 Windows 环境未编译。
 - `mobile/macos`：`main.cjs` / `preload.cjs` / `connect.html` / `package.json` 是精简 Electron 连接壳，不含 Windows 专用的 AI 主机与远程桌面 bridge；`build-macos.sh` 走原生 Mac 构建与 ad-hoc 签名路径。发布 zip 实际由 `scripts/build-macos-portable.py --arch both` 生成（重写 plist/ASAR 完整性、不加签名）。
 - 四端都只负责连接页 → 保存 origin → 探测 `/api/health` → 加载同一 Web UI；页面交互与业务仍在 `web/src`。没有新增服务端路由，修改 Web UI 只需重新构建内嵌前端。移动/macOS 壳不会自动登记 AI 工作主机，也没有远程桌面的屏幕采集/输入注入能力。
@@ -163,11 +163,19 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 
 ## 版本与发布
 
-1. 同步版本号：`package.json` 的 `version` 和 `server/src/app.mjs` 的 `VERSION`（当前 1.8.0）；`scripts/build-server.mjs` 会读取 package.json 并自动生成 Windows 四段式文件版本，无需手改。原生端同步 Android `versionCode` 180 / `versionName` 1.8.0、HarmonyOS `versionCode` 1800000 / `versionName` 1.8.0、iOS `MARKETING_VERSION` 1.8.0 与 macOS 工程版本。文档里的版本/哈希按需更新。
+1. 同步版本号：`package.json` 的 `version` 和 `server/src/app.mjs` 的 `VERSION`（当前 1.9.0）；`scripts/build-server.mjs` 会读取 package.json 并自动生成 Windows 四段式文件版本，无需手改。原生端同步 Android `versionCode` 190 / `versionName` 1.9.0、HarmonyOS `versionCode` 1900000 / `versionName` 1.9.0、iOS `MARKETING_VERSION` 1.9.0 与 macOS 工程版本。文档里的版本/哈希按需更新。
 2. 运行 `bun run test:all`、`bun run test:client` 与 `bun run runtime:verify`；先确保 `runtime/dsh-runtime.tar.gz`（Windows）与 `runtime/v17/<id>/dsh-runtime.tar.gz`（四个 Linux/macOS 目标）存在；`tests/v17.test.mjs` 会校验已构建产物。缺失目标依赖时按 [LINUX.md](LINUX.md) 第 6 节重建。跨平台构建会改写 gitignored 的 `server/src/embedded-frp.mjs`；在 Windows 重跑测试前先执行 `bun scripts/embed-frp.mjs`（默认 win32-x64）恢复默认嵌入目标，否则内嵌 frpc 测试会读到上一个交叉目标。
-3. 构建 Windows：`bun run build`，核对 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 的时间与 SHA-256；`bun run build` 会重新生成 `web/dist` 和 `embedded-web.mjs`。确认服务端尾部有 `LLDSH001` 归档、客户端资源有 `dsh-runtime.tar.gz`。构建跨平台：按 [LINUX.md](LINUX.md) 生成四个服务端（`--target` 与 `--bun-runtime`）、两个 Linux 客户端 tar.gz、HarmonyOS PC arm64 包；运行 `python scripts/build-macos-portable.py --arch both` 生成两个 macOS zip，重建 Android/HarmonyOS，并确认 `LANLink-iOS-1.8.0-source.zip`。把 14 个附件写入 `release/SHA256SUMS.txt`（v1.8.0 共 14 行：6 个服务端/兼容包、3 个桌面客户端（Windows + Linux x64/arm64）、2 个 macOS zip、Android APK、HarmonyOS HAP、iOS 源码 zip；按实际 release 文件）。
-4. 提交源码（不要提交生成物、.cache/.tools 或 lanlink-data），推送 `main` 和 tag（如 `v1.8.0`）。用 GitHub CLI 或带认证的 API 创建 Release，上传 `release` 下四个平台服务端与 HarmonyOS PC 包、`LANLink-Client.exe`、两个 Linux 客户端 tar.gz、`LANLink-macOS-1.8.0-{x64,arm64}.zip`、`LANLink-Android-1.8.0.apk`、`LANLink-HarmonyOS-1.8.0.hap`、`LANLink-iOS-1.8.0-source.zip` 与 `SHA256SUMS.txt`，例如：`gh release create v1.8.0 release/*.exe release/LANLink-Server-* release/LANLink-Client-Linux-*.tar.gz release/LANLink-macOS-1.8.0-*.zip release/LANLink-Android-1.8.0.apk release/LANLink-HarmonyOS-1.8.0.hap release/LANLink-iOS-1.8.0-source.zip release/SHA256SUMS.txt --title "邻语 LANLink v1.8.0" --notes-file RELEASE_NOTES.md`。仓库当前未启用 GitHub Actions，发布由维护者在本地完成；`docs/mobile-ci.yml` 只是可选模板。
+3. 构建 Windows：`bun run build`（v1.9.0 起需要设置 `LANLINK_UPDATE_SIGNING_KEY` 以生成内嵌更新公钥/helper；不设时创建者需先 `bun scripts/embed-update-config.mjs`），核对 `release/LANLink-Server.exe`、`release/LANLink-Client.exe` 的时间与 SHA-256；`bun run build` 会重新生成 `web/dist` 和 `embedded-web.mjs`。确认服务端尾部有 `LLDSH001` 归档、客户端资源有 `dsh-runtime.tar.gz`。构建跨平台：按 [LINUX.md](LINUX.md) 生成四个服务端（`--target` 与 `--bun-runtime`）、两个 Linux 客户端 tar.gz、HarmonyOS PC arm64 包；运行 `python scripts/build-macos-portable.py --arch both` 生成两个 macOS zip，重建 Android/HarmonyOS，并确认 `LANLink-iOS-1.9.0-source.zip`。先用 `scripts/build-update-feed.mjs` 生成签名 `release/update-manifest.json`，再把 14 个平台产物 + manifest 共 15 个文件写入 `release/SHA256SUMS.txt`（6 个服务端/兼容包、3 个桌面客户端（Windows + Linux x64/arm64）、2 个 macOS zip、Android APK、HarmonyOS HAP、iOS 源码 zip、update-manifest.json；按实际 release 文件）。
+4. 提交源码（不要提交生成物、.cache/.tools 或 lanlink-data），推送 `main` 和 tag（如 `v1.9.0`）。用 GitHub CLI 或带认证的 API 创建 Release，上传 `release` 下四个平台服务端与 HarmonyOS PC 包、`LANLink-Client.exe`、两个 Linux 客户端 tar.gz、`LANLink-macOS-1.9.0-{x64,arm64}.zip`、`LANLink-Android-1.9.0.apk`、`LANLink-HarmonyOS-1.9.0.hap`、`LANLink-iOS-1.9.0-source.zip` 与 `SHA256SUMS.txt`，例如：`gh release create v1.9.0 release/*.exe release/LANLink-Server-* release/LANLink-Client-Linux-*.tar.gz release/LANLink-macOS-1.9.0-*.zip release/LANLink-Android-1.9.0.apk release/LANLink-HarmonyOS-1.9.0.hap release/LANLink-iOS-1.9.0-source.zip release/update-manifest.json release/SHA256SUMS.txt --title "邻语 LANLink v1.9.0" --notes-file RELEASE_NOTES.md`。仓库当前未启用 GitHub Actions，发布由维护者在本地完成；`docs/mobile-ci.yml` 只是可选模板。
 5. 把实际验证结果写入 [VERIFICATION.md](VERIFICATION.md)，并在 Release Notes 写明 Windows/macOS/Linux 未签名、Android 调试签名、HarmonyOS 未签名、iOS 只有自签名源码而不含 IPA、Linux/macOS/HarmonyOS PC 未实机启动、HarmonyOS PC 包依赖 Linux 兼容环境而不是原生 HAP 等边界。
+
+## 在线更新构建与验证（v1.9.0）
+
+- 生成发布用内嵌公钥：`bun scripts/embed-update-config.mjs`（需要 `LANLINK_UPDATE_SIGNING_KEY` 环境变量指向发布私钥 JSON；写出 gitignored 的 `server/src/embedded-update-keys.mjs`）。
+- helper：`LANLINK_UPDATE_SIGNING_KEY=<私钥路径> node scripts/build-update-helpers.mjs --target=win32-x64 --kind=all --embed=server/src/embedded-update-helpers.mjs`。`build:server` 与 `build:client` 会自动调用它；脚本复制 `updater/{go.mod,main.go,platform_windows.go,platform_unix.go}`，用 Go 1.27.5 交叉编译目标 helper 并 gzip 嵌入。Windows server/client helper 与 Linux 服务端 helper 可构建；macOS 不构建自动 helper，Linux 客户端无便携单文件可替换。
+- 测试：`bun test tests/update-core.test.mjs tests/update.test.mjs tests/update-api.test.mjs`；真实 Windows helper 的 e2e 在本地 `.cache/v19-helper-test/`（仅开发验证），也可执行 `cd updater; go test ./...`。Linux helper 交叉编译后用 `file`/Go `probe` 确认格式，未在 Linux 运行。
+- 发布清单：产物齐备并写好 release notes 后，`LANLINK_UPDATE_SIGNING_KEY=<私钥路径> node scripts/build-update-feed.mjs --key <私钥路径> --notes <notes-file>`。脚本读取 `release/` 下 6 个单文件目标（五个平台服务端 + Windows 便携客户端）与两个 macOS 客户端 zip，生成 `release/update-manifest.json` 并用固定公钥自检。随后把清单与 `SHA256SUMS.txt` 作为同一个 GitHub Release 的资产上传，默认更新 URL 为 `releases/latest/download/update-manifest.json`。
+- 发布前必须确认私钥文件不在 git 追踪中（`.cache/` 与生成的 `embedded-update-*.mjs` 已忽略），且 Release 包含每个清单 URL 对应的同名资产；清单签名/版本/摘要不匹配时客户端会拒绝更新。
 
 ## 常见问题
 
@@ -188,6 +196,7 @@ bun run build:server      # 验证打包（先确保已经 web:embed）
 - [REMOTE](REMOTE.md)：远程桌面授权流程、共享设置、协议、输入注入与安全边界。
 - [AGENTS](AGENTS.md)：v1.5.0 注册审核、电脑员工 Agent、群内 @ 协作与公网 FRP 接入。
 - [V18](V18.md)：v1.8.0 职位等级、员工工作透明、随时派发、DSH 升级与全端远程桌面。
+- [UPDATE](UPDATE.md)：v1.9.0 签名在线更新清单、下载校验、独立 helper 替换/回滚、平台边界与发布验证。
 - [LINUX](LINUX.md)：v1.7.0 Linux 客户端、Linux/macOS/HarmonyOS PC 服务端、frpc/目标 DSH 归档的跨平台构建与平台边界。
 - [MOBILE](MOBILE.md)：macOS、Android、HarmonyOS 与 iOS 轻量原生客户端的连接、构建、签名与验证边界（v1.7.0 已重建）。
 - [FEATURES](FEATURES.md)：功能范围与已知边界。

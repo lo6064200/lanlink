@@ -1,5 +1,19 @@
 # 更新日志
 
+## v1.9.0 — 2026-12-30
+
+### 新增：签名在线更新中心与一键安装
+
+- **签名清单与下载校验**：发布 `update-manifest.json`，使用 Ed25519 固定内嵌公钥验签并校验 `keyId`、schema、版本（防重放/降级）、平台/架构/包类型、包大小与 SHA-256；只接受 HTTPS 包 URL（本机测试允许 loopback HTTP）。清单不合法或摘要不符则不下载/不安装。
+- **服务端与桌面客户端更新提示**：`/api/updates/status`、`/api/updates/client` 与 WebSocket `update:notice` 给出版本、发布说明、平台状态；管理员通过 `/api/admin/updates/{check,install,cancel}` 管理服务端更新，其他成员只收到只读提示。更新中心、顶部横幅与侧栏入口展示进度并可取消下载。
+- **自动替换与回滚**：Windows x64 服务端/便携客户端和 Linux x64/arm64 单文件服务端内嵌 Go helper；父进程退出前写入受校验的 job，helper 换入新程序、等 readiness 文件或健康确认，失败恢复 `.previous` 并重启旧版。Linux 完整 Electron 客户端、macOS、Android、HarmonyOS、iOS 与网页/原生壳只提示手动下载或查看发布页；不迁移数据。
+- **版本与文档**：Server/Client 与各端版本升至 1.9.0；新增 [docs/UPDATE.md](docs/UPDATE.md)、`tests/update-core.test.mjs`、`tests/update.test.mjs`、`tests/update-api.test.mjs`。
+
+### 验证与边界
+
+- `bun run test:all`：70 个测试、1,039 条断言通过；UI 冒烟 26 步 0 console.error；`bun run test:client` 与 `bun run runtime:verify` 通过。真实 Windows helper e2e 22/22；Linux helper 仅交叉编译。详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+- 未从真实 GitHub Release 线上完成旧版到新版的整套升级 E2E；未在真实 Electron 窗口、Linux/macOS 或双机验证。exe 未签名，HTTP/WS 明文信任模型不变。
+
 ## v1.8.0 — 2026-12-29
 
 ### 新增：DSH 在线升级、职位等级、员工工作透明与全端远程桌面

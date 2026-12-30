@@ -1,6 +1,47 @@
 # 邻语 LANLink 验证记录
 
-## v1.8.0 — 当前版本（2026-12-29）
+## v1.9.0 — 当前版本（2026-12-30）
+
+验证目录：`E:\dsh model\lanlink`；构建/测试主机：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、Go 1.27.5。与之前版本相同的平台限制：本机没有 Linux、macOS 或 HarmonyOS PC 运行环境，没有手机真机或 Mac/Xcode。
+
+### 结论（2026-12-30）
+
+- 新增签名在线更新中心：Ed25519 签名清单、固定内嵌发布公钥、版本/平台/包类型约束，下载按清单校验字节数和 SHA-256，随后由独立 helper 替换、确认健康并在失败时回滚。新增 [UPDATE.md](UPDATE.md)，更新服务端管理 API、公开状态/客户端查询 API、WebSocket `update:notice` 与管理员检查/安装/取消入口。
+- `bun run test:all` 退出码 0：`bun test tests` **70 个测试通过、0 失败、1,039 条 `expect()` 断言**（13 个文件，22.68 秒；新增 `tests/update-core.test.mjs`、`tests/update.test.mjs`、`tests/update-api.test.mjs`）；`bun run test:ui` **26 步冒烟全部通过，0 条 console.error**。`bun run test:client` 两个 Electron 主进程 mock 场景 PASS；`bun run runtime:verify` 退出 0（14,793 ms），真实内置 DSH 0.3.0-rc.4 对本地 mock Messages API 返回 `MOCK_VISION_OK`，工具/图片/推理参数断言保持通过。没有真实在线 LLM Key 验证。
+- 真实 Windows x64 Go helper e2e **22/22**：进程/file/http/无健康检查成功路径、便携客户端、哈希不符、健康失败回滚与不重启、等待旧进程退出超时、已存在备份、未知字段、锁、错误 helper/平台/kind、非法 job id、父进程等待期间固定摘要、回滚失败报告。两份 Windows helper `--lanlink-update-version` 都输出 `1.9.0`。Linux x64/arm64 helper 只交叉编译与结构检查，**没有在 Linux 实机运行**。
+- `release/LANLink-Server.exe --version` 输出 `LANLink Server 1.9.0`；Windows 两个 exe 的 FileVersion 分别为 `1.9.0.0` / `1.9.0`。Android versionCode 190 / versionName 1.9.0，HarmonyOS 1900000 / 1.9.0，macOS package 与 iOS `MARKETING_VERSION` 均为 1.9.0。
+- `release/update-manifest.json` 3,096 B、SHA-256 `f70e5962a09f31942291adba85099e92de088800797bfece1c27f47a25225c5f`，`keyId=lanlink-9f7ed0460774`，含 8 个平台/类型包条目并由构建脚本用对应公钥自检；`release/SHA256SUMS.txt` 1,401 B、SHA-256 `6b11a39c461417a4e5c699005e87cdb788486f653450e4b5f5cb170dd780d65f`，逐项重算的 15 个附件（14 个平台产物 + manifest）全部匹配。签名私钥仅在 gitignored 的开发缓存，不进入产物或提交。
+
+### v1.9.0 构建与产物（14 个平台产物 + 签名更新清单）
+
+| 发布文件 | 字节数 | SHA-256 | 说明 |
+| --- | ---: | --- | --- |
+| `LANLink-Server.exe` | 325,996,028 | `7205dea2a09725ada4c56cfd6f1837dd324137092a66af61d0799fa94ccb5869` | Windows x64，1.9.0.0；内置更新公钥与 helper |
+| `LANLink-Client.exe` | 261,849,725 | `b790dee2b6294620935ff12c8a527e4b8abbdaf6dfade5362d7e2d5e69dac2dd` | Windows x64 便携版，1.9.0；内置更新公钥与 helper |
+| `LANLink-Server-Linux-x64` | 365,143,882 | `7f3cc060f68d079238596447f61597152f140e8ce0c6a911529d1a2442442ec8` | ELF x86-64；内嵌运行时/frpc/更新公钥与 Linux x64 helper |
+| `LANLink-Server-Linux-arm64` | 342,430,199 | `fe45aac0efe14d10d477fa672363226c388a04d2a8e00c1a08fa97516fa5eab6` | ELF AArch64；内嵌运行时/frpc/更新公钥与 Linux arm64 helper |
+| `LANLink-Server-macOS-x64` | 316,751,559 | `0f71b6450135142f2f5db1b6ff15e2a47147c515e11a759c3f50a7fd6eb363bb` | Mach-O x64，未签名/未公证；只提示手动更新 |
+| `LANLink-Server-macOS-arm64` | 300,076,531 | `86e2378dddfea4944abd692981719d48783f4d1f056486e78e133bd7c00698b8` | Mach-O arm64，未签名/未公证；只提示手动更新 |
+| `LANLink-Server-HarmonyOS-PC-arm64.tar.gz` | 269,419,840 | `416f248fc7b8d0f0ab2d5db570efa3abefb3a3c8cf68c2c3cabeaa58d7b3942f` | arm64 Linux 服务端 + 启动脚本；仅限 Linux 兼容环境的 HarmonyOS PC |
+| `LANLink-Client-Linux-x64.tar.gz` | 313,394,142 | `3914ce9dd3af93cb18f123e9b957c7d9c3e396fa033917318ac4c3b4299e188a` | Electron 45.8.2 完整客户端，目录归档，手动下载更新 |
+| `LANLink-Client-Linux-arm64.tar.gz` | 309,565,723 | `82e387dcdfd9bdb7ee14ff041bcad937bd4bf8140fae37b4968cea56868ff422` | Electron 45.8.2 完整客户端，目录归档，手动下载更新 |
+| `LANLink-macOS-1.9.0-x64.zip` | 125,043,347 | `f7918e415e117af6178570faa0e71e3682c272bb59fd463c2dcbd443385e8bab` | Electron 轻量连接壳，未在 Mac 启动 |
+| `LANLink-macOS-1.9.0-arm64.zip` | 120,730,674 | `12051274241b29977eaba63f307ebe08eeaa8ec43e2b55f4beef30e0a3cfeba2` | Electron 轻量连接壳，未在 Mac 启动 |
+| `LANLink-Android-1.9.0.apk` | 1,277,167 | `fe1722533b0d0e71fb6ab9a2c061f4dd9b0a0fd41d663ee04be8190c77fcc6dc` | WebView 壳，调试签名，versionCode 190 / 1.9.0 |
+| `LANLink-HarmonyOS-1.9.0.hap` | 167,181 | `20a8dc1cde8b381be6194027139c92b9f5bcbf7eb01c811f11577debefce0361` | ArkUI/ArkWeb，未签名，versionCode 1900000 / 1.9.0 |
+| `LANLink-iOS-1.9.0-source.zip` | 9,470 | `2a157bf9c7347c7e30970d1bd5e3bc9ab569ecebf1486d5d3351e18359a4fc7a` | 仅 Xcode 工程 + Swift/Info.plist，**不是 IPA** |
+| `update-manifest.json` | 3,096 | `f70e5962a09f31942291adba85099e92de088800797bfece1c27f47a25225c5f` | Ed25519 签名清单，keyId=`lanlink-9f7ed0460774`，8 个包条目 |
+| `SHA256SUMS.txt` | 1,401 | `6b11a39c461417a4e5c699005e87cdb788486f653450e4b5f5cb170dd780d65f` | 上列 15 个文件的 SHA-256，LF 换行、每行两空格 |
+
+### v1.9.0 验证边界
+
+- 更新单元测试使用临时目录、真实 Ed25519 测试密钥、真实哈希与内存 fetch；覆盖合法签名、重放/降级/篡改/换钥/包字节不符、下载取消、job 写入与 helper 重启调用、管理员/成员权限和 WebSocket 提示。它们没有从真实 GitHub Release 线上跨版本执行下载-安装。
+- 真实 Go helper 的 22 个 Windows e2e 用例在本地临时目录完成实际文件替换/回滚；Linux helper 仅交叉编译和结构检查。没有在真实旧/新发布版 exe 的完整重启链路、真实 Electron 窗口、手机真机或两台机器之间验收；客户端主进程仍为 Node mock 检查，UI 为 happy-dom 冒烟。
+- macOS、Android、HarmonyOS 与 iOS 只显示版本提示/发布链接，不调用安装，未在目标平台实机验证；Linux 完整 Electron 客户端不自动替换目录归档。未签名/公证边界与 v1.8 相同。未做真实在线 LLM Key 调用。
+
+---
+
+## v1.8.0 — 历史版本（2026-12-29）
 
 验证目录：`E:\dsh model\lanlink`；构建/测试主机：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2。本机仍没有 Linux、macOS 或 HarmonyOS PC 运行环境，没有手机真机或 Mac/Xcode。
 

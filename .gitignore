@@ -9,6 +9,12 @@ release/
 web/dist/
 server/src/embedded-web.mjs
 server/src/embedded-frp.mjs
+server/src/embedded-update-keys.mjs
+server/src/embedded-update-helpers.mjs
+
+# uncompressed helper build intermediates (gzipped embedded assets are tracked)
+assets/update/*/*.exe
+assets/update/*/LANLink-Update-Server
 runtime/
 
 # local runtime data, databases and uploads
