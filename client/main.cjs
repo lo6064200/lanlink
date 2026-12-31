@@ -85,10 +85,13 @@ function broadcastAiHosts(list) {
 async function ensureAiHostManager() {
   if (aiHostManager) return aiHostManager;
   const { AiHostManager } = await import('../shared/ai-host.mjs');
+  const packagedMoliRuntime = path.join(process.resourcesPath || '', 'moli', 'moli-runtime.gz');
+  const devMoliRuntime = path.join(__dirname, '..', 'runtime', 'moli', 'moli-runtime.gz');
   aiHostManager = new AiHostManager({
     filePath: path.join(app.getPath('userData'), 'ai-hosts.json'),
     dataDir: path.join(app.getPath('userData'), 'ai-host'),
     onChange: (list) => broadcastAiHosts(list),
+    moliGzipPath: fs.existsSync(packagedMoliRuntime) ? packagedMoliRuntime : devMoliRuntime,
   });
   aiHostManager.startAll();
   return aiHostManager;

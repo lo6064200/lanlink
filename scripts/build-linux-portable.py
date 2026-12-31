@@ -122,6 +122,9 @@ def build_arch(arch: str, version: str, electron_version: str, electron_dir: Pat
     runtime = ROOT / "runtime" / "v17" / ("linux-" + arch) / "dsh-runtime.tar.gz"
     if not runtime.exists():
         raise SystemExit("missing DSH runtime archive: %s" % runtime)
+    moli = ROOT / "assets" / "moli" / ("moli-linux-%s.gz" % arch)
+    if not moli.exists():
+        raise SystemExit("missing Moli browser runtime: %s (run scripts/fetch-moli.mjs)" % moli)
     top = "LANLink-Linux-%s" % arch
     out_tar = out_dir / ("LANLink-Client-Linux-%s.tar.gz" % arch)
     tmp = out_tar.with_suffix(".tar.gz.part") if str(out_tar).endswith(".tar.gz") else out_tar.with_name(out_tar.name + ".part")
@@ -157,6 +160,7 @@ def build_arch(arch: str, version: str, electron_version: str, electron_dir: Pat
                 counts["files"] += 1
         add_bytes(tf, top + "/resources/app.asar", asar_data, 0o644)
         add_file(tf, top + "/resources/dsh-runtime.tar.gz", runtime, 0o644)
+        add_file(tf, top + "/resources/moli/moli-runtime.gz", moli, 0o644)
         if icon:
             add_bytes(tf, top + "/resources/lanlink.png", icon, 0o644)
             add_bytes(tf, top + "/lanlink.png", icon, 0o644)
@@ -177,6 +181,8 @@ def build_arch(arch: str, version: str, electron_version: str, electron_dir: Pat
             raise RuntimeError("app.asar size mismatch in tar")
         if members.get(top + "/resources/dsh-runtime.tar.gz").size != runtime.stat().st_size:
             raise RuntimeError("dsh runtime size mismatch in tar")
+        if members.get(top + "/resources/moli/moli-runtime.gz") is None or members[top + "/resources/moli/moli-runtime.gz"].size != moli.stat().st_size:
+            raise RuntimeError("Moli runtime is missing or size mismatch in tar")
         if top + "/chrome-sandbox" in members:
             if not members[top + "/chrome-sandbox"].mode & 0o4000:
                 raise RuntimeError("chrome-sandbox lost its setuid bit")

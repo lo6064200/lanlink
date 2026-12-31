@@ -1,6 +1,6 @@
 # DeepSeek Harness（DSH）AI 助手集成
 
-本文说明 LANLink 的 AI 助手（v1.2.0 起内置 DSH；v1.3.0 加入服务端插件）：如何内置运行 DSH、配置人格与 API Key、让 Agent 看图 / 联网检索 / 深度思考，以及设备工作主机与安全边界。AI 助手基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 SDK Runtime。**从 v1.2.0 起 DSH 与 Node 运行时随服务端 exe 和桌面客户端一起分发，不需要管理员或用户另装 Node 或 `dsh`。** 不配置 API Key 时，原有即时通讯功能完全不受影响。
+本文说明 LANLink 的 AI 助手（v1.2.0 起内置 DSH；v1.3.0 加入服务端插件；v1.10.0 加入 Moli 智能浏览器）：如何内置运行 DSH、配置人格与 API Key、让 Agent 看图 / 联网检索 / 深度思考，以及设备工作主机与安全边界。AI 助手基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 SDK Runtime。**从 v1.2.0 起 DSH 与 Node 运行时随服务端 exe 和桌面客户端一起分发，不需要管理员或用户另装 Node 或 `dsh`。** 不配置 API Key 时，原有即时通讯功能完全不受影响。
 
 ## 能做什么（v1.2.0）
 
@@ -12,7 +12,7 @@
 - **联网搜索与读取网页**：DSH 的 `web_search` 与 `web_fetch` 工具已启用。模型可以搜索网络资料、读取网页正文（最多 60 秒搜索超时），再结合人格与对话回答。
 - **可调深度思考**：管理后台可设 `off` / `low` / `high` / `max`（默认 `high`）；非 `off` 时向 DSH 传入 `reasoningEffort`，模型请求会带 thinking 与 effort 配置。
 - **可观察的运行状态**：聊天页显示 AI 助手横幅与“等待 AI 工作主机… / AI 正在思考… / 上次运行失败”；失败原因以系统消息和错误提示展示。
-- **服务端插件（v1.3.0）**：管理员可以在“管理后台 → 服务端插件”安装内置的团队时钟（DSH 工具）、会议纪要 / 文字润色（提示词技能），或上传符合清单的 `.tgz`。成员在“插件”页只看到服务器已安装的插件，并按账号启用/停用；详见 [PLUGINS.md](PLUGINS.md)。
+- **服务端插件（v1.3.0；v1.10.0 加 Moli）**：管理员可以在“管理后台 → 服务端插件”安装内置的团队时钟（DSH 工具）、会议纪要 / 文字润色（提示词技能）、Moli 智能浏览器（`ll-moli` DSH 主机功能），或上传符合清单的 `.tgz`。成员在“插件”页只看到服务器已安装的插件，并按账号启用/停用。v1.10.0 起，启用 Moli 后你的 AI 助手或你派发任务的员工 Agent 都能用 `moli_search` / `moli_fetch` 查资料和读网页，详见 [MOLI.md](MOLI.md) 与 [PLUGINS.md](PLUGINS.md)。
 
 ## 内置 DSH 运行时（不需要另装）
 
@@ -97,8 +97,8 @@
 
 1. 用户给 AI 影子账号发文字或图片。消息先按普通消息记入 `messages`；`AiService.onUserMessage` 判断这是不是与某个已启用助手的私聊。图片消息会从服务端 `uploads/` 读取附件，校验图片类型（PNG/JPEG/WebP/GIF）和 12 MB 限制，并准备为 base64 content block。
 2. 写入一条 `ai_runs` 任务（`queued`），通过 WebSocket `ai:run` 告诉会话参与者。非文字/图片、功能停用、缺 Key 或图片不可用时不会调用模型，而是插入系统消息说明。
-3. 调度器选择主机：如果该用户至少启用了一个服务器插件，强制选服务器主机（服务器忙就排队，不发给设备主机）；否则按指定设备主机 → `server` →「自动」设备优先的规则。选定后状态 `running`；会话级与主机级各最多同时一个任务，其余排队。
-4. 服务器组装 job：当前提示词、**images（type:image, data:base64, mimeType, name）**、助手人格/职责/名称、模型/provider/base URL、**reasoningEffort**、API Key（按偏好回退）、历史与续聊信息；若用户在服务器主机启用了插件，还带该用户的提示词技能和 DSH 插件补丁/模块目录（只存在于服务端本地 job）。通过已认证主机 WebSocket 发送 `host:run`，或在服务器上直接启动 DSH 子进程。
+3. 调度器选择主机：绑定电脑的员工 Agent 始终只用其专属在线主机（离线排队/提示，不回退服务器）；普通 AI 助手如果当前用户至少启用了一个服务器插件，强制选服务器主机（服务器忙就排队，不发给设备主机）；其他情况按指定设备主机 → `server` →「自动」设备优先的规则。选定后状态 `running`；会话级与主机级各最多同时一个任务，其余排队。
+4. 服务器组装 job：当前提示词、**images（type:image, data:base64, mimeType, name）**、助手人格/职责/名称、模型/provider/base URL、**reasoningEffort**、API Key（按偏好回退）、历史与续聊信息。v1.10.0 起 job 总是带 `skillPrompt` 与 `hostFeatures`：启用的提示词技能文本可进入员工主机的系统提示词，`hostFeatures:["moli"]` 表示员工主机应从自己的完整客户端资源物化 Moli 运行时和固定工具插件；服务器本地 job 还带 `pluginPatchPaths` / `pluginModuleDirs` 以及 `moliBinaryPath`。经已认证主机 WebSocket 的 `host:run` 仅发送 skillPrompt/hostFeatures，不含服务器本地路径或上传的 DSH 工具代码。也可以通过服务器直接启动 DSH 子进程。
 5. 若没有外部运行时覆盖，`runDshJob` 首次会调用 `ensureBundledDshRuntime` 解压并校验内置归档。DSH 经 SDK JSON-RPC：`initialize`（带 provider、model、reasoningEffort、cwd，关闭审批/互动提问）→（可选）`session/resume` → `session/prompt`（文字 + image contentBlocks）→ `session/wait`，收集 `session.event` 中该 session 的 assistant 文本和结束原因 → 优雅 `shutdown`。运行超时约 10 分钟后由 LANLink 判失败并终止主机上的子进程。
 6. 运行 patch 会在 `sdk-minimal` 上禁用 terminal/shell、持久 shell、tool-fs、日志上传，同时插入 DSH 的 web-search、web-fetch 插件与 `tool-web`。若用户启用了服务器插件，服务端先把该用户的 DSH 补丁加载、再加载基础安全补丁，并将提示词技能追加到系统提示词。默认工具是 `web_search` 与 `web_fetch`；启用团队时钟还会多出 `lanlink_server_time`。图片由 DSH 的 attachment 层验证并规范化，再随 Messages API 请求发给模型。
 7. 成功后把回复作为助手影子账号发送的普通文本消息写入 `messages`，更新 `ai_sessions`（记住 DSH session ID 与主机 ID）和 `ai_runs.status=done`，广播 `message:new` 与 `ai:run`。失败时 `status=failed`，插入一条 `⚠️ AI 助手运行失败：…` 的系统消息。
@@ -125,8 +125,8 @@
 
 ## 安全边界与已知限制
 
-- **基础启用的工具是 `web_search` 与 `web_fetch`；管理员可选装其他可信工具**：DSH 的 `sdk-minimal` 原本带 shell / 文件 / 终端工具，LANLink 的基础 patch 明确停用 `terminal-bash`、`terminal-pwsh`、`persistent-bash`、`persistent-pwsh`、`tool-fs`，同时禁用 DSH 的会话日志上传插件（`session-log-deepseek`、`plugin-package-inventory-deepseek`）。网页工具会让模型向互联网发请求、读取网页；不要把它当成完全离线或只读本地数据的封闭环境，也不要让模型访问你不愿暴露的内部地址。管理员安装并由成员启用的 DSH 插件可以注册额外工具；这些是受信任的服务端代码，不是沙箱内的第三方隔离进程。
-- **服务端插件的信任边界（v1.3.0）**：管理员上传的 `.tgz` 不签名、不扫描、不沙箱执行；插件代码权限与服务端进程相同，也能改变 AI 行为。只安装可信且已审阅的来源。成员无上传或任意安装入口，只可启用服务器目录里的已安装项；启用了任一插件的用户强制在服务器主机执行任务，任务含的工具/提示词不会下发给设备主机。卸载会清除全部个人启用，重装不会恢复。详见 [PLUGINS.md](PLUGINS.md)。
+- **基础启用的工具是 `web_search` 与 `web_fetch`；管理员可选装其他可信工具**：DSH 的 `sdk-minimal` 原本带 shell / 文件 / 终端工具，LANLink 的基础 patch 明确停用 `terminal-bash`、`terminal-pwsh`、`persistent-bash`、`persistent-pwsh`、`tool-fs`，同时禁用 DSH 的会话日志上传插件（`session-log-deepseek`、`plugin-package-inventory-deepseek`）。网页工具会让模型向互联网发请求、读取网页；不要把它当成完全离线或只读本地数据的封闭环境，也不要让模型访问你不愿暴露的内部地址。管理员安装并由成员启用的服务端 DSH 插件可以注册额外工具；这些是受信任的代码，不是沙箱内的第三方隔离进程。v1.10.0 内置的 Moli 浏览器则会在绑定员工电脑上以独立进程运行，必须由客户端内置资源校验分发。
+- **服务端插件的信任边界（v1.3.0；v1.10.0 更新）**：管理员上传的 `.tgz` 不签名、不扫描、不沙箱执行；插件代码权限与服务端进程相同，也能改变 AI 行为。只安装可信且已审阅的来源。成员无上传或任意安装入口，只可启用服务器目录里的已安装项；卸载会清除全部个人启用，重装不会恢复。对于普通 AI 助手，启用任一插件仍强制在服务器主机执行，服务器本地插件路径不会下发给设备主机。绑定员工的电脑是受控例外：它会收到 `skillPrompt`（启用的提示词技能文本）和固定 `hostFeatures:["moli"]`，Moli 工具源码、提示词和运行时来自客户端自身；服务器任意上传的其他 DSH 工具补丁/代码不会发给电脑，不能在那里执行。详见 [PLUGINS.md](PLUGINS.md) 与 [MOLI.md](MOLI.md)。
 - **不是操作系统级沙箱**：`workspace-write` 沙箱策略、独立 DSH_HOME 与工作区只是纵深防护；DSH 是管理员信任的本地代码，工具禁用不是内核隔离。目前未开放任意代码执行或本地文件工具。
 - **API Key 的保护是“服务器上的静态加密”**：运行时会解密并通过进程环境传给 DSH；若选用员工设备主机，Key 与本次图片会经已认证的局域网 WebSocket 消息体下发给该主机，且现有部署默认是明文 HTTP/WS。请只在可信私有局域网使用，别把端口暴露到公网；高敏公司可以关闭个人 Key 并分批轮换公司 Key。
 - **管理员是信任根**：能改人格、看到所有会话、配置 Key；没有针对 AI 对话的独立审计/合规日志或按部门隔离。当前任意已登录用户都可以使用已配置的公司 Key；没有每用户额度、计费、速率限制或成本统计。

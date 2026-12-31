@@ -64,3 +64,9 @@ mobile/ios/LANLink.xcodeproj/xcuserdata/
 mobile/ios/LANLink.xcodeproj/project.xcworkspace/xcuserdata/
 mobile/macos/node_modules/
 mobile/macos/dist/
+
+# generated Moli embed and downloaded browser runtimes (recreate with scripts/fetch-moli.mjs)
+server/src/embedded-moli.mjs
+assets/moli/*.gz
+assets/moli/*.zip
+assets/moli/*.tar.gz

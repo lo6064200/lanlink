@@ -529,9 +529,15 @@ export class AiService {
 
   _buildJob(run, hostId, credential) {
     const settings = this.getSettings();
-    const pluginCtx = hostId === SERVER_HOST && this.plugins
+    // Skill prompts and host features apply to both the built-in host and the
+    // bound employee's computer. Only the built-in host receives server-local
+    // plugin files; a remote host materializes its own trusted feature files.
+    const pluginCtx = this.plugins
       ? this.plugins.runContextForUser(run.user_id)
-      : { patchPaths: [], moduleDirs: [], skillPrompt: "" };
+      : { patchPaths: [], moduleDirs: [], skillPrompt: "", hostFeatures: [] };
+    const hostFeatures = Array.isArray(pluginCtx.hostFeatures) ? pluginCtx.hostFeatures : [];
+    const pluginPatchPaths = hostId === SERVER_HOST ? pluginCtx.patchPaths : [];
+    const pluginModuleDirs = hostId === SERVER_HOST ? pluginCtx.moduleDirs : [];
     const agent = this._agentByUserId(this.db.query("SELECT sender_id FROM messages WHERE id = ?").get(run.prompt_message_id)?.sender_id || 0) || this._agentRow(run.agent_id);
     const promptRow = this.db.query("SELECT * FROM messages WHERE id = ?").get(run.prompt_message_id);
     const agentRow = this._agentRow(run.agent_id);
@@ -572,7 +578,7 @@ export class AiService {
       images: this._imagesForPrompt(promptRow).images,
       reasoningEffort: settings.reasoningEffort,
       timeoutMs: RUN_TIMEOUT_MS - 60000, apiKey: credential.apiKey, apiKeySource: credential.source,
-      pluginPatchPaths: pluginCtx.patchPaths, pluginModuleDirs: pluginCtx.moduleDirs, skillPrompt,
+      pluginPatchPaths, pluginModuleDirs, hostFeatures, skillPrompt,
     };
   }
 
@@ -778,11 +784,15 @@ export class AiService {
       this.activeRuns.add(runId);
       this.activeConvs.add(run.conversation_id);
       this.hostBusy.set(hostId, runId);
-      this._startRun(run, hostId);
+      Promise.resolve(this._startRun(run, hostId)).catch((err) => {
+        console.error("[LANLink ai] start run failed:", err && err.message || err);
+        try { this._failRun(run.id, hostId, err); } catch {}
+        try { this._release(run.id, hostId); } catch {}
+      });
     }
   }
 
-  _startRun(run, hostId) {
+  async _startRun(run, hostId) {
     const failEarly = (message) => { this._failRun(run.id, hostId, new Error(message)); this._release(run.id, hostId); };
     try {
       const settings = this.getSettings();
@@ -795,6 +805,12 @@ export class AiService {
       this._recordWork(run.id, { kind: "status", content: "开始执行任务" });
       const job = this._buildJob(run, hostId, credential);
       if (hostId === SERVER_HOST) {
+        if (Array.isArray(job.hostFeatures) && job.hostFeatures.includes("moli")) {
+          if (!this.plugins || typeof this.plugins.ensureMoliRuntime !== "function") throw new Error("服务端插件服务未初始化，无法加载 Moli 浏览器");
+          const runtime = await this.plugins.ensureMoliRuntime();
+          job.moliBinaryPath = runtime.binaryPath;
+        }
+        if (this.stopping) throw new Error("AI 服务正在停止");
         const workspace = path.join(this.dataDir, "ai", "workspaces", String(run.user_id), String(run.conversation_id));
         const dshHome = path.join(this.dataDir, "ai", "homes", String(run.user_id));
         runDshJob({ ...job, workspace, dshHome, onWork: (item) => this._recordWork(run.id, item) }).then((result) => {

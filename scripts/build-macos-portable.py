@@ -177,6 +177,9 @@ def build_arch(arch: str, electron_version: str, version: str, electron_dir: Pat
         url = ("https://github.com/electron/electron/releases/download/v%s/"
                "electron-v%s-darwin-%s.zip" % (electron_version, electron_version, arch))
         download(url, src_zip)
+    moli = ROOT / "assets" / "moli" / ("moli-darwin-%s.gz" % arch)
+    if not moli.exists():
+        raise SystemExit("missing Moli browser runtime: %s (run scripts/fetch-moli.mjs)" % moli)
     print("building", arch, "from", src_zip, flush=True)
     out_zip = out_dir / ("LANLink-macOS-%s-%s.zip" % (version, arch))
     tmp = out_zip.with_suffix(".zip.part")
@@ -213,6 +216,8 @@ def build_arch(arch: str, electron_version: str, version: str, electron_dir: Pat
             else:
                 counts["files"] += 1
         add_blob(zout, NEW_PREFIX + "Contents/Resources/app.asar", asar_data, 0o644)
+        moli_data = moli.read_bytes()
+        add_blob(zout, NEW_PREFIX + "Contents/Resources/moli/moli-runtime.gz", moli_data, 0o644)
         add_blob(zout, NEW_PREFIX + "Contents/Resources/lanlink.icns", icon, 0o644)
     os.replace(tmp, out_zip)
     # Basic structural verification before declaring success.
@@ -226,6 +231,8 @@ def build_arch(arch: str, electron_version: str, version: str, electron_dir: Pat
         got = z.read(NEW_PREFIX + "Contents/Resources/app.asar")
         if got != asar_data:
             raise RuntimeError("app.asar mismatch")
+        if z.read(NEW_PREFIX + "Contents/Resources/moli/moli-runtime.gz") != moli_data:
+            raise RuntimeError("Moli runtime mismatch in macOS zip")
         if plist["ElectronAsarIntegrity"]["Resources/app.asar"]["hash"] != asar_hash:
             raise RuntimeError("asar integrity hash mismatch")
         if any(n.endswith("default_app.asar") for n in z.namelist()):

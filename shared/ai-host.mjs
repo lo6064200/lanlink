@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { runDshJob } from './dsh-proc.mjs';
+import { materializeMoliFeature, moliTargetFor } from './moli-feature.mjs';
 
 const MAX_HOSTS = 20;
 function cleanText(v, max = 200) { return String(v == null ? '' : v).trim().slice(0, max); }
@@ -24,7 +25,7 @@ function redactSecrets(message) {
 function defaultName() { return process.env.COMPUTERNAME || '我的设备'; }
 
 export class AiHostManager {
-  constructor({ filePath, dataDir, runJob = runDshJob, WebSocketImpl = globalThis.WebSocket, onChange = null, now = Date.now }) {
+  constructor({ filePath, dataDir, runJob = runDshJob, WebSocketImpl = globalThis.WebSocket, onChange = null, now = Date.now, moliGzipPath = '' }) {
     if (!filePath) throw new Error('AiHostManager requires filePath');
     if (!dataDir) throw new Error('AiHostManager requires dataDir');
     this.filePath = filePath;
@@ -33,6 +34,8 @@ export class AiHostManager {
     this.WebSocketImpl = WebSocketImpl;
     this.onChange = onChange;
     this.now = now;
+    this.moliGzipPath = moliGzipPath;
+    this._moliRuntime = null;
     this.entries = this._load();
     this.connections = new Map();
     this._lastEmit = '';
@@ -143,11 +146,36 @@ export class AiHostManager {
     if (entry.dshEntry) r.entry = entry.dshEntry;
     return r;
   }
+  _moliForJob(job) {
+    if (!Array.isArray(job.hostFeatures) || !job.hostFeatures.includes('moli')) return null;
+    if (this._moliRuntime && fs.existsSync(this._moliRuntime.binaryPath) && fs.existsSync(this._moliRuntime.patchPath)) return this._moliRuntime;
+    const target = moliTargetFor();
+    if (!target) throw new Error('当前客户端平台不支持 Moli 浏览器，请在 Windows、Linux 或 macOS 完整客户端上运行 AI 工作主机');
+    if (!this.moliGzipPath) throw new Error('此客户端没有配置内置 Moli 浏览器运行时，请安装包含 Moli 插件的最新版客户端。');
+    let gzipped;
+    try { gzipped = fs.readFileSync(this.moliGzipPath); }
+    catch { throw new Error('此客户端未内置 Moli 浏览器运行时（' + target + '），请安装包含 Moli 插件的最新版客户端。'); }
+    try {
+      this._moliRuntime = materializeMoliFeature({ root: path.join(this.dataDir, 'features'), gzipped, target });
+    } catch (err) {
+      throw new Error('无法准备 Moli 浏览器：' + String(err && err.message || err));
+    }
+    return this._moliRuntime;
+  }
   async executeJob(entry, job) {
     if (!job || typeof job !== 'object') throw new Error('AI 任务格式不正确');
     const { workspace, dshHome } = this._workspaceFor(job);
     fs.mkdirSync(workspace, { recursive: true }); fs.mkdirSync(dshHome, { recursive: true });
-    return await this.runJob({ ...job, workspace, dshHome, runtime: this._runtimeFor(entry, job) });
+    const nextJob = { ...job, workspace, dshHome, runtime: this._runtimeFor(entry, job) };
+    const moli = this._moliForJob(job);
+    if (moli) {
+      // The host installs only its bundled, hash-verified feature files. It never
+      // downloads executable code or trusts server-supplied paths.
+      nextJob.pluginPatchPaths = [...(Array.isArray(job.pluginPatchPaths) ? job.pluginPatchPaths : []), moli.patchPath];
+      nextJob.pluginModuleDirs = [...(Array.isArray(job.pluginModuleDirs) ? job.pluginModuleDirs : []), moli.pluginDir];
+      nextJob.moliBinaryPath = moli.binaryPath;
+    }
+    return await this.runJob(nextJob);
   }
 }
 

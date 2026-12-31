@@ -1,6 +1,6 @@
 {
   "name": "lanlink",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "邻语 LANLink — 零配置局域网即时通讯（单文件服务端 + Electron 客户端）",
   "license": "MIT",
   "author": "LANLink contributors",
@@ -31,6 +31,7 @@
     "test:ai-host": "bun test tests/ai-host.test.mjs",
     "runtime:build": "node scripts/build-dsh-runtime.mjs",
     "runtime:verify": "bun run scripts/verify-dsh-runtime.mjs",
+    "fetch:moli": "bun run scripts/fetch-moli.mjs",
     "build:server": "bun run scripts/build-server.mjs",
     "build:client": "bun run scripts/build-client.mjs",
     "build": "bun run web:build && bun run web:embed && bun run build:server && bun run build:client"
@@ -64,6 +65,10 @@
       {
         "from": "runtime/dsh-runtime.tar.gz",
         "to": "dsh-runtime.tar.gz"
+      },
+      {
+        "from": "runtime/moli",
+        "to": "moli"
       }
     ],
     "asar": true,

@@ -416,12 +416,20 @@ export async function runDshJob(job) {
   for (const [k, v] of Object.entries(process.env)) {
     if (k.toUpperCase().startsWith("DSH_")) continue;
     if (k === "DEEPSEEK_API_KEY" || k === "DEEPSEEK_BASE_URL") continue;
-    if (k === "ELECTRON_RUN_AS_NODE") continue;
+    if (k === "ELECTRON_RUN_AS_NODE" || k.toUpperCase() === "LANLINK_MOLI_BIN") continue;
     env[k] = v;
   }
   env.DSH_HOME = dshHome;
   env.DEEPSEEK_API_KEY = String(job.apiKey || "");
   if (job.apiBaseUrl) env.DEEPSEEK_BASE_URL = String(job.apiBaseUrl);
+  // Only an enabled server-managed Moli plugin supplies the browser executable.
+  // Inherited LANLINK_MOLI_BIN is stripped above so no ambient path can enable it.
+  if (job.moliBinaryPath) {
+    const moliBinary = path.resolve(String(job.moliBinaryPath));
+    try { if (!fs.statSync(moliBinary).isFile()) throw new Error("not a file"); }
+    catch { throw new DshError("Moli 浏览器运行时缺失，请管理员重新安装插件或更新客户端后再试。", "DSH_MOLI_MISSING"); }
+    env.LANLINK_MOLI_BIN = moliBinary;
+  }
   let systemPrompt = String(job.persona || "你是一个乐于助人的 AI 助手。");
   if (job.description) systemPrompt += "\n\n你的职责说明：\n" + String(job.description);
   if (job.agentName) systemPrompt += "\n\n你正在 LANLink（局域网即时通讯工具）中，以“" + String(job.agentName).slice(0, 60) + "”的身份和用户对话。请使用用户使用的语言，给出清晰、实用的回答。";

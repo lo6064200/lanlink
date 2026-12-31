@@ -25,7 +25,7 @@ async function toggle(plugin) {
       <div>
         <p class="eyebrow">AI 能力扩展</p>
         <h1 class="page-title">插件市场</h1>
-        <p class="page-desc">由管理员在服务器统一安装的插件会显示在这里。只为自己需要的技能启用即可，客户端不能自行上传或安装任意插件。</p>
+        <p class="page-desc">由管理员在服务器统一安装的插件会显示在这里。只为自己需要的技能启用即可，客户端不能自行上传或安装任意插件。启用后，你的 AI 助手和由你派发任务的电脑员工 Agent 都可以使用该能力。</p>
       </div>
       <div class="plugin-page-actions">
         <span class="plugin-stat-chip"><CheckCircle2 :size="14" /> 已启用 {{ state.plugins.enabledCount }} 个</span>
@@ -74,6 +74,7 @@ async function toggle(plugin) {
           </div>
         </div>
         <p class="plugin-desc">{{ plugin.description || "暂无说明" }}</p>
+        <p v-if="plugin.id === 'll-moli'" class="plugin-moli-note">专为 Agent 员工设计：员工会在绑定的电脑上用它搜索公开资料、阅读原文和学习内容，并在回答中附上来源。需要管理员先在服务端安装；你在本页启用后，由你发起的员工任务即可使用。</p>
         <div class="plugin-card-meta">
           <span><ShieldCheck :size="13" /> 服务器已安装</span>
           <span><Users :size="13" /> {{ plugin.userCount }} 人已启用</span>

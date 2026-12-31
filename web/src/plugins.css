@@ -37,6 +37,7 @@
 .plugin-tag { padding: 2px 7px; border-radius: 99px; background: #edf2f0; color: var(--muted); font-size: 10px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
 .plugin-tag.kind { background: var(--brand-soft); color: var(--brand-strong); }
 .plugin-desc { flex: 1; min-height: 36px; font-size: 12px; line-height: 1.65; color: var(--muted); overflow-wrap: anywhere; }
+.plugin-moli-note { flex: none; margin: 0; padding: 8px 10px; border: 1px dashed #b8dbd1; border-radius: 10px; background: var(--brand-softer); color: var(--ink-2); font-size: 11px; line-height: 1.65; overflow-wrap: anywhere; }
 .plugin-card-meta { display: flex; flex-wrap: wrap; gap: 8px 13px; font-size: 10.5px; color: var(--faint); }
 .plugin-card-meta span { display: inline-flex; align-items: center; gap: 4px; }
 .plugin-card-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding-top: 11px; border-top: 1px solid var(--line-soft); }

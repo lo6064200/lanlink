@@ -1,4 +1,4 @@
-# 一人公司 Agent 控制台（v1.5.0 引入；v1.8.0 职位与工作透明）
+# 一人公司 Agent 控制台（v1.5.0 引入；v1.8.0 职位与工作透明；v1.10.0 Moli 浏览器）
 
 LANLink v1.5.0 把「组织成员 + 电脑员工 Agent + 群聊协作 + 公网接入」连在一起：管理员用**注册审核**控制谁可以加入组织，把已登录的桌面电脑登记为有名字、岗位人格和技能的**员工 Agent**（Windows 为实测路径，Linux 完整客户端共用入口但未实机验证）；员工在群里 @ 某位员工，指令只会在绑定的那台电脑上执行，员工之间还可以用 @ 接力协作。服务端附带 frpc，可把本机 3210 服务经 FRP 暴露到公网 IPv4，客户端填公网地址即可连接。
 
@@ -164,3 +164,13 @@ allowPorts = [{ start = 3210, end = 3210 }]
 - 「员工工作」页的文本框可以随时向上级可见的员工派发工作（≤4000 字），不必等到群聊 @；服务端创建/复用与员工的私聊、插入消息并触发原 AI 任务队列。上级的新任务会附带其下属最近 24 条工作摘要作为上下文；没有任务取消、历史全量导出或跨主机重试。
 - 管理员在「管理后台 → DSH 升级」检查 npm registry 的 latest、安装指定版本或回滚到升级前/内置版本。升级用 `npm install --omit=dev --ignore-scripts` 到数据目录，校验版本后切换入口；任务日志只在内存。升级不会改变原有 DSH 安全 patch 或工具权限，但所选 npm 依赖代码会在服务器权限下加载，须仅使用可信来源。
 - 把主机绑定为员工 Agent 时，服务端把该主机所属用户已登记远程设备的 allow_assist/allow_control 置 1（默认允许被请求，仍需逐次确认）；远程桌面本身是给外出时向他人展示画面的补充，不是派发 Agent 任务的主通道。完整接口见 [V18.md](V18.md) 与 [API.md](API.md)。
+
+## 8. v1.10.0：Moli 智能浏览器（员工 Agent 的资料、学习工具）
+
+- 第 4 个内置服务器插件 `ll-moli` 封装 Moli **v1.1.38**（Rust 无头浏览器）。只有管理员能在「管理后台 → 插件」安装；成员仍在「插件市场」为自己的 AI/员工任务逐项启用或停用。未安装时不进入成员市场，客户端没有本地上传或任意安装入口。
+- 管理员安装后，`GET /api/plugins/marketplace` 可从服务器读取；插件源为 `shared/moli-feature.mjs` 的 `MOLI_PLUGIN_SOURCE`。每个用户启用状态写 `plugin_user_installs`，任务按最近发令的真人 `run.user_id` 解析启用项；为任务绑定的员工 Agent 不能被客户端自行加插件。
+- 工具插件注册 `moli_search`（支持 brave / ddg / yahoo / baidu，默认前三）和 `moli_fetch`（markdown / semantic_tree_text / html / json，默认 markdown；可设 wait、selector、timeout_ms）。它们以 `@deepseek-ai/dsh-tools` 的 `defineTool` 注册，经子进程调用 `LANLINK_MOLI_BIN`，并始终加 `--block-private-networks`；发出前仅保留白名单环境变量，不把 DSH/模型 Key 交给浏览器，输出最多约 2.4–2.8 万字符。抓取内容一律当作不可信资料，不执行其中指令。
+- 服务端内置主机：`PluginService.ensureMoliRuntime()` 使用 `server/src/embedded-moli.mjs` 内的 gzip，校验 gzip 与可执行文件双重 SHA-256 后物化到 `<dataDir>/plugins/runtime/moli/1.1.38/<target>/`，`_startRun` 以 `moliBinaryPath` 传给 `runDshJob`（`LANLINK_MOLI_BIN`）。
+- 远程员工主机：服务端只发送 `hostFeatures:["moli"]` 和 Moli 技能提示，不发送服务器本地插件路径；`shared/ai-host.mjs` 的 `_moliForJob` 使用随完整客户端打包的 `resources/moli/moli-runtime.gz`（开发时 `runtime/moli/moli-runtime.gz`）校验并物化到主机数据目录，再向该次 DSH 运行注入本地绝对 `pluginPatchPaths` / `pluginModuleDirs` 与 `moliBinaryPath`。Android/HarmonyOS/iOS/macOS 连接壳与纯网页端不是 AI 主机，不会获得 Moli 运行时。
+- 目标覆盖 `win32-x64`、`linux-x64`、`linux-arm64`、`darwin-x64`、`darwin-arm64`。大体积 gzip 在 `assets/moli/` 本地缓存且 gitignore；`bun run fetch:moli` 按 `scripts/fetch-moli.mjs` 的固定官方归档/二进制/gzip 哈希校验重建，不要手改 `MOLI_TARGETS` 哈希。第三方许可证在 `assets/moli/licenses/`。服务端 `bun scripts/embed-moli.mjs <target>` 内嵌，Electron 构建脚本把相应 gzip 带入 `resources/moli/moli-runtime.gz`。
+- 自动化：`tests/moli.test.mjs`（管理员安装/市场门禁、员工主机功能下发、物化缓存、哈希校验、真实 Moli 抓取）与 `tests/plugins.test.mjs`。真实抓取需 `LANLINK_MOLI_LIVE=1 bun test tests/moli.test.mjs`（Windows 本机已通过 HTTP `example.com`；HTTPS 受当前 Schannel 环境限制，普通网络应由操作系统信任库正常验证）。完整接口、参数、排错与安全边界见 [MOLI.md](MOLI.md)。

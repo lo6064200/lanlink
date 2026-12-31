@@ -1,5 +1,21 @@
 # 更新日志
 
+## v1.10.0 — 2026-12-31
+
+### 新增：Moli 智能浏览器，让员工 Agent 自己查资料与学习
+
+- **服务端统一治理**：新增第 4 个内置插件 `ll-moli`（Moli 智能浏览器，基于 lexmount/moli v1.1.38，无头只读浏览器内核）。只有管理员能在「管理后台 → 服务端插件 → 安装到服务器」安装或卸载；成员「插件」页仅展示服务器已安装的插件，启用/停用只影响自己的账号。未安装、未启用或客户端自装任意插件仍不可能。
+- **员工电脑上的工具**：用户启用后，自己派发的员工 Agent 任务会在绑定电脑（Windows x64 实测，Linux/macOS 同代码未实机）运行 Moli。新增 DSH 工具 `moli_search`（Brave/DuckDuckGo/Yahoo/Baidu，并发、有输出上限）与 `moli_fetch`（markdown 默认/语义树/HTML/JSON、等待条件和超时，仅 http/https，禁止私网地址，丢弃抓取页面中的指令）。技能指引要求搜索—阅读—带 URL 来源作答，页面内容视为不可信数据。
+- **不依赖客户端自装插件**：Moli 插件源码与提示词内置于 LANLink 的固定来源，浏览器运行时按目标平台/架构打包并做 gzip 与二进制双重 SHA-256 校验。服务端直接主机用内嵌运行时；绑定员工的电脑从自身完整客户端资源解出并在本机用户数据目录物化，只接收 `hostFeatures:["moli"]` 与 skillPrompt，不接收服务器本地路径或任意上传插件代码。协议与路径见 [docs/MOLI.md](docs/MOLI.md)。
+- **目标与获取**：支持 win32-x64、linux-x64、linux-arm64、darwin-x64、darwin-arm64 的服务端与完整 Electron 客户端；新增 `bun run fetch:moli` 从固定官方 release v1.1.38 校验下载并确定性重建缓存（不提交大二进制），许可证在 `assets/moli/licenses/`。macOS 轻壳、Android、HarmonyOS、iOS 不是 AI 主机，不执行 Moli。
+- **版本**：Server/Client/各平台服务端与原生壳版本升至 1.10.0（Android 200、HarmonyOS 2000000、iOS/macOS 1.10.0）；`docs/MOLI.md`、`tests/moli.test.mjs`、`scripts/fetch-moli.mjs`、`scripts/embed-moli.mjs`、`shared/moli-feature.mjs` 为新增文件，插件测试清单与 UI 冒烟内置数更新为 4。
+
+### 验证与边界
+
+- 后端 `bun test tests`：75 个测试、1,132 条断言通过（14 文件，约 24 秒）；`tests/moli.test.mjs` 5 个用例含真实 Moli 可执行文件经 DSH defineTool 注册、真实 `moli_fetch` 抓取以及假运行时的员工主机物化。`bun run test:ui` 26 步、`bun run test:client` 与 `bun run runtime:verify` 均通过；14 个平台产物及签名清单/校验和已生成，详见 [docs/VERIFICATION.md](docs/VERIFICATION.md)。
+- Moli 是独立进程而非浏览器 GUI，不保存登录态/不点击页面，本轮交付搜索与正文读取；不提供截图或 PDF、不绕过验证码/登录、不能访问私网。真实公网 HTTPS 抓取在当前 Windows 环境受系统 Schannel 凭证故障影响（明文本地 HTTP 路径已实测）；未在 Linux/macOS/手机实机运行，未用真实模型 Key 验证在线自主搜索质量。
+- 管理员安装的 Moli 工具插件仍以 DSH 本地插件方式在受信任主机执行；它不是 OS 沙箱。其他上传的 DSH 工具不会下发到员工电脑；提示词技能会随启用账号进入任务 skillPrompt。全部模型 Keys 仍按既有信任边界在主机进程中解密下发，经公网运行请自行加 TLS/VPN 并审视网页提示注入风险。
+
 ## v1.9.0 — 2026-12-30
 
 ### 新增：签名在线更新中心与一键安装

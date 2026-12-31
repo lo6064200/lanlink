@@ -6,7 +6,7 @@ import { createLanLinkServer } from "../server/src/app.mjs";
 import { ensurePluginDependencyLink, runDshJob } from "../shared/dsh-proc.mjs";
 
 let app, api, base, dataDir, adminToken, aliceToken, bobToken, alice, bob, wsAlice;
-const builtinIds = ["ll-clock", "ll-meeting-minutes", "ll-doc-polish"];
+const builtinIds = ["ll-clock", "ll-meeting-minutes", "ll-doc-polish", "ll-moli"];
 const promptMarker = "LANLINK_SKILL_PROMPT_MARKER_42";
 let uploadId = "";
 let uploadPrompt = "";

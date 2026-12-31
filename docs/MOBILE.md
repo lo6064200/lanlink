@@ -1,17 +1,17 @@
-# 原生客户端：Android、HarmonyOS、iOS（自签名）与 macOS（v1.6.0 引入；v1.9.0 重建）
+# 原生客户端：Android、HarmonyOS、iOS（自签名）与 macOS（v1.6.0 引入；v1.10.0 重建）
 
-v1.6.0 在原有 Windows Electron 桌面端和浏览器 H5 之外，增加了四个客户端工程；v1.9.0 将四端版本统一重建为 1.9.0（v1.7.0 曾新增 Linux 完整 Electron 客户端与 Linux/macOS/HarmonyOS PC 服务端，见 [LINUX.md](LINUX.md)）。这四个轻量壳**没有新的服务端协议**：本质上都是连接到现有 LANLink 服务器的壳，登录、消息、文件、AI 等功能均由服务器下发的同一套响应式 Web UI 提供。服务器仍可部署 Windows 的 `LANLink-Server.exe`，也支持 Linux/macOS 服务端与 HarmonyOS PC 兼容包；客户端兼容连接 1.9.0 服务器。
+v1.6.0 在原有 Windows Electron 桌面端和浏览器 H5 之外，增加了四个客户端工程；v1.9.0 曾将四端版本统一重建为 1.9.0，v1.10.0 再次统一更新为 1.10.0（v1.7.0 曾新增 Linux 完整 Electron 客户端与 Linux/macOS/HarmonyOS PC 服务端，见 [LINUX.md](LINUX.md)）。这四个轻量壳**没有新的服务端协议**：本质上都是连接到现有 LANLink 服务器的壳，登录、消息、文件、AI 等功能均由服务器下发的同一套响应式 Web UI 提供。服务器仍可部署 Windows 的 `LANLink-Server.exe`，也支持 Linux/macOS 服务端与 HarmonyOS PC 兼容包；客户端兼容连接 1.9.0 服务器。
 
 ## 1. 客户端矩阵
 
 | 平台 | 工程 / 技术 | 最低版本 | 发布产物 | 真实构建状态（本机） |
 | --- | --- | --- | --- | --- |
-| macOS | `mobile/macos`，Electron 45.8.2 + 独立连接页 | macOS 13+ | `LANLink-macOS-1.9.0-x64.zip`、`LANLink-macOS-1.9.0-arm64.zip` | v1.9.0 两架构 zip 已用跨平台打包脚本重建并通过 ASAR/包结构检查；未在 Mac 上启动 |
-| Android | `mobile/android`，Java + AndroidX WebView 1.12.1 | Android 8.0（API 26），target 34 / compile 35 | `LANLink-Android-1.9.0.apk` | v1.9.0 Gradle assembleDebug 成功，APK 的 versionCode=190、versionName=1.9.0 |
-| HarmonyOS | `mobile/harmony`，ArkUI + ArkWeb | compatibleSdk 26.0.0 | `LANLink-HarmonyOS-1.9.0.hap` | v1.9.0 hvigor assembleHap 成功（未签名）；versionCode=1900000、versionName=1.9.0 |
-| iOS | `mobile/ios`，SwiftUI + WKWebView，Xcode 工程 | iOS 15.0 | `LANLink-iOS-1.9.0-source.zip`（源码工程，不是 IPA） | 未在 Mac/Xcode 上编译或签名；需用户自签名构建 |
+| macOS | `mobile/macos`，Electron 45.8.2 + 独立连接页 | macOS 13+ | `LANLink-macOS-1.10.0-x64.zip`、`LANLink-macOS-1.10.0-arm64.zip` | v1.10.0 两架构 zip 已用跨平台打包脚本重建并通过 ASAR/包结构检查；未在 Mac 上启动 |
+| Android | `mobile/android`，Java + AndroidX WebView 1.12.1 | Android 8.0（API 26），target 34 / compile 35 | `LANLink-Android-1.10.0.apk` | v1.10.0 Gradle assembleDebug 成功，APK 的 versionCode=200、versionName=1.10.0 |
+| HarmonyOS | `mobile/harmony`，ArkUI + ArkWeb | compatibleSdk 26.0.0 | `LANLink-HarmonyOS-1.10.0.hap` | v1.10.0 hvigor assembleHap 成功（未签名）；versionCode=2000000、versionName=1.10.0 |
+| iOS | `mobile/ios`，SwiftUI + WKWebView，Xcode 工程 | iOS 15.0 | `LANLink-iOS-1.10.0-source.zip`（源码工程，不是 IPA） | 未在 Mac/Xcode 上编译或签名；需用户自签名构建 |
 
-Windows x64 的 `LANLink-Server.exe` / `LANLink-Client.exe` 仍由原有构建脚本生成；v1.9.0 另有 Linux/macOS 单文件服务端、Linux 完整客户端与 HarmonyOS PC 兼容包（见 [LINUX.md](LINUX.md)）。macOS zip 是未做开发者签名与公证的 app；Android 的 `app-debug.apk` 使用调试签名；HarmonyOS HAP 没有签名配置。发布前或安装前请核对 `SHA256SUMS.txt`。
+Windows x64 的 `LANLink-Server.exe` / `LANLink-Client.exe` 仍由原有构建脚本生成；v1.9.0 起另有 Linux/macOS 单文件服务端、Linux 完整客户端与 HarmonyOS PC 兼容包（v1.10.0 随其余产物重建，见 [LINUX.md](LINUX.md)）；这些轻量壳不带 Moli 浏览器主机资源。macOS zip 是未做开发者签名与公证的 app；Android 的 `app-debug.apk` 使用调试签名；HarmonyOS HAP 没有签名配置。发布前或安装前请核对 `SHA256SUMS.txt`。
 
 ## 2. 连接与使用
 

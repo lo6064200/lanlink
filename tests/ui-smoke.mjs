@@ -499,9 +499,11 @@ try {
 
   await step("15. Admin installs a built-in DSH tool from the server plugin console", async () => {
     await openAdminPluginsAs("admin", "Admin#456", "UI Smoke Plugin Admin");
-    assert(state.admin.plugins.catalog.length === 3, "admin console lists the three built-in plugins");
+    assert(state.admin.plugins.catalog.length === 4, "admin console lists the four built-in plugins including Moli");
     assert(state.admin.plugins.stats.installed === 0, "no plugin is installed before the admin action");
     assert(doc.querySelector(".plugin-admin").textContent.includes("还没有插件记录"), "admin records start empty");
+    const moliCard = [...doc.querySelectorAll(".plugin-catalog-card")].find((c) => c.textContent.includes("Moli 智能浏览器"));
+    assert(!!moliCard && moliCard.textContent.includes("员工 Agent") && moliCard.textContent.includes("Moli 无头浏览器"), "admin catalog explains the Moli browser built for employee agents");
     const card = [...doc.querySelectorAll(".plugin-catalog-card")].find((c) => c.textContent.includes("团队时钟"));
     assert(!!card, "team clock built-in catalog card is rendered");
     click(buttonByText("安装到服务器", card));
@@ -518,6 +520,7 @@ try {
     let market = doc.querySelector(".plugin-market");
     assert(market.textContent.includes("团队时钟"), "installed plugin card is visible to the member");
     assert(!market.textContent.includes("会议纪要"), "an uninstalled built-in plugin is absent from the member market");
+    assert(!market.textContent.includes("Moli 智能浏览器"), "server has not installed Moli, so members cannot see or enable it");
     click(buttonByText("为我的 AI 启用", market));
     await waitFor(() => state.plugins.items[0]?.installedForMe && state.plugins.enabledCount === 1, 6000, "plugin enabled for Alice via UI");
     await settlePlugins();

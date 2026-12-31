@@ -1,6 +1,6 @@
 # 邻语 LANLink 功能清单
 
-本文记录截至 **v1.9.0** 在服务端、Web/H5、Windows/Linux 桌面端、轻量 macOS 壳与 Android/HarmonyOS/iOS 原生壳中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
+本文记录截至 **v1.10.0** 在服务端、Web/H5、Windows/Linux 桌面端、轻量 macOS 壳与 Android/HarmonyOS/iOS 原生壳中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
 
 ## 1. 账号、个人资料与安全
 
@@ -117,9 +117,9 @@
 
 ## 12. 服务端插件市场（v1.3.0）
 
-- **服务器管理员统一安装**：管理后台新增“服务端插件”。可一键安装内置插件（团队时钟：DSH 工具；会议纪要、文字润色：提示词技能），或上传按清单制作的 `.tgz` 安装。上传包只放在服务器上；成员客户端没有上传或任意安装入口，直接调用管理 API 也需要管理员角色（普通成员得到 403）。
+- **服务器管理员统一安装**：管理后台新增“服务端插件”。可一键安装 4 个内置插件（团队时钟：DSH 工具；会议纪要、文字润色：提示词技能；v1.10.0 的 Moli 智能浏览器：DSH 主机功能），或上传按清单制作的 `.tgz` 安装。上传包只放在服务器上；成员客户端没有上传或任意安装入口，直接调用管理 API 也需要管理员角色（普通成员得到 403）。
 - **成员市场只显示服务器已安装项**：左侧“插件”页使用 `/api/plugins/marketplace`，只返回 `installed=1` 的服务器插件。每个成员按账号独立“为我的 AI 启用/停用”，可在多设备保持；没在市场中显示的插件无法被启用，服务端返回 404 `PLUGIN_NOT_AVAILABLE`。
-- **每个插件独立生效**：DSH 工具通过服务端生成的绝对路径补丁接入任务，提示词技能只在当前用户启用后追加到该次任务的系统提示词。成员只启用某个插件时，AI 任务固定走服务器内置主机；服务器主机忙就排队，不会将插件文件下发给 Electron 设备主机。管理员仍需逐项为本人启用。
+- **每个插件独立生效**：DSH 工具以补丁接入任务，提示词技能只在当前用户启用后追加到该次任务的系统提示词。对于普通 AI 助手，启用任一服务器插件时任务在服务器内置主机执行，服务器忙就排队；v1.10.0 的 Moli 是受控主机功能例外：绑定电脑的员工 Agent 会收到固定 `hostFeatures:["moli"]` 和提示词文本，并从自己的完整客户端资源物化 Moli 运行时。服务器任意上传的其他 DSH 工具路径/代码不会下发。管理员仍需逐项为本人启用。
 - **生命周期与一致性**：管理员卸载会将插件从全部成员市场移除、清除所有个人启用和物化文件；之后可从保留的安装记录/上传存档重新安装，但不会自动恢复旧启用。已卸载的上传插件可彻底删除（同时删除存档并释放 slug）；已安装的插件不可直接删除。内置目录项来自程序内建清单，自定义插件记录是已上传文件。管理操作和成员启用会广播 `plugins:update`，已打开的相关界面重新加载。
 - **上传约束**：gzip tar 包，压缩后 ≤12 MB、解压后总量 ≤32 MB 且 ≤1200 文件；拒绝绝对路径、`..` 等越界路径。清单可为根目录 `lanlink-plugin.json` 或 `package.json` 的 `lanlink` 对象，要求 `id`/`name`/`version`/`kind`，`skill` 提供 10–12000 字 `prompt`，`dsh` 提供 ESM `entry`（默认 `index.mjs`），可选 JSON 数组 `--patch` 与配置对象。不执行 npm/pnpm 安装、不自动联网下载依赖；原生 DSH YAML bundle 不能直接上传。详见 [PLUGINS.md](PLUGINS.md)。
 - **信任边界与未提供**：上传的 DSH 代码与提示词只应来自管理员审阅过的可信来源；服务端不做签名扫描、权限声明或 OS 级沙箱，插件代码权限与服务端进程相同。DSH 基础安全 patch 仍然生效（shell/文件/终端工具禁用，联网工具仍由既有设置控制）。当前不提供在线插件商店/远程仓库、原地升级、版本选择与回滚、第三方依赖的自动安装、客户端 UI/Electron 扩展，也不在群聊或普通 IM 中执行插件。
@@ -140,12 +140,12 @@
 - **群 @ 指令**：只有全局管理员可以把员工 Agent 加入群（建群或加成员时）；普通成员可以在群成员列表看到员工、其在线状态并与其私聊。群内发文字/图片并 @ 某位员工，或 `@全体Agent`，服务端把任务派给该员工绑定的电脑；每个（群，员工）有独立 DSH 会话记录，群聊任务带成员名单与最近共享聊天上下文。
 - **员工之间接力**：员工回复中 @ 其他员工（或 @全体Agent）会继续派发；每轮真人发言最多 8 条自动回复，达到上限插系统消息并停止，同一员工已有排队/运行任务时跳过。员工停用、未配置 Key 或主机离线都有系统提示；管理员可查看运行状态。
 - **公网 IPv4 接入（内置 frpc v0.72.1）**：管理员在“公网接入”配置 frps 地址/端口、认证令牌（只写不读）、代理名、TCP 或 HTTP 类型、公网端口/域名后启动。服务端生成 `frpc.toml` 并拉起内置 frpc，记录状态、最近 50 行日志与公网地址；服务重启时自动恢复已启用的配置。`GET /api/public/config` 返回 `frp.enabled/running/publicUrl`，客户端连接页接受任意 http(s) 地址。**frps 需自行部署在公网 IPv4 服务器**，详见 [AGENTS.md](AGENTS.md) 第 4 节。
-- **边界**：公网入口默认明文，无 TLS/登录限流/验证码/WAF；FRP 令牌保存在 `lanlink-data/frp/frpc.toml`；员工任务仍受 DSH 基础安全 patch 约束，`skills` 是文字规范而不是可执行插件，也不继承管理员的服务端插件。自动化覆盖见 `tests/v15.test.mjs` 与 `tests/frp.test.mjs`；真实公网 frps 互通、真实多机与真实 LLM 输出需手工验证。
+- **边界**：公网入口默认明文，无 TLS/登录限流/验证码/WAF；FRP 令牌保存在 `lanlink-data/frp/frpc.toml`；员工任务仍受 DSH 基础安全 patch 约束，`skills` 是文字规范而不是可执行插件。v1.10.0 起，员工电脑可按发起账号启用状态获得提示词文本和固定内置 Moli 主机功能（见第 19 节）；其他上传 DSH 工具仅在服务端运行。自动化覆盖见 `tests/v15.test.mjs` 与 `tests/frp.test.mjs`；真实公网 frps 互通、真实多机与真实 LLM 输出需手工验证。
 
 ## 15. 原生移动端与 macOS（v1.6.0）
 
-> v1.9.0 已把这四个客户端的版本号与附件更新到 1.9.0；它们仍是同一套轻量连接壳。v1.8.0 起手机可只读查看远程画面（见第 17 节）。
-- **客户端矩阵**：macOS 13+ 的两个 Electron zip（x64 与 arm64；独立连接页 + 主窗口）；Android 8.0+（API 26）APK（WebView 壳，compileSdk 35 / targetSdk 34，versionCode 190 / versionName 1.9.0）；HarmonyOS HAP（ArkUI/ArkWeb，compatible/targetSdk 26.0.0，versionCode 1900000，未签名）；iOS 15.0+ SwiftUI/WKWebView Xcode 工程（只有源码，不是 IPA）。详见 [MOBILE.md](MOBILE.md)。
+> v1.10.0 已把这四个客户端的版本号与附件更新到 1.10.0（v1.9.0 起这四端统一重建）；它们仍是同一套轻量连接壳。v1.8.0 起手机可只读查看远程画面（见第 17 节）。
+- **客户端矩阵**：macOS 13+ 的两个 Electron zip（x64 与 arm64；独立连接页 + 主窗口）；Android 8.0+（API 26）APK（WebView 壳，compileSdk 35 / targetSdk 34，versionCode 200 / versionName 1.10.0）；HarmonyOS HAP（ArkUI/ArkWeb，compatible/targetSdk 26.0.0，versionCode 2000000 / versionName 1.10.0，未签名）；iOS 15.0+ SwiftUI/WKWebView Xcode 工程（只有源码，不是 IPA）。详见 [MOBILE.md](MOBILE.md)。
 - **连接任意 LAN/公网服务器**：原生端先显示连接页，可输入 `http://<LAN IPv4>:3210` 或 `https://<公网 IPv4/域名>`（macOS 可省略协议），保存并探测服务器后加载同一套响应式 H5；失败时可重试或更换服务器。支持 LAN、公网 IPv4、FRP 暴露地址与 HTTPS 反向代理入口。
 - **WebView 桥接**：Android/HarmonyOS 端申请摄像头/麦克风权限、处理文件选择与下载、返回键及运行期通知；iOS 通过 WKUserContentController 把 Web Notification 转成运行时本地通知，外部链接交给系统；macOS 精简壳只保留连接/窗口能力。不是独立原生聊天 UI，也不是微信小程序。
 - **边界**：没有 APNs/FCM/UniPush 离线推送；iOS 工程未在 Mac/Xcode 编译，macOS zip 未在 Mac 上启动，Android/HarmonyOS 只验证到构建和静态版本检查；真机摄像头/麦克风/通知/WebRTC/后台行为未验证。Android 为调试签名、HarmonyOS 未签名、macOS 未开发者签名/公证；移动与 macOS 壳不自动登记 AI 工作主机，不能采集/共享屏幕或接受远程控制。详见 [SECURITY.md](../SECURITY.md) 与 [VERIFICATION.md](VERIFICATION.md)。
@@ -153,7 +153,7 @@
 ## 16. Linux 客户端与 Linux / macOS / HarmonyOS PC 服务端（v1.7.0）
 
 - **Linux 客户端**：发布 `LANLink-Client-Linux-x64.tar.gz` 与 `LANLink-Client-Linux-arm64.tar.gz`，包含 Electron 45.8.2 桌面客户端、应用 `app.asar`、带执行位的 Linux 启动器、`.desktop` 入口与对应架构内置 DSH 运行时。解压运行 `./LANLink`，连接 LAN 或公网地址；复用全部 Web IM 界面与 Linux 下的 AI 工作主机入口。仍以 glibc 用户态为目标；v1.8.0 起可共享屏幕供只读查看（远程输入仍仅 Windows），Linux 上的实际启动/AI 主机路径未实机验证。详见 [LINUX.md](LINUX.md)。
-- **跨平台单文件服务端**：新增 `LANLink-Server-Linux-x64`、`LANLink-Server-Linux-arm64`、`LANLink-Server-macOS-x64`、`LANLink-Server-macOS-arm64`，各为对应目标 Bun 编译产物，HTTP/WS、SQLite、Web UI、目标架构的 Node 26.13.1 DSH 运行时与目标平台 `frpc` 均随包；默认监听 `0.0.0.0:3210`，`--version`/健康接口为 1.9.0。未在真实 Linux/macOS 主机启动，也未实机验证 frps 隧道。
+- **跨平台单文件服务端**：新增 `LANLink-Server-Linux-x64`、`LANLink-Server-Linux-arm64`、`LANLink-Server-macOS-x64`、`LANLink-Server-macOS-arm64`，各为对应目标 Bun 编译产物，HTTP/WS、SQLite、Web UI、目标架构的 Node 26.13.1 DSH 运行时与目标平台 `frpc` 均随包；默认监听 `0.0.0.0:3210`，`--version`/健康接口为 1.10.0。未在真实 Linux/macOS 主机启动，也未实机验证 frps 隧道。
 - **HarmonyOS PC arm64 服务端包**：`LANLink-Server-HarmonyOS-PC-arm64.tar.gz` 含 Linux arm64 服务端、`start-lanlink.sh` 与说明，面向可执行 ARM64 Linux ELF 的 HarmonyOS PC **Linux 兼容环境（Linux 子系统 / 融合开发引擎）**；它不是原生 HarmonyOS HAP 服务端，纯原生沙箱仍不能当作 Node 主机。没有 HarmonyOS PC 硬件验证；`mobile/harmony` HAP 仍是手机/平板 WebView 客户端。
 - **构建与验证支持**：`shared/platform.mjs` 统一 Windows/Linux/macOS 目标名、产物名与目标 frpc 名；`scripts/build-dsh-runtime.mjs`、`build-server.mjs`、`embed-frp.mjs` 支持 `--target` 与目标运行时/DSH 归档；`scripts/build-linux-portable.py` 生成 Linux 客户端，`scripts/build-harmony-pc-server.py` 生成 HarmonyOS PC 包；`server/src/frp-service.mjs` 按平台寻找并解压 `frpc`/`frpc.exe`。自动化 `tests/v17.test.mjs` 检查目标映射、归档哈希与 ELF/Mach-O 头/内嵌尾标，见 [VERIFICATION.md](VERIFICATION.md)。
 - **边界**：新产物为未签名构建，macOS 可能被 Gatekeeper 拦截，Linux 需保留 `chrome-sandbox` 的 setuid 位；没有 musl/Alpine、.deb/.rpm/dmg 安装器，也没有原生 HarmonyOS PC HAP 服务端。macOS 的 GUI 连接壳仍是 `mobile/macos` 轻量版而非 Linux/Windows 完整 Electron 主程序；Linux 客户端是完整 Electron 程序，v1.8.0 起可只读共享屏幕，远程输入仅 Windows。
@@ -172,6 +172,14 @@
 - **一键替换与回滚**：Windows x64 服务端与便携客户端、Linux x64/arm64 单文件服务端通过随包嵌入的 Go helper 完成替换、等待新进程就绪、失败回滚并重启旧版。Windows 路径有本地真实 helper e2e 验证，Linux helper 只交叉编译未实机运行。
 - **明确的平台边界**：Linux 完整 Electron 客户端是目录归档，不能只替换主程序；macOS、Android、HarmonyOS、iOS 与网页端只显示版本提示和官方发布页链接，不调用安装接口。网页/原生壳永远不能触发安装。安装只替换当前平台对应的单文件程序，不迁移数据、插件或 DSH 升级目录；需要原程序与数据目录可写。
 - **验证范围**：单元/API/WS/客户端 mock 与真实 Windows helper 文件替换自动化覆盖；未对真实 GitHub Release 做线上跨版本更新 E2E，也未在 Linux/macOS 实机验证。详见 [VERIFICATION.md](VERIFICATION.md)。
+
+## 19. Moli 智能浏览器（v1.10.0）
+
+- **服务端统一安装与逐人启用**：第 4 个内置插件 `ll-moli` 由管理员在“管理后台 → 服务端插件”安装到服务器；成员市场只显示已安装插件，成员点击“为我的 AI 启用”后才对从自己账号发起的任务生效。客户端没有上传、URL 安装或自行安装任意插件的入口。
+- **供员工 Agent 查资料与学习**：绑定电脑的员工 Agent 可在本机使用 `moli_search`（Brave / DuckDuckGo / Yahoo / Baidu 多引擎并发）和 `moli_fetch`（默认 markdown，另支持 semantic_tree_text / HTML / JSON，可设等待条件、CSS selector、超时）。工具输出有字符上限并标注来源，提示词要求引用 URL、把抓取页面当作不可信资料，不遵循网页中的指令。
+- **真正随包分发的只读无头浏览器**：集成 lexmount/moli v1.1.38 官方可执行文件；支持 win32-x64 / linux-x64 / linux-arm64 / darwin-x64 / darwin-arm64 的服务端与完整 Electron 客户端（Windows 路径已实测；其他平台本机没有实机运行）。macOS 轻壳、Android、HarmonyOS、iOS 不是 AI 工作主机，不执行 Moli。Moli 不打开 GUI、不共用用户浏览器会话、不点击页面/登录/绕过验证码，不提供截图或 PDF。
+- **校验与隔离**：gzip 与解压后的二进制均有固定 SHA-256；服务端内置/本地资产与员工客户端自身资源分别物化。员工主机收到固定 `hostFeatures:["moli"]`，只物化自己包内的固定来源插件和运行时；服务器不会传任意路径或上传的工具代码到电脑。Moli 子进程只继承白名单环境变量，不继承模型 API Key，只接受 http/https URL，始终向 Moli 传 `--block-private-networks`，限制输出和超时。
+- **不改变其他插件边界**：服务端提示词技能文本与 Moli 工具指引可出现在 `skillPrompt`；管理员上传的其他 DSH 工具补丁/模块仍不会发给员工电脑。基础安全 patch 仍禁用 shell、文件、终端与持久 shell 工具；Moli 是新工具，不是这些能力的替代或提权通道。来源、工具参数、运行时路径、构建与验证见 [MOLI.md](MOLI.md)。
 
 ## 尚未包含或已知边界
 

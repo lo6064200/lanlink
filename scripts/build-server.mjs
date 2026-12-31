@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { appendRuntimeArchive, BUNDLED_DSH_VERSION } from '../shared/dsh-bundle.mjs';
 import { targetFromArgv, frpcGzipAsset, serverArtifactName, runtimeArchivePath } from '../shared/platform.mjs';
+import { MOLI_VERSION, MOLI_TARGETS, moliGzipAsset } from '../shared/moli-feature.mjs';
 
 const root = path.resolve(import.meta.dir, '..');
 const argv = process.argv.slice(2);
@@ -15,6 +16,8 @@ const icon = path.join(root, 'assets', 'icon.ico');
 const runtimeArchive = runtimeArchivePath(root, target);
 const frpName = frpcGzipAsset(target.platform, target.arch);
 const frpGz = path.join(root, 'assets', 'frp', frpName);
+const moliTarget = target.id;
+const moliGz = path.join(root, 'assets', 'moli', moliGzipAsset(moliTarget));
 
 // Pin the release verification key and native update helper into this build.
 for (const [script, extra] of [['embed-update-config.mjs', []], ['build-update-helpers.mjs', ['--target=' + target.id, '--kind=server', '--embed=server/src/embedded-update-helpers.mjs']]]) {
@@ -25,10 +28,14 @@ if (fs.existsSync(path.join(root, 'server', 'src', 'embedded-update-keys.mjs')))
 if (!fs.existsSync(embedded)) { console.error('embedded-web.mjs missing — run npm run web:embed first'); process.exit(1); }
 if (!fs.existsSync(runtimeArchive)) { console.error(path.relative(root, runtimeArchive) + ' missing — build the target DSH runtime first'); process.exit(1); }
 if (!fs.existsSync(frpGz)) { console.error('assets/frp/' + frpName + ' missing — FRP client cannot be bundled for ' + target.id); process.exit(1); }
+if (!MOLI_TARGETS[moliTarget] || !fs.existsSync(moliGz)) { console.error(path.relative(root, moliGz) + ' missing — Moli browser runtime cannot be bundled for ' + target.id); process.exit(1); }
 console.log('Target: ' + target.id + ' (' + target.osLabel + ' ' + target.arch + ')');
 console.log('Embedding frpc 0.72.1 client for ' + target.id + ' …');
 const embedProc = Bun.spawnSync([process.execPath, path.join(root, 'scripts', 'embed-frp.mjs'), '--target=' + target.id], { cwd: root, stdout: 'inherit', stderr: 'inherit' });
 if (embedProc.exitCode !== 0) { console.error('FRP embedding failed with exit code ' + embedProc.exitCode); process.exit(embedProc.exitCode || 1); }
+console.log('Embedding Moli ' + MOLI_VERSION + ' browser runtime for ' + target.id + ' …');
+const moliEmbed = Bun.spawnSync([process.execPath, path.join(root, 'scripts', 'embed-moli.mjs'), '--target=' + target.id], { cwd: root, stdout: 'inherit', stderr: 'inherit' });
+if (moliEmbed.exitCode !== 0) { console.error('Moli embedding failed with exit code ' + moliEmbed.exitCode); process.exit(moliEmbed.exitCode || 1); }
 fs.mkdirSync(outDir, { recursive: true });
 const isWin = target.platform === 'win32';
 const bundledTmp = path.join(outDir, '.LANLink-Server.' + target.id + '.building' + (isWin ? '.exe' : ''));

@@ -3,7 +3,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { HttpError, now } from './util.mjs';
+import {
+  MOLI_VERSION, MOLI_PLUGIN_ID, MOLI_PLUGIN_NAME, MOLI_PLUGIN_SOURCE,
+  MOLI_SKILL_PROMPT, MOLI_TARGETS, moliGzipAsset, moliTargetFor, materializeMoliFeature,
+} from '../../shared/moli-feature.mjs';
 
 const MAX_ARCHIVE_BYTES = 12 * 1024 * 1024;
 const MAX_PACKAGE_BYTES = 32 * 1024 * 1024;
@@ -54,6 +59,7 @@ export const BUILTIN_PLUGINS = [
   { id: 'll-clock', name: '团队时钟', version: '1.0.0', kind: 'dsh', category: '工具', description: '为 AI 助手增加团队时钟工具，可查询服务器当前日期、星期和时间。' },
   { id: 'll-meeting-minutes', name: '会议纪要', version: '1.0.0', kind: 'skill', category: '办公', description: '整理会议结论、待办事项、负责人与风险，不编造缺失信息。' },
   { id: 'll-doc-polish', name: '文字润色', version: '1.0.0', kind: 'skill', category: '写作', description: '润色工作沟通文本，保留事实、数字和原意，让表达更清晰。' },
+  { id: MOLI_PLUGIN_ID, name: MOLI_PLUGIN_NAME, version: MOLI_VERSION, kind: 'dsh', category: '研究', description: '为 AI 助手和员工 Agent 提供专用 Moli 无头浏览器：moli_search 搜索公开网页，moli_fetch 阅读正文、学习资料并给出来源。' },
 ];
 
 function sha256(buf) { return crypto.createHash('sha256').update(buf).digest('hex'); }
@@ -229,7 +235,7 @@ export class PluginService {
     const files = [
       { name: 'package.json', data: Buffer.from(JSON.stringify({ name: 'lanlink-plugin-' + id, version: def.version, type: 'module', main: 'index.mjs', exports: './index.mjs' }, null, 2)) },
     ];
-    if (def.kind === 'dsh') files.push({ name: 'index.mjs', data: Buffer.from(CLOCK_SOURCE, 'utf8') });
+    if (def.kind === 'dsh') files.push({ name: 'index.mjs', data: Buffer.from(def.id === MOLI_PLUGIN_ID ? MOLI_PLUGIN_SOURCE : CLOCK_SOURCE, 'utf8') });
     try {
       this._stageFiles(staging, files);
       this._removeInstallDir(id);
@@ -238,7 +244,7 @@ export class PluginService {
       else { try { fs.rmSync(this._patchPath(id), { force: true }); } catch {} }
     } finally { try { fs.rmSync(staging, { recursive: true, force: true }); } catch {} }
     const ts = now();
-    const prompt = id === 'll-meeting-minutes' ? MEETING_PROMPT : id === 'll-doc-polish' ? POLISH_PROMPT : '';
+    const prompt = id === 'll-meeting-minutes' ? MEETING_PROMPT : id === 'll-doc-polish' ? POLISH_PROMPT : id === MOLI_PLUGIN_ID ? MOLI_SKILL_PROMPT : '';
     const manifest = JSON.stringify({ id, kind: def.kind, entry: 'index.mjs' });
     const existing = this._row(id);
     if (existing) this.db.query('UPDATE plugins SET name=?, version=?, description=?, category=?, kind=?, source=?, source_key=?, installed=1, installed_at=?, updated_at=?, prompt=?, manifest_json=?, archive_name=\'\', sha256=\'\', error=\'\' WHERE id=?').run(def.name, def.version, def.description, def.category, def.kind, 'builtin', id, ts, ts, prompt, manifest, id);
@@ -365,16 +371,53 @@ export class PluginService {
 
   runContextForUser(userId) {
     const rows = this._activeForUser(userId);
-    const patchPaths = []; const moduleDirs = []; const prompts = [];
+    const patchPaths = []; const moduleDirs = []; const prompts = []; const hostFeatures = [];
     for (const row of rows) {
       if (row.kind === 'dsh') {
         // Always pass the expected files. runDshJob reports DSH_PLUGIN_MISSING instead of silently dropping a broken enabled tool.
         patchPaths.push(this._patchPath(row.id)); moduleDirs.push(this._installDir(row.id));
+        if (row.id === MOLI_PLUGIN_ID) {
+          hostFeatures.push('moli');
+          prompts.push(MOLI_SKILL_PROMPT);
+        }
       } else if (row.kind === 'skill' && row.prompt) prompts.push(row.prompt);
     }
     let skillPrompt = '';
     if (prompts.length) skillPrompt = '\n\n[LANLink 服务端插件技能]\n以下技能由服务器管理员安装，并由当前用户启用。仅在相关任务中使用，与更高优先级要求冲突时以更高优先级为准。\n\n' + prompts.join('\n\n');
-    return { plugins: rows.map((r) => ({ id: r.id, name: r.name, kind: r.kind, version: r.version, slug: r.slug })), patchPaths, moduleDirs, skillPrompt };
+    return { plugins: rows.map((r) => ({ id: r.id, name: r.name, kind: r.kind, version: r.version, slug: r.slug })), patchPaths, moduleDirs, skillPrompt, hostFeatures };
+  }
+
+  /**
+   * Materialize LANLink's embedded Moli runtime for the built-in server host.
+   * Remote employee hosts receive the same signed gzip with their client bundle
+   * and materialize it locally through shared/moli-feature.mjs.
+   */
+  async ensureMoliRuntime() {
+    const target = moliTargetFor();
+    if (!target || !MOLI_TARGETS[target]) throw fail(400, '此服务端平台不支持 Moli 浏览器运行时（支持 Windows、Linux、macOS 的 x64/arm64）', 'PLUGIN_MOLI_UNSUPPORTED');
+    if (this._moliRuntime && this._moliRuntime.target === target && fs.existsSync(this._moliRuntime.binaryPath) && fs.existsSync(this._moliRuntime.patchPath)) return this._moliRuntime;
+    let gz = null; let source = '';
+    try {
+      const mod = await import('./embedded-moli.mjs');
+      if (mod && mod.moliGzipBase64) {
+        if (mod.moliTarget && mod.moliTarget !== target) throw fail(500, '内置 Moli 运行时目标平台（' + mod.moliTarget + '）与当前服务器（' + target + '）不匹配，请使用对应平台的 LANLink 服务端。', 'PLUGIN_MOLI_TARGET');
+        gz = Buffer.from(mod.moliGzipBase64, 'base64'); source = 'embedded';
+      }
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+    }
+    if (!gz) {
+      const asset = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'assets', 'moli', moliGzipAsset(target));
+      try { gz = fs.readFileSync(asset); source = 'file'; } catch {}
+    }
+    if (!gz) throw fail(500, '此 LANLink 服务端没有内置当前平台的 Moli 浏览器运行时。请安装对应平台的完整服务端，或运行 scripts/fetch-moli.mjs 并在开发环境构建。', 'PLUGIN_MOLI_MISSING');
+    try {
+      const ready = materializeMoliFeature({ root: this.runtimeDir, gzipped: gz, target });
+      this._moliRuntime = { ...ready, source };
+      return this._moliRuntime;
+    } catch (err) {
+      throw fail(500, '准备 Moli 浏览器运行时失败：' + String(err && err.message || err), 'PLUGIN_MOLI_RUNTIME');
+    }
   }
 }
 

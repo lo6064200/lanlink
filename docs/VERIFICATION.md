@@ -1,6 +1,48 @@
 # 邻语 LANLink 验证记录
 
-## v1.9.0 — 当前版本（2026-12-30）
+## v1.10.0 — 当前版本（2026-12-31）
+
+验证目录：`E:\dsh model\lanlink`；构建/测试主机 Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2。与之前版本相同的平台限制：本机没有 Linux、macOS、HarmonyOS PC、手机真机或 Mac/Xcode，也没有可用的真实在线模型 Key。
+
+### 结论（2026-12-31）
+
+- 新增管理员治理的第 4 个内置插件 `ll-moli`（Moli v1.1.38）：服务端/完整桌面端按平台携带经双重 SHA-256 校验的运行时；成员启用后，由该成员派发的服务器/绑定主机员工任务获得 `hostFeatures:['moli']` 与技能提示，远程员工主机只从自己的客户端资源物化 Moli，不接收服务器本地插件路径。提供 `moli_search` / `moli_fetch` 两个 DSH defineTool 工具。
+- `LANLINK_MOLI_LIVE=1 bun test tests` 退出码 0：**75 个测试通过、0 失败、1,132 条 `expect()` 断言，14 个文件，25.20 秒**。新增 `tests/moli.test.mjs` 5 个用例/93 条断言，覆盖管理员安装与市场门禁、主机功能下发与停用、AiHostManager 物化缓存/缺失报错、目标清单和篡改 gzip 拒绝、真实 Moli CLI 与 DSH 工具。真实用例加载物化后的工具插件，注册 `moli_fetch` / `moli_search`，通过 Moli 真实可执行文件抓取 `http://example.com` 得到非空 markdown，并拒绝 `file:///C:/Windows/win.ini` 与不支持的搜索引擎。
+- `bun run test:ui`：**26 步冒烟全部通过，0 条 console.error**；第 14–18 步断言服务端内置目录为 4 个且显示 Moli 卡片、未安装时成员市场没有 Moli、未安装或客户端自装仍不可用。`bun run test:client` 两个 Electron 主进程 mock 场景 PASS；`bun run runtime:verify` 退出码 0（15,853 ms），真实内置 DSH 0.3.0-rc.4 对本地 mock Messages API 的工具/图片/推理断言继续通过。
+- `release/LANLink-Server.exe --version` 输出 `LANLink Server 1.10.0`；Windows Server/Client FileVersion 为 `1.10.0.0` / `1.10.0`。Android/HarmonyOS/iOS/macOS 配置更新为 1.10.0（Android versionCode 200、HarmonyOS 2000000），并重建了对应产物；未在设备上运行。
+- `release/update-manifest.json` **4,015 B**、SHA-256 `438feb7d35cedb451813cc8261981b53dbcb640ce927190352bfcdc2a91e6d1d`，`keyId=lanlink-9f7ed0460774`，含 8 个平台/类型条目并以对应公钥自检。`release/SHA256SUMS.txt` **1,406 B**、SHA-256 `0a3f13d673b9c8cf83217f932858dfde795bab8ec6713690f9ecd5664bc9a1a2`，逐项重算的 15 个附件（14 个平台产物 + manifest）全部匹配；共 16 个发布文件。签名私钥仅在 gitignored 开发缓存，不入库、不进产物。
+- 构建：`scripts/fetch-moli.mjs` 从官方 v1.1.38 归档校验后确定性重建 5 个目标的 gzip（约 44–49 MB/个，gitignored）；各服务端 `embed-moli` 嵌入对应二进制，Windows electron-builder 与 Linux/macOS 打包脚本携带匹配资源。首次总构建在 macOS 图标步骤因默认 Python 缺 Pillow 失败；改用工作区自带 Python（Pillow 12.3.0）续跑两个 macOS zip 与 HarmonyOS PC 包，所有产物生成完成。
+
+### v1.10.0 构建与产物（14 个平台产物 + 签名更新清单）
+
+| 发布文件 | 字节数 | SHA-256 | 说明 |
+| --- | ---: | --- | --- |
+| `LANLink-Android-1.10.0.apk` | 1,277,187 | `296d9f63bdee31167c7ebcfe2e294d42be529728cf61adb94f46ddf5e5354311` | WebView 壳，调试签名，versionCode 200 / versionName 1.10.0 |
+| `LANLink-Client-Linux-arm64.tar.gz` | 356,798,455 | `ccef47935369cc2ffc604fc4cfaa5ff258302805d26c396bdf15daac1443e57d` | Electron 45.8.2 完整客户端，含目标 Moli 资源，目录归档 |
+| `LANLink-Client-Linux-x64.tar.gz` | 362,130,496 | `53b58c5df6549d0721a89f5d988d99fd64108878119f8d002aab732d49fe11ec` | Electron 45.8.2 完整客户端，含目标 Moli 资源，目录归档 |
+| `LANLink-Client.exe` | 309,602,877 | `db754ddaa34098ed9556ad6c117d56b3815d2d18a7472467350820a214e4d334` | Windows x64 便携版；FileVersion 1.10.0；含 Moli gzip 资源 |
+| `LANLink-HarmonyOS-1.10.0.hap` | 167,194 | `c91ea8dce96ee67c2085b3cd2366d84b9b6a3ff024c8ffb8927ddca93f7f272b` | ArkUI/ArkWeb，未签名，versionCode 2000000 / versionName 1.10.0 |
+| `LANLink-Server-HarmonyOS-PC-arm64.tar.gz` | 317,117,137 | `a64696a801384180d7ed0401bfed8ad271aa98b57d97853c7a7a1f8a52175f78` | arm64 Linux 服务端 + 启动脚本；仅限 Linux 兼容环境的 HarmonyOS PC |
+| `LANLink-Server-Linux-arm64` | 405,606,903 | `5d99c2835378718ff86b8a1c2bd914ae39a5ad81356bd461f59e7f51f896f27b` | ELF AArch64；目标 Linux arm64，内嵌 DSH、frpc、Moli 与更新 helper |
+| `LANLink-Server-Linux-x64` | 430,233,418 | `99bffb54f2ab1ca55f5255ab79e586be9a7445015b45aa35f245fc1c14478066` | ELF x86-64；目标 Linux x64，内嵌 DSH、frpc、Moli 与更新 helper |
+| `LANLink-Server-macOS-arm64` | 359,684,851 | `27e9590e9e70f465cbd0b84854ab4868331faae89bcbcd1fb69cd8afaf919e4d` | Mach-O arm64；未签名/未公证；只提示手动更新 |
+| `LANLink-Server-macOS-x64` | 382,303,943 | `36555dfc220c6f0c02ab5fd6f039ee78e17e9a558d36072bfd708e3d705ae478` | Mach-O x64；未签名/未公证；只提示手动更新 |
+| `LANLink-Server.exe` | 389,840,892 | `b5bb1c1e4662c125565ff475eeca369fc28d21f9e8c860ce6b0eaf5786368fd2` | Windows x64；FileVersion 1.10.0.0；`--version` 输出 `LANLink Server 1.10.0` |
+| `LANLink-iOS-1.10.0-source.zip` | 9,498 | `167c15db747066cee5e4cab7472ca5909f4696b02b60ae98e1ff366754be3564` | 仅 Xcode 工程 + Swift/Info.plist，**不是 IPA**；MARKETING_VERSION 1.10.0 |
+| `LANLink-macOS-1.10.0-arm64.zip` | 165,016,728 | `5e2202f4a70bf858393513bfbfb5b8ec0caa54f4b9cc4cdebfc21b9591cf2215` | Electron 轻量连接壳；无 Moli 主机资源；未在 Mac 启动 |
+| `LANLink-macOS-1.10.0-x64.zip` | 174,107,677 | `92874a5beb238a634dc2bb974f2b7b6d40a168bcdbe07e1caf75f1d4c76dcee9` | Electron 轻量连接壳；无 Moli 主机资源；未在 Mac 启动 |
+| `update-manifest.json` | 4,015 | `438feb7d35cedb451813cc8261981b53dbcb640ce927190352bfcdc2a91e6d1d` | Ed25519 签名清单，keyId=`lanlink-9f7ed0460774`，8 个包条目 |
+| `SHA256SUMS.txt` | 1,406 | `0a3f13d673b9c8cf83217f932858dfde795bab8ec6713690f9ecd5664bc9a1a2` | 上列 15 个文件；本行哈希为校验文件自身，不包含在文件内 |
+
+### v1.10.0 验证边界
+
+- **真实测试范围**：Windows 主机上的真实 Moli 1.1.38 可执行文件通过实际 DSH 工具定义抓取本地/公网可达的明文 HTTP `example.com`。当前 Windows 环境的系统 Schannel 报 `SEC_E_NO_CREDENTIALS`，HTTPS 抓取未验证；工具默认不关闭 TLS 校验。搜索引擎与任意第三方页面质量未做在线验收，使用固定查询 URL 的 `moli_search` 仅在测试中校验输入/错误路径。
+- **未实机运行**：Linux/macOS 的完整 Electron 客户端、所有 Linux/macOS/HarmonyOS PC 服务端、Android/HarmonyOS/iOS/macOS 轻壳只完成目标构建与包结构/哈希检查，没有真实设备启动、真实 Electron 窗口、真实模型 Key 自主搜索学习、GUI 登录/点击或跨机测试。Moli 是只读无 GUI 浏览器，不能保存登录态、点击或绕过验证码；页面内容按不可信数据处理。
+- **资源与覆盖**：Moli 大二进制按 `.gitignore` 留作可重建缓存，仓库只提交哈希、固定下载脚本与许可证；未在 mac/Linux 重新下载/运行 Moli CLI。各资源内嵌由构建脚本和 `tests/moli.test.mjs` 的清单/篡改校验覆盖。发布前没有从线上 GitHub Release 下载安装 v1.10.0 或执行跨版本升级 E2E。
+
+---
+
+## v1.9.0 — 历史版本（2026-12-30）
 
 验证目录：`E:\dsh model\lanlink`；构建/测试主机：Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2、Go 1.27.5。与之前版本相同的平台限制：本机没有 Linux、macOS 或 HarmonyOS PC 运行环境，没有手机真机或 Mac/Xcode。
 
