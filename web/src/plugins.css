@@ -84,6 +84,26 @@
 .plugin-admin-record-meta span { display: inline-flex; align-items: center; gap: 3px; }
 .plugin-admin-record-actions { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 
+.plugin-moli-updater { border-color: #b7dccf; background: linear-gradient(115deg, #f7fffc, #fffaf2); }
+.moli-update-versions { display: flex; flex-wrap: wrap; gap: 8px; }
+.moli-update-versions > div { display: flex; flex-direction: column; gap: 2px; min-width: 115px; padding: 9px 12px; border: 1px solid #cfe5de; border-radius: 11px; background: rgba(255, 255, 255, .8); }
+.moli-update-versions span { font-size: 10px; color: var(--muted); }
+.moli-update-versions strong { font-size: 15px; letter-spacing: -.01em; }
+.moli-update-note { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 11.5px; line-height: 1.65; color: var(--muted); }
+.moli-update-note svg { flex: none; }
+.moli-update-note em { font-style: normal; color: var(--brand-strong); }
+.moli-update-note strong { color: var(--brand-strong); }
+.moli-update-note.new { display: block; padding: 9px 11px; border: 1px solid #a6d6c8; border-radius: 10px; background: #eaf9f4; color: #0a6f5c; font-weight: 600; }
+.moli-update-note.busy { color: var(--brand-strong); font-weight: 600; }
+.moli-update-error { display: flex; align-items: flex-start; gap: 5px; margin-top: 9px; padding: 8px 10px; border: 1px solid #f1c4bd; border-radius: 10px; background: #fff4f1; color: #8c2f23; font-size: 11px; line-height: 1.65; overflow-wrap: anywhere; }
+.moli-update-error svg { flex: none; margin-top: 2px; }
+.moli-update-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
+.moli-update-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 9px; font-size: 10.5px; line-height: 1.6; color: var(--faint); }
+.moli-update-policy { display: flex; align-items: flex-start; gap: 5px; margin-top: 9px; font-size: 10.5px; line-height: 1.65; color: var(--muted); }
+.moli-update-policy svg { flex: none; margin-top: 2px; color: var(--brand-strong); }
+.moli-update-notes { margin-top: 10px; white-space: pre-wrap; }
+.moli-update-notes p { overflow-wrap: anywhere; }
+
 .plugin-upload-layout { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 16px; align-items: start; }
 .plugin-upload-main { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
 .plugin-file-pick { position: relative; display: flex; align-items: center; gap: 10px; padding: 13px 14px; border: 1px dashed #b9d5cd; border-radius: 13px; background: var(--brand-softer); cursor: pointer; color: var(--ink-2); transition: border-color .16s, background .16s; }
@@ -116,6 +136,8 @@
   .plugin-admin-policy { flex-basis: 100%; }
   .plugin-admin-record { flex-direction: column; align-items: stretch; }
   .plugin-admin-record-actions { justify-content: flex-start; }
+  .moli-update-versions > div { flex: 1 1 95px; min-width: 0; }
+  .moli-update-actions .btn { flex: 1 1 auto; justify-content: center; }
 }
 @media (max-width: 480px) {
   .plugin-trust-tag { margin-left: 0; }

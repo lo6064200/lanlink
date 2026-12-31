@@ -41,7 +41,7 @@ export const state = reactive({
   ai: { loaded: false, loading: false, status: null, error: "", desktopHosts: [], runs: {}, workTick: 0 },
   plugins: { loaded: false, loading: false, items: [], enabledCount: 0 },
   org: { loaded: false, loading: false, agents: [], positions: [] },
-  admin: { loaded: false, sub: "overview", settings: null, groups: [], loading: false, positions: [], ai: { loaded: false, loading: false, settings: null, agents: [], hosts: [], companyKey: null }, plugins: { loaded: false, loading: false, items: [], catalog: [], stats: { total: 0, installed: 0, userInstalls: 0 } }, dshUpgrade: { loaded: false, loading: false, status: null } },
+  admin: { loaded: false, sub: "overview", settings: null, groups: [], loading: false, positions: [], ai: { loaded: false, loading: false, settings: null, agents: [], hosts: [], companyKey: null }, plugins: { loaded: false, loading: false, items: [], catalog: [], stats: { total: 0, installed: 0, userInstalls: 0 }, moliUpdate: null }, dshUpgrade: { loaded: false, loading: false, status: null } },
   ui: { profileOpen: false, profileTab: "profile", newChatOpen: false, newChatMode: "direct", userCard: null, groupInfoOpen: false, mobileChat: false, lightbox: null, filePreview: null, highlightId: null, replyTo: null },
   toasts: [],
   isNearBottom: true,
@@ -136,6 +136,7 @@ function applyAdminPluginList(data) {
   state.admin.plugins.items = data.plugins || [];
   state.admin.plugins.catalog = data.catalog || [];
   state.admin.plugins.stats = data.stats || { total: 0, installed: 0, userInstalls: 0 };
+  if (data.moliUpdate) state.admin.plugins.moliUpdate = data.moliUpdate;
   state.admin.plugins.loaded = true;
   return data;
 }
@@ -170,6 +171,19 @@ export async function adminPluginAction(pluginId, action = "uninstall") {
 }
 export async function installBuiltinPlugin(key) {
   return applyAdminPluginList(await api("/api/admin/plugins/install", { method: "POST", json: { key } }));
+}
+export async function adminMoliUpdateAction(action, expectedVersion) {
+  const opts = { method: "POST" };
+  if (action === "upgrade") opts.json = { expectedVersion: String(expectedVersion || "") };
+  try {
+    await api("/api/admin/plugins/moli/" + action, opts);
+    return applyAdminPluginList(await api("/api/admin/plugins"));
+  } catch (err) {
+    // A failed check/upgrade returns a structured error; reload the admin list so
+    // the Moli card can also show the persisted lastError even after a page reload.
+    try { applyAdminPluginList(await api("/api/admin/plugins")); } catch {}
+    throw err;
+  }
 }
 export async function uploadAdminPlugin(file) {
   // Send raw bytes instead of the File object: some embedded WebViews and test DOMs

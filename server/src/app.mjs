@@ -16,7 +16,7 @@ import { OrgService } from "./org-service.mjs";
 import { DshUpgradeService } from "./dsh-upgrade.mjs";
 import { UpdateService } from "./updater.mjs";
 
-export const VERSION = "1.10.0";
+export const VERSION = "1.11.0";
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -266,7 +266,7 @@ export async function createLanLinkServer(options = {}) {
     sendToConversation(convId, { type: "message:new", message: msg });
     return msg;
   }
-  const pluginService = new PluginService({ db, dataDir, broadcast });
+  const pluginService = new PluginService({ db, dataDir, broadcast, moliUpdate: options.moliUpdate || null });
   const orgService = new OrgService({ db });
   const aiService = new AiService({
     db, dataDir, vault: new AiVault(dataDir),
@@ -707,6 +707,21 @@ export async function createLanLinkServer(options = {}) {
 
   add("GET", "/api/admin/plugins", () => json(pluginService.adminList()), { admin: true });
   add("POST", "/api/admin/plugins/install", ({ user, body }) => json(pluginService.installBuiltin(String(body.key || ""), user.id)), { admin: true });
+  add("GET", "/api/admin/plugins/moli/update", () => json(pluginService.moliUpdateStatus()), { admin: true });
+  add("POST", "/api/admin/plugins/moli/check", async () => json(await pluginService.checkMoliUpdates()), { admin: true });
+  add("POST", "/api/admin/plugins/moli/upgrade", async ({ body }) => json(await pluginService.upgradeMoli(body)), { admin: true });
+  add("POST", "/api/admin/plugins/moli/rollback", async () => json(await pluginService.rollbackMoli()), { admin: true });
+  add("GET", "/api/ai/hosts/moli-runtime", ({ req, url }) => {
+    const auth = req.headers.get("authorization") || "";
+    let token = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : "";
+    if (!token) token = url.searchParams.get("token") || "";
+    const host = token ? db.query("SELECT h.id, h.user_id, h.token_hash, u.banned, u.is_agent FROM ai_hosts h JOIN users u ON u.id = h.user_id WHERE h.token_hash = ?").get(hashToken(token)) : null;
+    if (!host || host.banned || host.is_agent) throw new HttpError(401, "AI 工作主机凭据无效", "BAD_HOST_TOKEN");
+    const version = String(url.searchParams.get("version") || "").trim();
+    const target = String(url.searchParams.get("target") || "").trim();
+    const pkg = pluginService.runtimePackage(version, target);
+    return new Response(pkg.gzipped, { status: 200, headers: { "content-type": "application/gzip", "content-length": String(pkg.gzipped.length), "cache-control": "no-store", "x-lanlink-moli-version": version, "x-lanlink-moli-target": target } });
+  }, { auth: false, parseBody: false });
   add("POST", "/api/admin/plugins/upload", async ({ req, user }) => {
     const declared = Number(req.headers.get("content-length") || 0);
     if (declared > 12 * 1024 * 1024 + 1024) throw new HttpError(413, "插件包过大（上限 12 MB）", "PLUGIN_TOO_LARGE");

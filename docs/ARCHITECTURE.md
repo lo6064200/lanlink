@@ -1,6 +1,6 @@
 # 架构设计
 
-邻语 LANLink 的目标是在可信局域网中**零外部依赖**地运行即时通讯：一台机器上的单个 Bun 进程同时提供 API、WebSocket、SQLite 持久化和内嵌的 Vue 3 Web 界面；Windows 与 Linux 用户可以用完整 Electron 桌面客户端连接，v1.6.0 起还提供 macOS、Android、HarmonyOS 与 iOS 轻量连接壳，复用同一 Web UI；v1.7.0 增加 Linux/macOS/HarmonyOS PC 服务端部署；v1.8.0 增加管理员维护的 DSH 升级与回滚、自定义职位等级与工作事件流，远程桌面扩展到所有客户端查看；v1.9.0 增加签名清单、下载校验与独立 helper 的原生在线更新；v1.10.0 加入服务端管理、随包校验分发的 Moli 只读浏览器主机功能。
+邻语 LANLink 的目标是在可信局域网中**零外部依赖**地运行即时通讯：一台机器上的单个 Bun 进程同时提供 API、WebSocket、SQLite 持久化和内嵌的 Vue 3 Web 界面；Windows 与 Linux 用户可以用完整 Electron 桌面客户端连接，v1.6.0 起还提供 macOS、Android、HarmonyOS 与 iOS 轻量连接壳，复用同一 Web UI；v1.7.0 增加 Linux/macOS/HarmonyOS PC 服务端部署；v1.8.0 增加管理员维护的 DSH 升级与回滚、自定义职位等级与工作事件流，远程桌面扩展到所有客户端查看；v1.9.0 增加签名清单、下载校验与独立 helper 的原生在线更新；v1.10.0 加入服务端管理、随包校验分发的 Moli 只读浏览器主机功能；v1.11.0 增加 Moli 服务端官方更新、校验后升级/回退，以及向员工主机分发升级运行时。
 
 ## 总览
 
@@ -28,7 +28,7 @@
 - **Web 前端**：Vue 3 单页应用，源码在 [web/src](../web/src)，生产构建输出为 web/dist，然后嵌入服务端。
 - **桌面外壳**：Electron 45 主进程 + 最小化 preload；页面就是同一个服务端 Web UI。
 - **AI 助手（v1.1.0 引入，v1.2.0 内置 DSH）**：管理员定义的 AI Agent 是隐藏的虚拟 `users` 行，以普通 direct 会话呈现；DeepSeek Harness（DSH）子进程在服务端内置主机或成员的 Electron 设备主机上运行。运行记录、会话与加密 API Key 都保存在服务端，详见 [AI.md](AI.md)。
-- **服务端插件市场（v1.3.0；v1.10.0 加 Moli 主机功能）**：管理员统一安装、暂停和删除服务端插件；客户端插件市场只投影服务器已安装的插件，成员仅可选择为自己启用或停用。普通 AI 助手启用任一插件时固定在服务器内置主机运行，服务器不会把本地插件路径下发给设备主机；绑定电脑的员工 Agent 则只接收提示词文本与固定 `hostFeatures:["moli"]`，由自己的客户端资源物化 Moli 运行时。详见 [PLUGINS.md](PLUGINS.md)、[MOLI.md](MOLI.md)。
+- **服务端插件市场（v1.3.0；v1.10.0 加 Moli 主机功能；v1.11.0 加 Moli 更新）**：管理员统一安装、暂停和删除服务端插件；客户端插件市场只投影服务器已安装的插件，成员仅可选择为自己启用或停用。普通 AI 助手启用任一插件时固定在服务器内置主机运行，服务器不会把本地插件路径下发给设备主机；绑定电脑的员工 Agent 则只接收提示词文本与固定 `hostFeatures:["moli"]`，随包默认版本由自己的客户端资源物化，服务器升级后则按校验清单从服务器下载对应运行时。详见 [PLUGINS.md](PLUGINS.md)、[MOLI.md](MOLI.md)。
 - **远程桌面（v1.4.0）**：已登录的 Windows Electron 客户端在独立 `/ws/remote` 注册设备并设置共享偏好；请求方向同事设备或自己的其他设备发 `assist` / `control` 请求，目标逐次同意后才建立会话。服务器 `RemoteService` 校验授权并中转约 5 fps JPEG 截屏与清洗后的鼠标键盘输入；不直连目标、无音频。详见 [REMOTE.md](REMOTE.md)。
 - **一人公司 Agent 控制台（v1.5.0）**：管理员可把注册改为关闭 / 审核 / 开放三档；桌面客户端登录后自动登记为 AI 工作主机，管理员可将某台电脑绑定为带名称、岗位人格与技能文字的员工 Agent。群里 @ 员工后任务只派给其绑定电脑，员工之间可按 @ 继续接力（每轮最多 8 条）；服务端 `FrpService` 管理 frpc 配置并启动随 exe 分发的 frpc，把 3210 服务经公网 IPv4 的 frps 暴露，客户端填公网地址即可连接。详见 [AGENTS.md](AGENTS.md)。
 - **原生移动端与 macOS（v1.6.0）**：`mobile/android`（Java/AndroidX WebView）、`mobile/harmony`（ArkUI/ArkWeb）、`mobile/ios`（SwiftUI/WKWebView）与 `mobile/macos`（Electron 45.8.2 精简连接壳）先在本地连接页填写任意 LAN/公网 http(s) 地址，探测成功后加载同一份响应式 Web UI；没有新增 IM 协议或离线推送，不自动登记 AI 工作主机，也没有 Windows 的远程桌面采集/输入桥。详见 [MOBILE.md](MOBILE.md)。
@@ -139,9 +139,9 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 - **两层生命周期**：`plugins.installed` 是服务器级开关，管理员安装后成员才能在 `/api/plugins/marketplace` 看到；`plugin_user_installs` 是每个成员自己的启用选择，只能指向已安装记录。停用 / 卸载服务端插件会清空其全部成员启用记录；重新安装不会自动恢复这些记录；删除前必须先卸载，只有卸载状态才可彻底删除记录和上传归档。
 - **安装来源**：内置目录 `ll-clock`（DSH 工具）、`ll-meeting-minutes`、`ll-doc-polish`（提示词技能）由 `PluginService` 在数据目录落盘安装；v1.10.0 新增 `ll-moli`，安装时写固定来源的 DSH 工具源码，不把 48 MB 级运行时放进插件上传包。管理员上传的 `.tgz` 原始 body 上限 12 MB、解包上限 32 MB / 1200 文件，只作为数据解析，不执行安装脚本，也不访问 npm。manifest 来自包根 `lanlink-plugin.json`（或 `package.json#lanlink`）；原生 DSH bundle 不含此描述文件时会被拒绝。
 - **DSH 插件运行**：管理员上传的 `kind=dsh` 包含 `entry`（默认 index.mjs）及可选 `patch` JSON 数组，安装时把模块指向改写为服务器绝对路径并写到 `dataDir/plugins/runtime/<recordId>.json`。运行前在最终安全 patch 之前加入已启用插件的 patch，并将 `pluginModuleDirs` 的 `node_modules` 指向内置 DSH 运行时依赖目录（Windows junction）。基础 `makeDshPatch` 最后加载，仍优先锁定 shell/文件工具并保留 web 搜索工具；可选团队时钟只读服务器本地时间。提示词技能只追加到本次运行的 system prompt，不改变 DSH 的工具权限。
-- **主机约束（v1.10.0 更新）**：`PluginService.runContextForUser(userId)` 返回该用户启用的提示词、patch 路径、模块目录与 `hostFeatures`。`AiService._chooseHost` 先查绑定员工的专属主机（必须在线，不回退）；其余任务只要用户启用任一服务器插件仍强制选服务器内置主机。`_buildJob` 总是把 `skillPrompt`、`hostFeatures` 放入 job，但只有 `SERVER_HOST` 才带 `pluginPatchPaths`/`pluginModuleDirs`；服务器主机由 `ensureMoliRuntime()` 物化内嵌 Moli。绑定员工主机 `shared/ai-host.mjs` 的 `_moliForJob()` 只按白名单 `moli` 使用客户端随包 gzip，校验后加到自己的 patch/module 路径并设置二进制环境变量。上传的任意 DSH 工具路径或代码不发给员工设备。
+- **主机约束（v1.10.0 更新）**：`PluginService.runContextForUser(userId)` 返回该用户启用的提示词、patch 路径、模块目录与 `hostFeatures`。`AiService._chooseHost` 先查绑定员工的专属主机（必须在线，不回退）；其余任务只要用户启用任一服务器插件仍强制选服务器内置主机。`_buildJob` 总是把 `skillPrompt`、`hostFeatures` 放入 job，但只有 `SERVER_HOST` 才带 `pluginPatchPaths`/`pluginModuleDirs`；服务器主机由 `ensureMoliRuntime()` 物化当前有效版本：默认使用内嵌 Moli，升级后使用官方更新器下载并校验的版本。绑定员工主机 `shared/ai-host.mjs` 的 `_moliForJob()` 只按白名单 `moli` 使用客户端随包 gzip；当 job 的 `moliRuntimeVersion` 不是默认 1.1.38 时，仅接受带 `moli-runtime-download` 能力的新主机，凭登记令牌向服务器下载已校验的对应平台 gzip，核对清单长度/SHA-256 后缓存并物化，再把自己的 patch/module 路径和二进制环境变量传入任务。服务器升级时旧客户端明确失败不回退，也不下发任意路径或服务器本地代码。上传的任意 DSH 工具路径或代码不发给员工设备。
 - **文件与实时状态**：归档保存为 `dataDir/plugins/archives/<recordId>.tgz`，模块/提示词说明/归档索引在 `plugins` 表及 `dataDir/plugins/installed/<recordId>/`。安装 / 卸载等管理动作和成员启用切换广播 `plugins:update { type, at }`，客户端重拉当前视角的市场或后台列表。插件上传入口只有管理员 API 和后台，成员界面没有任何上传 / 任意安装入口。
-- **信任边界**：服务端插件是管理员信任的原生或提示词代码；DSH 插件在 DSH 的 sdk-minimal 环境运行但仍不是操作系统沙箱，管理员只应上传可信包。无签名校验、无第三方依赖自动安装、无插件回滚或自动更新，v1.3.0 不提供 IM 聊天本身的插件扩展或独立插件 UI。完整包契约、错误码与限制见 [PLUGINS.md](PLUGINS.md)、[API.md](API.md)。
+- **信任边界**：服务端插件是管理员信任的原生或提示词代码；DSH 插件在 DSH 的 sdk-minimal 环境运行但仍不是操作系统沙箱，管理员只应上传可信包。上传插件无签名校验、无第三方依赖自动安装、无通用插件回滚或自动更新；v1.11.0 仅为 `ll-moli` 提供官方更新/回退通道（同样不适用于其他上传插件）。v1.3.0 不提供 IM 聊天本身的插件扩展或独立插件 UI。完整包契约、错误码与限制见 [PLUGINS.md](PLUGINS.md)、[API.md](API.md)。
 
 ### 员工 Agent 与群协作（v1.5.0）
 
@@ -244,12 +244,13 @@ client/ + electronDist ──(scripts/build-client.mjs)──▶ release/LANLink
 - v1.7.0 新增边界：Linux 客户端与 Linux/macOS 服务端为交叉构建，尚未在对应系统实际启动；HarmonyOS PC 包依赖 Linux 兼容环境，不是原生 HAP，也未在硬件验证。Linux 客户端可走 AI 主机入口但未实机验证；v1.8.0 起 Linux Electron 可共享屏幕供只读查看，远程输入仍仅 Windows。Linux/macOS 新产物均未签名；客户端 tar.gz 需保留 chrome-sandbox setuid 位。
 - 真实 Chromium 窗口、双机 WebRTC 或真实外部 LLM 的实网测试未在当前验证环境执行；远程桌面的自动化只覆盖协议与 JPEG 头，不是实际屏幕采集、输入注入或双机验证。参见 [VERIFICATION.md](VERIFICATION.md)。
 
-## Moli 智能浏览器主机功能（v1.10.0）
+## Moli 智能浏览器主机功能（v1.10.0；v1.11.0 服务端更新）
 
 - **固定内置来源**：`shared/moli-feature.mjs` 定义 Moli 1.1.38 支持目标（win32-x64、linux-x64/arm64、darwin-x64/arm64）、gzip/二进制 SHA-256、提示词、工具源码和 `materializeMoliFeature()`。工具源码提供 `moli_search` / `moli_fetch`，只允许 http/https，始终带 `--block-private-networks`，限制超时、输出字节数和字符数，清理子进程环境（不含模型 Key）。
-- **服务端路径**：`scripts/embed-moli.mjs` 从 `assets/moli/moli-<target>.gz` 生成 gitignored 的 `server/src/embedded-moli.mjs` 并随 Bun 编译；`PluginService.ensureMoliRuntime()` 优先解内嵌 gzip，开发时可读本地资产，校验后写到 `dataDir/plugins/runtime/moli/1.1.38/<target>/`。`AiService._startRun` 仅对服务器内置主机 await 它，并将 `moliBinaryPath` 赋给本地 job；`shared/dsh-proc.mjs` 加入 patch、模块目录和 `LANLINK_MOLI_BIN`。
-- **员工电脑路径**：`_buildJob` 的 `hostFeatures:["moli"]` 经主机 WebSocket 的 `host:run` 到达 `shared/ai-host.mjs`；`AiHostManager({moliGzipPath})` 指向客户端 `resources/moli/moli-runtime.gz`（Windows electron-builder 的 extraResources，Linux/macOS 便携打包脚本写入同路径）。它不从服务器接收二进制或路径，只在本地 `userData/ai-host/features/1.1.38/<target>/` 缓存。无完整运行时、平台不支持或校验失败会明确报错，不执行未校验文件。
+- **服务端路径**：`scripts/embed-moli.mjs` 从 `assets/moli/moli-<target>.gz` 生成 gitignored 的 `server/src/embedded-moli.mjs` 并随 Bun 编译。`PluginService.ensureMoliRuntime()` 按当前版本物化：默认 1.1.38 优先校验内嵌 gzip（开发时可读本地资产），写到 `dataDir/plugins/runtime/moli/1.1.38/<target>/`；升级版本来自更新器的 `moli-packages/<version>/<target>/moli-<target>.gz`，校验后写到 `runtime/moli/<version>/<target>/`。`AiService._startRun` 仅对服务器内置主机 await 它，并将 `moliBinaryPath` 与 `moliRuntimeVersion` 赋给本地 job；`shared/dsh-proc.mjs` 加入 patch、模块目录和 `LANLINK_MOLI_BIN`。
+- **员工电脑路径**：`_buildJob` 的 `hostFeatures:["moli"]` 经主机 WebSocket 的 `host:run` 到达 `shared/ai-host.mjs`；`AiHostManager({moliGzipPath})` 指向客户端 `resources/moli/moli-runtime.gz`（Windows electron-builder 的 extraResources，Linux/macOS 便携打包脚本写入同路径）。默认版本直接校验并在本地 `userData/ai-host/features/1.1.38/<target>/` 物化。v1.11.0 服务器升级后，job 带 `moliRuntimeVersion` 与非默认版本的 `moliRuntime` 校验清单（binary、binarySha256、gzipSha256、gzipSize）；主机在 `host:hello` 声明 `moli-runtime-download` 能力后，以登记 token 请求 `/api/ai/hosts/moli-runtime?version=&target=`，核对 content-length/大小与 SHA-256 后保存到 `features/packages/<version>/<target>/` 并按同一清单物化。旧主机无此能力或清单缺失时失败，不回退旧版本。它仍不接受服务器传来的可执行文件路径；主机自己生成插件源码与 patch 路径。
 - **构建与复现**：`scripts/fetch-moli.mjs` 从 lexmount/moli 官方 v1.1.38 固定 URL、大小和 SHA-256 获取官方包，校验解压后二进制，再以确定的 `zlib.gzipSync(level=9)` 生成每个 `assets/moli/moli-<target>.gz`（不提交这些大文件）；许可证在 `assets/moli/licenses/`。构建服务端与客户端前须保证相应 gzip 存在。`docs/MOLI.md` 记录完整流程、限制与验证。
+- **服务端在线更新（v1.11.0）**：`server/src/moli-updater.mjs` 的 `MoliUpdater` 只读取 GitHub 官方 `lexmount/moli` 最新稳定 Release，核对五个固定归档名、大小和 `sha256:` 摘要后按固定官方 URL 下载，逐个校验归档、解压二进制与 gzip，全部成功才写 `<runtimeDir>/moli-packages/<version>/manifest.json` 并原子切换 `moli-update-state.json` 的 `current/previous`。失败或旧 gzip 被篡改时不切换；`PluginService` 同步插件版本与 `package.json`，并清掉运行时缓存。管理员路由为 `GET /api/admin/plugins/moli/update`、`POST .../check|upgrade|rollback`；主机下载路由是 `GET /api/ai/hosts/moli-runtime?version=&target=`（登记主机 Bearer token，校验缓存 gzip 后返回）。更新器信任 GitHub 官方发布与 HTTPS/摘要，没有独立代码签名，也不是后台自动更新。
 
 ## 在线更新（v1.9.0）
 

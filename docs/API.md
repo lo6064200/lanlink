@@ -1,6 +1,6 @@
 # HTTP 与 WebSocket API
 
-本文件描述邻语 LANLink v1.10.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)，Linux 客户端与跨平台服务端见 [LINUX.md](LINUX.md)，macOS/Android/HarmonyOS/iOS 原生客户端见 [MOBILE.md](MOBILE.md)。v1.8.0 新增服务端 DSH 升级、职位等级、员工工作记录与派发、全端远程桌面；v1.9.0 新增签名清单在线更新与管理员安装接口。沿用同一套 REST/WS，没有新增 API 版本前缀或平台专用协议；在线更新流程见 [UPDATE.md](UPDATE.md)。
+本文件描述邻语 LANLink v1.11.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)，Linux 客户端与跨平台服务端见 [LINUX.md](LINUX.md)，macOS/Android/HarmonyOS/iOS 原生客户端见 [MOBILE.md](MOBILE.md)。v1.8.0 新增服务端 DSH 升级、职位等级、员工工作记录与派发、全端远程桌面；v1.9.0 新增签名清单在线更新与管理员安装接口。沿用同一套 REST/WS，没有新增 API 版本前缀或平台专用协议；在线更新流程见 [UPDATE.md](UPDATE.md)。
 
 ## 约定
 
@@ -213,7 +213,7 @@ AIRun = { id, conversationId, agentId, userId, promptMessageId, status, detail, 
 
 ## 服务端插件（v1.3.0）
 
-服务器管理员统一安装插件，普通登录用户只在已安装目录中启用/停用。客户端不需要上传接口；下面的管理员路由对非管理员返回 403。普通上传的 DSH 插件代码/补丁和服务器模块路径只在服务器执行；v1.10.0 起绑定电脑的员工主机可以收到用户启用的提示词文本 `skillPrompt` 与固定 `hostFeatures:["moli"]`（客户端自带 Moli 资源），不会收到服务器任意上传的代码、路径或文件。
+服务器管理员统一安装插件，普通登录用户只在已安装目录中启用/停用。客户端不需要上传接口；下面的管理员路由对非管理员返回 403。普通上传的 DSH 插件代码/补丁和服务器模块路径只在服务器执行；v1.10.0 起绑定电脑的员工主机可以收到用户启用的提示词文本 `skillPrompt` 与固定 `hostFeatures:["moli"]`；v1.11.0 起服务器升级后的 Moli 运行时会按版本附带校验清单，由员工主机用专属 token 下载，详见下文。主机不会收到服务器任意上传的代码、路径或文件。
 
 ~~~text
 Plugin = { id, slug, name, version, description, category, kind, source,
@@ -222,7 +222,7 @@ Plugin = { id, slug, name, version, description, category, kind, source,
   // id 是 "ll-*" 或 "plg_*" 记录 id；slug 是上传清单中的公开标识；kind = dsh | skill
   // source = builtin | upload；size = "DSH 工具" | "提示词技能"；未安装时 installedAt = null
 AdminPluginList = { version: 1, plugins: Plugin[], catalog: CatalogEntry[],
-                    stats: { total, installed, userInstalls } }
+                    stats: { total, installed, userInstalls }, moliUpdate: MoliUpdateStatus }
 CatalogEntry = { id, name, version, kind, category, description, installed, recordId }
 Marketplace = { plugins: Plugin[], enabledCount }
 ~~~
@@ -242,7 +242,7 @@ Marketplace = { plugins: Plugin[], enabledCount }
 | POST /api/admin/plugins/:id/uninstall | — | `AdminPluginList`；移除服务器安装、物化文件和运行时补丁，**删除该插件的所有 `plugin_user_installs`**。未安装 409 `PLUGIN_NOT_INSTALLED`；不删归档，不自动恢复旧启用 |
 | DELETE /api/admin/plugins/:id | — | `AdminPluginList`；仅能彻底删除**未安装**记录（并删上传存档）。已安装 409 `PLUGIN_INSTALLED` |
 
-上述成功写入路由都会广播 `plugins:update`（带 `at` 时间戳，不含插件包内容）。插件清单（`lanlink-plugin.json` 或 `package.json.lanlink`）、上传路径/大小校验和 DSH `--patch` 规则见 [PLUGINS.md](PLUGINS.md)。对普通 AI 助手，用户启用任意服务器插件时会强制用服务器内置主机；`host:run.job` 不带服务器本地插件路径。绑定员工的电脑始终接收自己发起的任务，v1.10.0 的 `job.hostFeatures` 与 `job.skillPrompt` 说明见下一节。
+上述成功写入路由都会广播 `plugins:update`（带 `at` 时间戳，不含插件包内容）。插件清单（`lanlink-plugin.json` 或 `package.json.lanlink`）、上传路径/大小校验和 DSH `--patch` 规则见 [PLUGINS.md](PLUGINS.md)。对普通 AI 助手，用户启用任意服务器插件时会强制用服务器内置主机；`host:run.job` 不带服务器本地插件路径。绑定员工的电脑始终接收自己发起的任务；v1.10.0 的 `job.hostFeatures`/`job.skillPrompt` 与 v1.11.0 的 Moli 更新/下载说明见下文 Moli 主机功能一节。Moli 检查/升级/回退后同样广播 `plugins:update`。
 
 ## 好友
 
@@ -469,9 +469,9 @@ WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会
 | --- | --- |
 | `host:welcome` | `{ hostId, serverTime }`；设备上线，广播 `ai:update` |
 | `host:pong` | 回应 `{ type: "host:ping" }`；回带 `time` |
-| `host:run` | `{ runId, job }`：派发一次运行。`job` 包含 `runId, conversationId, agentId, prompt, history, resume, dshSessionId, newSessionId, persona, description, agentName, runtime:{command,entry,profile}, provider, model, apiBaseUrl, reasoningEffort, images:[{type:"image",data,mimeType,name}], timeoutMs, apiKey, apiKeySource` 等。`runtime.command` 为空串代表使用设备客户端自带的内置 DSH，`images` 是本次图片的 base64 |
+| `host:run` | `{ runId, job }`：派发一次运行。`job` 包含 `runId, conversationId, agentId, prompt, history, resume, dshSessionId, newSessionId, persona, description, agentName, runtime:{command,entry,profile}, provider, model, apiBaseUrl, reasoningEffort, images:[{type:"image",data,mimeType,name}], timeoutMs, apiKey, apiKeySource, skillPrompt, hostFeatures` 等；v1.11.0 的 Moli 运行还带 `moliRuntimeVersion` 与 `moliRuntime` 校验清单。`runtime.command` 为空串代表使用设备客户端自带的内置 DSH，`images` 是本次图片的 base64 |
 
-主机 → 服务端：`{ type: "host:result", runId, ok: true, result: { finalResponse, finishReason, dshSessionId, resumed } }` 或 `{ type: "host:result", runId, ok: false, error: { message } }`。只有当前被派发任务的同一连接能回传结果。每台主机同一时刻只运行一个任务；同一会话一次只运行一项任务。连接会收到 `4001`（主机被吊销）、`4002`（登录失效/封禁/重置密码，任务暂停）或 `1001`（服务端停止）。主机调用 DSH 成功的回复由服务端作为普通文本消息广播；失败时写入系统提示并将 `ai:run.error` 置为错误。
+主机 → 服务端还有 `host:hello`：`{ type:"host:hello", clientVersion, platform, arch, moliTarget, capabilities:["moli-runtime-download"] }`；v1.11.0 完整客户端在连接时发送，服务端据此判断是否能把升级后的 Moli 运行时派给该主机。`host:result` 形如 `{ type: "host:result", runId, ok: true, result: { finalResponse, finishReason, dshSessionId, resumed } }` 或 `{ runId, ok: false, error: { message } }`。只有当前被派发任务的同一连接能回传结果。每台主机同一时刻只运行一个任务；同一会话一次只运行一项任务。连接会收到 `4001`（主机被吊销）、`4002`（登录失效/封禁/重置密码，任务暂停）或 `1001`（服务端停止）。主机调用 DSH 成功的回复由服务端作为普通文本消息广播；失败时写入系统提示并将 `ai:run.error` 置为错误。
 
 主机连接、任务派发与主机注册的细节见 [AI.md](AI.md)；API Key 随任务下发给受信任的设备主机，只在明文 ws:// 局域网链路上传输。
 
@@ -498,14 +498,26 @@ WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会
 设备主机 WebSocket 新增主机 → 服务端 `{ type: "host:progress", runId, item }`：`item` 的 `kind` 可为 `thinking`、`text`、`tool_call`、`tool_result`、`status`，`content` 最长 6000 字符。服务端写入 `ai_work_events` 并通过 WebSocket 广播 `{ type: "ai:work", event }`；管理员和该员工的所有上级即使不在该会话也会收到（普通成员仅能看自己所在会话的工作记录）。`ai:run` 现在也用于群聊中每个员工独立运行的状态；`ai:run.status` 为 `queued|running|done|failed`。
 
 远程桌面（v1.8.0）：`remote:hello` 的 `capable` 表示该客户端能否共享本机屏幕；请求方不必 `capable`，但移动端（平台含 android/ios/iphone/ipad/harmony/mobile）只能请求查看，服务端拒绝其控制请求与 `remote:input`。仅 `platform=win32` 的目标可授予控制；Linux/macOS Electron 主机可共享屏幕作只读查看，其他平台（浏览器、轻壳）不能共享。管理员把主机绑定为员工 Agent 后，服务端会将该主机所属用户已登记设备的 `allow_assist`/`allow_control` 置 1（仍须逐次同意，非自动接受）。
-### Moli 主机功能（v1.10.0）
+### Moli 主机功能（v1.10.0；v1.11.0 服务端更新）
 
-`ll-moli` 是第 4 个内置插件，也是唯一允许在绑定员工的电脑上运行 DSH 工具的受控主机功能；没有新增 HTTP 路由，仍用上表安装/启用接口。服务器安装后，管理员 API 的 catalog 提供 `ll-moli`，成员市场在启用前不返回它。
+`ll-moli` 是第 4 个内置插件，也是唯一允许在绑定员工的电脑上运行 DSH 工具的受控主机功能。服务器安装后，管理员 API 的 catalog 提供 `ll-moli`，成员市场在启用前不返回它。
 
 - `job.hostFeatures`：字符串数组，目前只有 `"moli"`。只有发起任务的真人账号（`run.user_id`）已启用服务端 `ll-moli` 且绑定员工的电脑领取该任务时出现；服务器内置主机任务同样包含它。`ll-moli` 被停用或卸载后立即消失。
 - `job.skillPrompt`：用户启用的提示词技能文本、Moli 使用指引以及员工岗位技能/组织上下文，可传给服务器与员工主机。远程员工主机只收该文本，不收 `pluginPatchPaths` 或 `pluginModuleDirs`（两者对远程主机为空）。
-- 员工主机收到 `hostFeatures:["moli"]` 后从自身完整客户端资源 `resources/moli/moli-runtime.gz` 校验、解压到本机，并把固定来源的 `moli_fetch`/`moli_search` DSH 插件以本地绝对路径 patch 加入本次运行；不从服务器下载代码或接受服务器路径。任务完成仍走既有 `host:result`，无新消息类型。
+- **随包默认 Moli（1.1.38）**：员工主机收到 `hostFeatures:["moli"]` 后从自身完整客户端资源 `resources/moli/moli-runtime.gz` 校验、解压到本机，并把固定来源的 `moli_fetch`/`moli_search` DSH 插件以本地绝对路径 patch 加入本次运行；不从服务器下载代码或接受服务器路径。
+- **v1.11.0 升级后的运行时分发**：服务器管理员升级到新版本后，job 带 `moliRuntimeVersion` 与 `moliRuntime`（`version,target,binary,binarySha256,gzipSha256,gzipSize,bundled:false` 等）；新主机在 `host:hello` 声明 `capabilities:["moli-runtime-download"]`。旧客户端没有该能力时运行失败并插入系统提示，不会回退到旧 Moli。主机用登记令牌请求 `GET /api/ai/hosts/moli-runtime?version=<版本>&target=<目标>`（`Authorization: Bearer <hostToken>`，也接受 `?token=`），响应为校验过的 gzip（200，`application/gzip`、`content-length`、`x-lanlink-moli-version`/`x-lanlink-moli-target`），主机核对长度与 SHA-256 后缓存并按清单物化。无 token/无效主机 401 `BAD_HOST_TOKEN`；不支持目标 400 `MOLI_BAD_TARGET`；无此版本 404 `MOLI_RUNTIME_NOT_FOUND`；下载内置默认版本 409 `MOLI_RUNTIME_BUNDLED`；缓存文件损坏 500 `MOLI_RUNTIME_CORRUPT`。任务完成仍走既有 `host:result`。
 - 支持的主机/服务端目标：`win32-x64`、`linux-x64`、`linux-arm64`、`darwin-x64`、`darwin-arm64`。完整协议、工具参数与安全边界见 [MOLI.md](MOLI.md)。
+
+**管理员 Moli 更新 API（v1.11.0，均需全局管理员）：**
+
+| 方法与路径 | 请求 | 响应 / 说明 |
+| --- | --- | --- |
+| `GET /api/admin/plugins/moli/update` | — | `MoliUpdateStatus`；同时作为 `GET /api/admin/plugins` 的 `moliUpdate` |
+| `POST /api/admin/plugins/moli/check` | 无 body | 查询 GitHub 官方最新稳定发布并返回状态；可先于插件安装调用；结果写入 `latest` |
+| `POST /api/admin/plugins/moli/upgrade` | `{ expectedVersion }` | 需已安装；升级并返回状态；版本已变化 409 `MOLI_VERSION_CHANGED`，已最新 409 `MOLI_ALREADY_LATEST`，并发操作 409 `MOLI_UPDATE_BUSY`，网络/完整性失败 502（不会切换当前版本） |
+| `POST /api/admin/plugins/moli/rollback` | 无 body | 需已安装且有上一版本（409 `MOLI_NOT_INSTALLED` / `MOLI_NO_PREVIOUS`）；上一版本缺失或 gzip 校验损坏分别 409 `MOLI_PREVIOUS_MISSING` / `MOLI_PREVIOUS_CORRUPT`，不切换 |
+
+`MoliUpdateStatus = { bundledVersion, current, previous, latest: { version, tag, releaseUrl, publishedAt, notes, checkedAt } | null, updateAvailable, canRollback, busy, kind, phase, progress, lastError, updatedAt, lastUpdate, targets, installed, canUpdate, canRollback }`；`lastError` 为 `{ code, message, at } | null`。升级/回退只更新 `ll-moli` 的运行时版本，保留成员启用。检查只接受官方稳定 release 的固定五目标归档和大小/`sha256:` 摘要，不接受调用方给下载 URL。
 
 ## 在线更新（v1.9.0）
 
@@ -524,6 +536,6 @@ WebSocket 事件：`{type:"update:notice", ...status}`。管理员连接含安�
 
 ## 限制与版本
 
-- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version`、Windows 两个 exe 的文件版本和各平台服务端的 `--version` 中。当前为 `1.10.0`；API 尚无独立版本前缀。
+- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version`、Windows 两个 exe 的文件版本和各平台服务端的 `--version` 中。当前为 `1.11.0`；API 尚无独立版本前缀。
 - 服务端为单进程本地服务，无外部数据库、无 Redis。所有状态以本机 SQLite 与 uploads 文件为准；通话表是内存态。
 - 文件下载鉴权、无 HTTPS/TLS、无速率限制等已知边界请见 [ARCHITECTURE.md](ARCHITECTURE.md) 与根目录 [README.md](../README.md) 的“安全边界与已知限制”。

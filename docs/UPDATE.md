@@ -77,7 +77,7 @@ WebSocket 登录后及状态变化时向在线连接广播 `update:notice`；管
 
 发布步骤：
 
-1. 将 `package.json` 与 `server/src/app.mjs` 的 `VERSION` 同步为发布版本（当前 v1.10.0），构建各平台产物。
+1. 将 `package.json` 与 `server/src/app.mjs` 的 `VERSION` 同步为发布版本（当前 v1.11.0），构建各平台产物。
 2. 设置 `LANLINK_UPDATE_SIGNING_KEY` 指向本地私钥 JSON，运行构建脚本生成嵌入 helper 与内嵌公钥。不要提交生成的 `server/src/embedded-update-keys.mjs`、`embedded-update-helpers.mjs` 或私钥。
 3. 将构建好的产物放入 `release/`，写 `release-notes` 文本，运行 `node scripts/build-update-feed.mjs --notes <文件>`；脚本计算产物大小/SHA-256、签名清单并自检，写出 `release/update-manifest.json`。
 4. 上传全部产物、`update-manifest.json` 与 `SHA256SUMS.txt` 到同一个 GitHub Release，并把它设为 latest；默认更新源读取 `releases/latest/download/update-manifest.json`。清单内的包 URL 必须指向该 tag 的实际下载地址。

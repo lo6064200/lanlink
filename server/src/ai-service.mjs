@@ -5,6 +5,7 @@ import { runDshJob } from "../../shared/dsh-proc.mjs";
 import { AiVault, apiKeyHint, validateApiKey } from "./ai-vault.mjs";
 import { HttpError, now } from "./util.mjs";
 import { hashPassword, hashToken, newToken } from "./security.mjs";
+import { MOLI_VERSION } from "../../shared/moli-feature.mjs";
 
 const SERVER_HOST = "server";
 const RUN_TIMEOUT_MS = 660000;
@@ -402,7 +403,7 @@ export class AiService {
   hostConnected(ws, host) {
     const old = this.hostConnections.get(host.id);
     if (old && old.ws !== ws) { try { old.ws.close(4001, "replaced by a newer connection"); } catch {} }
-    this.hostConnections.set(host.id, { ws, userId: host.user_id });
+    this.hostConnections.set(host.id, { ws, userId: host.user_id, capabilities: [], clientVersion: "", platform: "", arch: "", moliTarget: "" });
     this.db.query("UPDATE ai_hosts SET last_seen_at = ? WHERE id = ?").run(now(), host.id);
     try { ws.send(JSON.stringify({ type: "host:welcome", hostId: host.id, serverTime: now() })); } catch {}
     this.notifyUser(host.user_id);
@@ -416,6 +417,19 @@ export class AiService {
     const host = [...this.hostConnections.entries()].find(([, c]) => c.ws === ws);
     if (!host) return;
     const [hostId] = host;
+    if (msg.type === "host:hello") {
+      // Capabilities are advertised by the host after the WebSocket opens.
+      // They are connection-local (never persisted for another connection).
+      const conn = this.hostConnections.get(hostId);
+      if (conn && conn.ws === ws) {
+        conn.capabilities = Array.isArray(msg.capabilities) ? msg.capabilities.map((v) => String(v).slice(0, 60)).slice(0, 30) : [];
+        conn.clientVersion = text(msg.clientVersion, 40);
+        conn.platform = text(msg.platform, 30);
+        conn.arch = text(msg.arch, 30);
+        conn.moliTarget = text(msg.moliTarget, 30);
+      }
+      return;
+    }
     if (msg.type === "host:ping") { try { ws.send(JSON.stringify({ type: "host:pong", time: now() })); } catch {} return; }
     if (msg.type === "host:progress") {
       const runId = Number(msg.runId);
@@ -809,6 +823,7 @@ export class AiService {
           if (!this.plugins || typeof this.plugins.ensureMoliRuntime !== "function") throw new Error("服务端插件服务未初始化，无法加载 Moli 浏览器");
           const runtime = await this.plugins.ensureMoliRuntime();
           job.moliBinaryPath = runtime.binaryPath;
+          job.moliRuntimeVersion = runtime.version || MOLI_VERSION;
         }
         if (this.stopping) throw new Error("AI 服务正在停止");
         const workspace = path.join(this.dataDir, "ai", "workspaces", String(run.user_id), String(run.conversation_id));
@@ -821,6 +836,18 @@ export class AiService {
       } else {
         const conn = this.hostConnections.get(hostId);
         if (!conn) return failEarly("AI 工作主机已离线");
+        if (Array.isArray(job.hostFeatures) && job.hostFeatures.includes("moli")) {
+          const version = this.plugins && typeof this.plugins.moliRuntimeVersion === "function" ? this.plugins.moliRuntimeVersion() : MOLI_VERSION;
+          job.moliRuntimeVersion = version;
+          if (version !== MOLI_VERSION) {
+            if (!Array.isArray(conn.capabilities) || !conn.capabilities.includes("moli-runtime-download")) {
+              throw new Error("该电脑的 LANLink 客户端不支持在线获取新版 Moli 运行时，请先把客户端升级到与服务器一致的版本");
+            }
+            const info = this.plugins && typeof this.plugins.moliRuntimeMeta === "function" ? this.plugins.moliRuntimeMeta(version, conn.moliTarget) : null;
+            if (!info || !info.gzipSha256 || !info.binarySha256) throw new Error("服务器上没有适用于该电脑的 Moli " + version + " 运行时（" + (conn.moliTarget || "未知平台") + "）");
+            job.moliRuntime = info;
+          }
+        }
         const timer = setTimeout(() => {
           const wait = this.waiting.get(run.id);
           if (!wait) return;

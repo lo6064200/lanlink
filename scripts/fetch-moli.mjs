@@ -5,16 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { MOLI_VERSION, MOLI_TARGETS, moliSha256 } from '../shared/moli-feature.mjs';
+import { MOLI_VERSION, MOLI_TARGETS, MOLI_ARCHIVES, moliSha256 } from '../shared/moli-feature.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const MOLI_ARCHIVES = {
-  'win32-x64': { rust: 'x86_64-pc-windows-msvc', archive: 'moli-x86_64-pc-windows-msvc.zip', size: 48036806, sha256: 'ada7574279d340dce15618ce3f790e1ec9c08fbff72ed6c90afcf6dcb178722f' },
-  'linux-x64': { rust: 'x86_64-unknown-linux-gnu', archive: 'moli-x86_64-unknown-linux-gnu.tar.gz', size: 48917202, sha256: '07c42bbd7c505fdd044de979e8911d341c1732ecd32468a849d671b205780f02' },
-  'linux-arm64': { rust: 'aarch64-unknown-linux-gnu', archive: 'moli-aarch64-unknown-linux-gnu.tar.gz', size: 47756376, sha256: '8505016e8e73765f03b2e0acedc791b3f1e696958ad187341712e93ed769d24e' },
-  'darwin-x64': { rust: 'x86_64-apple-darwin', archive: 'moli-x86_64-apple-darwin.tar.gz', size: 49372864, sha256: 'ade14b184328c7107b43faad744c36287dc7706654e8a5c8da847a59264be93c' },
-  'darwin-arm64': { rust: 'aarch64-apple-darwin', archive: 'moli-aarch64-apple-darwin.tar.gz', size: 44788939, sha256: '6d7d1a95efbfb63220c10bbb376fe41dea48ff77d75d416b5efe8d79dc7e0289' },
-};
+export { MOLI_ARCHIVES };
 
 function usage() {
   console.log('用法: bun scripts/fetch-moli.mjs [targets...] [--from-dir <dir>] [--force]');

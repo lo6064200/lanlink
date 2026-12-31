@@ -7,7 +7,7 @@
 | [README](../README.md) | 所有用户 | 项目简介、下载与启动、功能清单、管理后台、服务端参数、安全边界 |
 | [AI](AI.md) | 管理员 / 成员 / 运维 | AI 助手人格、公司/个人 API Key、**内置 DSH 运行时**、图片理解/联网搜索/深度思考、设备主机、跨设备续作与安全边界 |
 | [PLUGINS](PLUGINS.md) | 管理员 / 成员 / 插件作者 | v1.3.0 服务端插件市场：管理员安装/上传/卸载插件、成员市场与启用、DSH 工具与提示词技能、manifest 契约和信任边界 |
-| [MOLI](MOLI.md) | 管理员 / 成员 / 开发者 | v1.10.0 Moli 智能浏览器：管理员安装 `ll-moli`、成员启用、员工电脑上的 `moli_search`/`moli_fetch`、内嵌运行时校验、平台与安全边界 |
+| [MOLI](MOLI.md) | 管理员 / 成员 / 开发者 | v1.11.0 Moli 智能浏览器：管理员安装 `ll-moli`、成员启用、员工电脑上的 `moli_search`/`moli_fetch`；管理员检查官方更新、校验升级/回退服务端运行时，员工主机按版本与摘要下载 |
 | [REMOTE](REMOTE.md) | 用户 / 管理员 / 开发者 | v1.4.0 远程桌面：本机共享偏好与屏幕选择、逐次授权、多设备控制、截屏帧与输入协议、安全与隐私边界 |
 | [AGENTS](AGENTS.md) | 管理员 / 成员 / 运维 | v1.5.0 一人公司 Agent 控制台：注册审核、电脑员工 Agent 绑定与人格技能、群 @ 指令与接力、FRP 公网接入 |
 | [MOBILE](MOBILE.md) | 用户 / 开发者 | v1.6.0 原生客户端：macOS、Android、HarmonyOS 与 iOS（Xcode 工程自签名）连接任意 LAN/公网服务器，构建、签名与真机限制 |
@@ -28,6 +28,7 @@
 - **想集成或写脚本**：README 的“服务端参数与环境变量” + [API.md](API.md)。默认服务端 `http://<服务器>:3210`，登录接口换取 token，JSON + Bearer。
 - **想用 AI 助手**：[AI.md](AI.md) 的内置 DSH 说明 → 管理员人格/公司 Key/深度思考强度 → 成员个人 Key 与工作主机选择 → 发文字或图片、使用联网搜索。需要扩展工具或技能时读 [PLUGINS.md](PLUGINS.md)：先由管理员安装，再由成员在我的 AI 启用。
 - **想让员工 Agent 查资料学习**：[MOLI.md](MOLI.md) 的 Moli 插件安装与启用 → 员工主机/服务器主机路径 → `moli_search`/`moli_fetch` → 安全边界。
+- **想更新 Moli 服务端运行时**：[MOLI.md](MOLI.md) 的管理员检查官方发布 → 摘要/版本校验 → 升级或回退 → 员工电脑固定清单下载（旧主机不支持时明确失败）。
 - **想用远程桌面**：[REMOTE.md](REMOTE.md) 的共享偏好与屏幕选择 → 发起请求与逐次授权 → 仅查看/控制、多设备与安全边界。
 - **想用一人公司 Agent 控制台**：[AGENTS.md](AGENTS.md) 的注册审核 → 电脑员工 Agent 绑定 → 群 @ 指令与员工接力 → 内置 frpc 公网接入。
 - **想在手机或 Mac 上使用**：[MOBILE.md](MOBILE.md) 的支持矩阵 → 填写 LAN/公网服务器地址 → Android/HarmonyOS 安装与签名 → macOS 压缩包 → iOS Xcode 自签名。
@@ -39,7 +40,7 @@
 
 ## 文档约定
 
-- 当前文档与 **v1.10.0** 源码对应（仓库 tag `v1.10.0`）；v1.8.0、v1.7.0、v1.6.0、v1.5.0、v1.4.0、v1.3.0、v1.2.0、v1.1.0、v1.0.0 的验证记录保留在 [VERIFICATION.md](VERIFICATION.md)。
+- 当前文档与 **v1.11.0** 源码对应（仓库 tag `v1.11.0`）；v1.10.0、v1.8.0、v1.7.0、v1.6.0、v1.5.0、v1.4.0、v1.3.0、v1.2.0、v1.1.0、v1.0.0 的验证记录保留在 [VERIFICATION.md](VERIFICATION.md)。
 - 版本号、接口、磁盘数据表可能随版本变化；以仓库文件为准并查看 Release Notes / `git log`。
 - README 的架构图使用 GitHub 原生支持的 Mermaid 代码块（不参与本地构建）；其他文档使用纯文本图。
 - 文档中涉及的具体测试结果只代表 [VERIFICATION.md](VERIFICATION.md) 所记环境，不是对所有部署的保证。

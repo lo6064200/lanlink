@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { runDshJob } from './dsh-proc.mjs';
-import { materializeMoliFeature, moliTargetFor } from './moli-feature.mjs';
+import { MOLI_VERSION, MOLI_TARGETS, materializeMoliFeature, moliTargetFor } from './moli-feature.mjs';
 
 const MAX_HOSTS = 20;
 function cleanText(v, max = 200) { return String(v == null ? '' : v).trim().slice(0, max); }
@@ -25,7 +25,7 @@ function redactSecrets(message) {
 function defaultName() { return process.env.COMPUTERNAME || '我的设备'; }
 
 export class AiHostManager {
-  constructor({ filePath, dataDir, runJob = runDshJob, WebSocketImpl = globalThis.WebSocket, onChange = null, now = Date.now, moliGzipPath = '' }) {
+  constructor({ filePath, dataDir, runJob = runDshJob, WebSocketImpl = globalThis.WebSocket, onChange = null, now = Date.now, moliGzipPath = '', fetchImpl = globalThis.fetch, clientVersion = '', platform = process.platform, arch = process.arch, moliTarget = moliTargetFor() }) {
     if (!filePath) throw new Error('AiHostManager requires filePath');
     if (!dataDir) throw new Error('AiHostManager requires dataDir');
     this.filePath = filePath;
@@ -35,7 +35,12 @@ export class AiHostManager {
     this.onChange = onChange;
     this.now = now;
     this.moliGzipPath = moliGzipPath;
-    this._moliRuntime = null;
+    this.fetchImpl = fetchImpl;
+    this.clientVersion = cleanText(clientVersion, 40);
+    this.platform = cleanText(platform, 30);
+    this.arch = cleanText(arch, 30);
+    this.moliTarget = moliTarget || '';
+    this._moliRuntimes = new Map();
     this.entries = this._load();
     this.connections = new Map();
     this._lastEmit = '';
@@ -146,28 +151,72 @@ export class AiHostManager {
     if (entry.dshEntry) r.entry = entry.dshEntry;
     return r;
   }
-  _moliForJob(job) {
+  async _moliForJob(job, entry) {
     if (!Array.isArray(job.hostFeatures) || !job.hostFeatures.includes('moli')) return null;
-    if (this._moliRuntime && fs.existsSync(this._moliRuntime.binaryPath) && fs.existsSync(this._moliRuntime.patchPath)) return this._moliRuntime;
-    const target = moliTargetFor();
-    if (!target) throw new Error('当前客户端平台不支持 Moli 浏览器，请在 Windows、Linux 或 macOS 完整客户端上运行 AI 工作主机');
-    if (!this.moliGzipPath) throw new Error('此客户端没有配置内置 Moli 浏览器运行时，请安装包含 Moli 插件的最新版客户端。');
-    let gzipped;
-    try { gzipped = fs.readFileSync(this.moliGzipPath); }
-    catch { throw new Error('此客户端未内置 Moli 浏览器运行时（' + target + '），请安装包含 Moli 插件的最新版客户端。'); }
+    const target = this.moliTarget;
+    if (!target || !MOLI_TARGETS[target]) throw new Error('当前客户端平台不支持 Moli 浏览器，请在 Windows、Linux 或 macOS 完整客户端上运行 AI 工作主机');
+    const version = typeof job.moliRuntimeVersion === 'string' && job.moliRuntimeVersion ? job.moliRuntimeVersion : MOLI_VERSION;
+    const cacheKey = version + '/' + target;
+    const cached = this._moliRuntimes.get(cacheKey);
+    if (cached && cached.version === version && fs.existsSync(cached.binaryPath) && fs.existsSync(cached.patchPath)) return cached;
+    const root = path.join(this.dataDir, 'features');
+    let gzipped; let info = null;
+    if (version === MOLI_VERSION) {
+      if (!this.moliGzipPath) throw new Error('此客户端没有配置内置 Moli 浏览器运行时，请安装包含 Moli 插件的最新版客户端。');
+      try { gzipped = fs.readFileSync(this.moliGzipPath); }
+      catch { throw new Error('此客户端未内置 Moli 浏览器运行时（' + target + '），请安装包含 Moli 插件的最新版客户端。'); }
+    } else {
+      // The job pins exact hashes. An upgraded runtime is fetched only from the
+      // authenticated LANLink server configured for this host; redirects are
+      // refused so the host bearer token can never be forwarded elsewhere.
+      const pin = job.moliRuntime;
+      if (!pin || pin.version !== version || pin.target !== target || pin.binary !== MOLI_TARGETS[target].binary
+        || !/^[0-9a-f]{64}$/.test(pin.binarySha256 || '') || !/^[0-9a-f]{64}$/.test(pin.gzipSha256 || '')) {
+        throw new Error('没有适用于这台电脑的 Moli ' + version + ' 运行时校验信息，无法升级该员工电脑的浏览器插件');
+      }
+      info = { binary: pin.binary, binarySha256: pin.binarySha256, gzipSha256: pin.gzipSha256 };
+      const packageFile = path.join(root, 'packages', version, target, 'moli-' + target + '.gz');
+      let fromCache = false;
+      try {
+        gzipped = fs.readFileSync(packageFile); fromCache = true;
+        if (gzipped.length !== pin.gzipSize || crypto.createHash('sha256').update(gzipped).digest('hex') !== pin.gzipSha256) {
+          gzipped = null; fromCache = false;
+        }
+      } catch {}
+      if (!gzipped) {
+        if (!entry || !entry.serverUrl) throw new Error('主机配置缺少服务器地址，无法下载 Moli 运行时');
+        if (typeof this.fetchImpl !== 'function') throw new Error('当前运行环境不支持下载 Moli 运行时，请升级完整的 LANLink 客户端');
+        let url = entry.serverUrl.replace(/\/$/, '') + '/api/ai/hosts/moli-runtime?version=' + encodeURIComponent(version) + '&target=' + encodeURIComponent(target);
+        let res;
+        try { res = await this.fetchImpl(url, { method: 'GET', redirect: 'error', headers: { Authorization: 'Bearer ' + entry.token, Accept: 'application/gzip' } }); }
+        catch (err) { throw new Error('无法下载 Moli ' + version + ' 运行时：' + String(err && err.message || err)); }
+        if (!res || !res.ok) throw new Error('服务器未提供 Moli ' + version + ' 运行时（HTTP ' + (res ? res.status : '未知') + '）');
+        const headerLength = Number(res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : 0);
+        if (headerLength > 0 && headerLength !== pin.gzipSize) throw new Error('Moli 运行时下载长度与任务校验值不一致');
+        let buf; try { buf = Buffer.from(await res.arrayBuffer()); } catch (err) { throw new Error('下载 Moli 运行时失败：' + String(err && err.message || err)); }
+        if (buf.length !== pin.gzipSize || crypto.createHash('sha256').update(buf).digest('hex') !== pin.gzipSha256) throw new Error('Moli 运行时下载内容校验失败（大小或 SHA-256 不一致）');
+        const dir = path.dirname(packageFile);
+        fs.mkdirSync(dir, { recursive: true });
+        const tmp = packageFile + '.' + process.pid + '.tmp';
+        fs.writeFileSync(tmp, buf); fs.renameSync(tmp, packageFile);
+        gzipped = buf;
+      }
+      void fromCache;
+    }
     try {
-      this._moliRuntime = materializeMoliFeature({ root: path.join(this.dataDir, 'features'), gzipped, target });
+      const ready = materializeMoliFeature({ root, gzipped, target, version, info });
+      this._moliRuntimes.set(cacheKey, ready);
+      return ready;
     } catch (err) {
       throw new Error('无法准备 Moli 浏览器：' + String(err && err.message || err));
     }
-    return this._moliRuntime;
   }
   async executeJob(entry, job) {
     if (!job || typeof job !== 'object') throw new Error('AI 任务格式不正确');
     const { workspace, dshHome } = this._workspaceFor(job);
     fs.mkdirSync(workspace, { recursive: true }); fs.mkdirSync(dshHome, { recursive: true });
     const nextJob = { ...job, workspace, dshHome, runtime: this._runtimeFor(entry, job) };
-    const moli = this._moliForJob(job);
+    const moli = await this._moliForJob(job, entry);
     if (moli) {
       // The host installs only its bundled, hash-verified feature files. It never
       // downloads executable code or trusts server-supplied paths.
@@ -211,7 +260,7 @@ class AiHostConnection {
     this.connecting = true; this.lastError = ''; this._emit();
     let ws; try { ws = new W(this._url()); } catch (err) { this.connecting = false; this._scheduleReconnect(err && err.message || '无法连接服务器'); return; }
     this.ws = ws;
-    ws.onopen = () => { if (this.ws !== ws) return; this.connecting = false; this.online = true; this.retryCount = 0; this.lastError = ''; this._startPing(); this._emit(); };
+    ws.onopen = () => { if (this.ws !== ws) return; this.connecting = false; this.online = true; this.retryCount = 0; this.lastError = ''; this._send({ type: 'host:hello', clientVersion: this.manager.clientVersion, platform: this.manager.platform, arch: this.manager.arch, moliTarget: this.manager.moliTarget || '', capabilities: ['moli-runtime-download'] }); this._startPing(); this._emit(); };
     ws.onmessage = (ev) => { if (this.ws !== ws) return; let msg; try { msg = JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data)); } catch { return; } this._message(msg); };
     ws.onerror = () => { if (this.ws === ws) this.lastError = 'AI 工作主机连接出错'; };
     ws.onclose = (ev) => { if (this.ws !== ws) return; this.ws = null; this.online = false; this.connecting = false; if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; } const code = ev && ev.code; if (code === 4001) { this.lastError = '服务器已移除或替换此主机，请重新绑定'; this._emit(); return; } if (code === 4002) { this.paused = true; this.lastError = '登录状态已退出，请回到「AI 助手」页面恢复主机'; this._emit(); return; } if (!this.stopped) { this.lastError = this.lastError || 'AI 工作主机已断开'; this._scheduleReconnect(this.lastError); } this._emit(); };

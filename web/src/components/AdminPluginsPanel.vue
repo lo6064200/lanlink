@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref } from "vue";
-import { state, loadAdminPlugins, installBuiltinPlugin, adminPluginAction, uploadAdminPlugin, loadMarketplace, toast } from "../store/index.js";
+import { state, loadAdminPlugins, installBuiltinPlugin, adminPluginAction, uploadAdminPlugin, adminMoliUpdateAction, loadMarketplace, toast } from "../store/index.js";
 import { Puzzle, Upload, Loader2, RefreshCw, Package, Trash2, RotateCcw, PowerOff, ShieldCheck, FileArchive, CheckCircle2, Users, Info, Server, Wrench, Sparkles } from "lucide-vue-next";
 
 const busy = ref("");
@@ -11,6 +11,8 @@ const records = computed(() => state.admin.plugins.items || []);
 const catalog = computed(() => state.admin.plugins.catalog || []);
 const stats = computed(() => state.admin.plugins.stats || { total: 0, installed: 0, userInstalls: 0 });
 const loaded = computed(() => !!state.admin.plugins.loaded);
+const moliUpdate = computed(() => state.admin.plugins.moliUpdate || null);
+const moliBusy = computed(() => busy.value.startsWith("moli:"));
 
 onMounted(() => { loadAdminPlugins(); });
 
@@ -19,6 +21,11 @@ function refreshMarketplaceIfLoaded() { if (state.plugins.loaded) loadMarketplac
 function fmtSize(bytes) {
   if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + " MB";
   return Math.max(0.1, bytes / 1024).toFixed(1) + " KB";
+}
+function fmtWhen(value) {
+  if (!value) return "尚未检查";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString("zh-CN", { hour12: false });
 }
 
 async function refresh() {
@@ -35,6 +42,45 @@ async function installCatalog(item) {
     toast("已安装「" + item.name + "」", "success");
     refreshMarketplaceIfLoaded();
   } catch (err) { toast(err.message || "安装插件失败", "error"); }
+  finally { busy.value = ""; }
+}
+
+async function checkMoliUpdate() {
+  if (busy.value || uploading.value) return;
+  busy.value = "moli:check";
+  try {
+    await adminMoliUpdateAction("check");
+    const status = moliUpdate.value;
+    if (status && status.updateAvailable) toast("发现 Moli v" + status.latest.version + "，可升级", "success");
+    else toast("Moli 已是最新版本", "success");
+  } catch (err) { toast(err.message || "检查 Moli 更新失败", "error"); }
+  finally { busy.value = ""; }
+}
+
+async function upgradeMoli() {
+  const info = moliUpdate.value;
+  if (!info || busy.value || uploading.value || !info.canUpdate || !info.latest) return;
+  const targetCount = (info.targets || []).length || 5;
+  if (!window.confirm("确定把 Moli 智能浏览器从 v" + info.current + " 升级到 v" + info.latest.version + " 吗？\n\n服务器将从 lexmount/moli 官方发布下载 " + targetCount + " 个平台的运行时，逐个校验 SHA-256 和版本后原子切换；成员已启用的 Moli 保持不变，无需重装插件或重启服务。已连接的员工电脑会在下一次任务中获取新版运行时。")) return;
+  busy.value = "moli:upgrade";
+  try {
+    await adminMoliUpdateAction("upgrade", info.latest.version);
+    toast("Moli 已升级到 v" + moliUpdate.value.latest.version, "success");
+    refreshMarketplaceIfLoaded();
+  } catch (err) { toast(err.message || "Moli 升级失败", "error"); }
+  finally { busy.value = ""; }
+}
+
+async function rollbackMoli() {
+  const info = moliUpdate.value;
+  if (!info || busy.value || uploading.value || !info.canRollback || !info.previous) return;
+  if (!window.confirm("确定把 Moli 智能浏览器回退到 v" + info.previous + " 吗？\n\n回退只会切换当前运行时，不会删除已下载的新版本缓存；员工电脑会在之后的任务中使用回退后的版本。")) return;
+  busy.value = "moli:rollback";
+  try {
+    await adminMoliUpdateAction("rollback");
+    toast("Moli 已回退到 v" + moliUpdate.value.current, "success");
+    refreshMarketplaceIfLoaded();
+  } catch (err) { toast(err.message || "Moli 回退失败", "error"); }
   finally { busy.value = ""; }
 }
 
@@ -115,6 +161,47 @@ async function uploadPlugin() {
       <div class="plugin-admin-stat"><span>成员启用数</span><strong>{{ stats.userInstalls }}</strong></div>
       <div class="plugin-admin-policy"><ShieldCheck :size="16" /><span>客户端没有安装或上传插件的入口，只能启用这里已安装的插件。</span></div>
     </div>
+
+    <section v-if="moliUpdate" class="panel plugin-admin-block plugin-moli-updater" data-testid="moli-updater">
+      <div class="plugin-admin-block-head">
+        <h3><Sparkles :size="17" /> Moli 智能浏览器 · 服务端更新</h3>
+        <span>lexmount/moli 官方 GitHub 发布 · 校验 SHA-256 后原子切换</span>
+      </div>
+      <div class="moli-update-versions">
+        <div><span>当前版本</span><strong>v{{ moliUpdate.current }}</strong></div>
+        <div><span>官方最新</span><strong>{{ moliUpdate.latest ? "v" + moliUpdate.latest.version : "尚未检查" }}</strong></div>
+        <div><span>可回退</span><strong>{{ moliUpdate.previous ? "v" + moliUpdate.previous : "—" }}</strong></div>
+      </div>
+      <p v-if="moliBusy" class="moli-update-note busy">
+        <Loader2 :size="15" class="spin" />
+        {{ busy === "moli:check" ? "正在查询 Moli 官方发布信息…" : "服务器正在下载并逐个校验官方运行时包，请保持页面打开…" }}
+      </p>
+      <p v-else-if="moliUpdate.updateAvailable && moliUpdate.latest" class="moli-update-note new">发现新版本 v{{ moliUpdate.latest.version }}<template v-if="!moliUpdate.installed">（先在上方目录安装 Moli 智能浏览器，再回到这里升级服务器运行时）</template><template v-else>，可以一键升级；成员已启用的 Moli 保持不变。</template></p>
+      <p v-else-if="!moliUpdate.installed" class="moli-update-note">请先在上方内置插件目录安装「Moli 智能浏览器」；安装后即可在这里检查并升级服务端运行时。</p>
+      <p v-else-if="moliUpdate.latest" class="moli-update-note"><CheckCircle2 :size="15" /> 当前已是官方最新稳定版本。</p>
+      <p v-else class="moli-update-note">尚未检查官方更新。点击「检查更新」查询 lexmount/moli 的最新稳定发布。</p>
+      <p v-if="moliUpdate.lastError" class="moli-update-error"><Info :size="14" /> 上次操作未成功（{{ moliUpdate.lastError.code }}）：{{ moliUpdate.lastError.message }} · {{ fmtWhen(moliUpdate.lastError.at) }}</p>
+      <div class="moli-update-actions">
+        <button class="btn btn-ghost btn-sm" type="button" :disabled="!!busy || uploading" @click="checkMoliUpdate">
+          <Loader2 v-if="busy === 'moli:check'" :size="14" class="spin" /><RefreshCw v-else :size="14" /> 检查官方更新
+        </button>
+        <button v-if="moliUpdate.canUpdate && moliUpdate.latest" class="btn btn-primary btn-sm" type="button" :disabled="!!busy || uploading" @click="upgradeMoli">
+          <Loader2 v-if="busy === 'moli:upgrade'" :size="14" class="spin" /><Package v-else :size="14" /> 升级到 v{{ moliUpdate.latest.version }}
+        </button>
+        <button v-if="moliUpdate.canRollback" class="btn btn-ghost btn-sm" type="button" :disabled="!!busy || uploading" @click="rollbackMoli">
+          <Loader2 v-if="busy === 'moli:rollback'" :size="14" class="spin" /><RotateCcw v-else :size="14" /> 回退到 v{{ moliUpdate.previous }}
+        </button>
+      </div>
+      <div class="moli-update-meta">
+        <span>上次检查：{{ fmtWhen(moliUpdate.latest && moliUpdate.latest.checkedAt) }}</span>
+        <span v-if="moliUpdate.lastUpdate">最近切换：v{{ moliUpdate.lastUpdate.from }} → v{{ moliUpdate.lastUpdate.to }} · {{ fmtWhen(moliUpdate.lastUpdate.at) }}</span>
+      </div>
+      <p class="moli-update-policy"><ShieldCheck :size="14" /> 只从官方 GitHub 发布下载固定版本，并校验发布摘要、压缩包哈希与运行时完整性；校验失败不会切换版本，旧版本可用于回退。</p>
+      <details v-if="moliUpdate.latest && moliUpdate.latest.notes" class="plugin-format-help moli-update-notes">
+        <summary>官方更新说明（v{{ moliUpdate.latest.version }}）</summary>
+        <p>{{ moliUpdate.latest.notes }}</p>
+      </details>
+    </section>
 
     <div v-if="state.admin.plugins.loading && !loaded" class="panel-empty"><Loader2 :size="24" class="spin" /><p>正在加载服务端插件…</p></div>
 

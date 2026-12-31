@@ -11,6 +11,7 @@ import {
 } from '../../shared/moli-feature.mjs';
 
 const MAX_ARCHIVE_BYTES = 12 * 1024 * 1024;
+import { MoliUpdater } from './moli-updater.mjs';
 const MAX_PACKAGE_BYTES = 32 * 1024 * 1024;
 const MAX_PACKAGE_FILES = 1200;
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,47}$/;
@@ -161,7 +162,7 @@ function buildDshPatch(m, root, id) {
 }
 
 export class PluginService {
-  constructor({ db, dataDir, broadcast }) {
+  constructor({ db, dataDir, broadcast, moliUpdate = null }) {
     this.db = db; this.dataDir = dataDir; this.broadcast = broadcast;
     this.root = path.join(dataDir, 'plugins');
     this.installedDir = path.join(this.root, 'installed');
@@ -169,11 +170,21 @@ export class PluginService {
     this.runtimeDir = path.join(this.root, 'runtime');
     this.stagingDir = path.join(this.root, 'staging');
     for (const d of [this.root, this.installedDir, this.archiveDir, this.runtimeDir, this.stagingDir]) fs.mkdirSync(d, { recursive: true });
+    this._moliRuntime = null;
+    // Moli is the one built-in browser runtime that can be upgraded from its
+    // official release channel. The versioned state survives plugin toggles.
+    this.updater = new MoliUpdater({
+      ...(moliUpdate || {}), root: this.runtimeDir,
+      onSwitch: async (info) => { this._syncMoliVersion(); this._notify(); },
+    });
     this.db.exec([
       "CREATE TABLE IF NOT EXISTS plugins (id TEXT PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '效率', kind TEXT NOT NULL, source TEXT NOT NULL, source_key TEXT NOT NULL DEFAULT '', installed INTEGER NOT NULL DEFAULT 0, installed_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, prompt TEXT NOT NULL DEFAULT '', manifest_json TEXT NOT NULL DEFAULT '{}', archive_name TEXT NOT NULL DEFAULT '', sha256 TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '')",
       'CREATE TABLE IF NOT EXISTS plugin_user_installs (plugin_id TEXT NOT NULL, user_id INTEGER NOT NULL, installed_at INTEGER NOT NULL, PRIMARY KEY (plugin_id, user_id))',
       'CREATE INDEX IF NOT EXISTS idx_plugin_user_installs_user ON plugin_user_installs(user_id)',
     ].join('; '));
+    // Reconcile the installed plugin row if a previous process stopped after
+    // persisting an atomic version switch but before updating its display version.
+    this._syncMoliVersion();
   }
 
   _row(id) { return this.db.query('SELECT * FROM plugins WHERE id = ?').get(String(id || '')); }
@@ -207,14 +218,55 @@ export class PluginService {
   }
 
   catalog() {
-    return BUILTIN_PLUGINS.map((b) => { const row = this._row(b.id); return { ...b, installed: !!row?.installed, recordId: row?.id || null }; });
+    return BUILTIN_PLUGINS.map((b) => { const row = this._row(b.id); return { ...b, version: b.id === MOLI_PLUGIN_ID ? this.moliRuntimeVersion() : b.version, installed: !!row?.installed, recordId: row?.id || null }; });
   }
 
   adminList() {
     const rows = this.db.query('SELECT p.*, (SELECT COUNT(*) FROM plugin_user_installs pi WHERE pi.plugin_id = p.id) AS user_count FROM plugins p ORDER BY p.installed DESC, p.name').all();
     const plugins = rows.map((r) => this._dto(r, { canReinstall: !r.installed }).valueOf());
-    return { version: 1, plugins, catalog: this.catalog(), stats: { total: plugins.length, installed: plugins.filter((p) => p.installed).length, userInstalls: plugins.reduce((n, p) => n + p.userCount, 0) } };
+    return { version: 1, plugins, catalog: this.catalog(), moliUpdate: this.moliUpdateStatus(), stats: { total: plugins.length, installed: plugins.filter((p) => p.installed).length, userInstalls: plugins.reduce((n, p) => n + p.userCount, 0) } };
   }
+
+  moliRuntimeVersion() { return this.updater.version; }
+  moliUpdateStatus() {
+    const status = this.updater.status();
+    const installed = !!this._row(MOLI_PLUGIN_ID)?.installed;
+    return { ...status, installed, canUpdate: installed && status.updateAvailable, canRollback: installed && status.canRollback };
+  }
+  _ensureMoliInstalled() {
+    if (!this._row(MOLI_PLUGIN_ID)?.installed) throw fail(409, '请先在服务器安装 Moli 智能浏览器插件', 'MOLI_NOT_INSTALLED');
+  }
+  async checkMoliUpdates() {
+    await this.updater.checkForUpdates();
+    return this.moliUpdateStatus();
+  }
+  async upgradeMoli(input = {}) {
+    this._ensureMoliInstalled();
+    try { await this.updater.upgrade({ expectedVersion: String(input.expectedVersion || '') }); }
+    finally { this._notify(); }
+    return this.moliUpdateStatus();
+  }
+  async rollbackMoli() {
+    this._ensureMoliInstalled();
+    try { await this.updater.rollback(); }
+    finally { this._notify(); }
+    return this.moliUpdateStatus();
+  }
+  _syncMoliVersion() {
+    this._moliRuntime = null;
+    const row = this._row(MOLI_PLUGIN_ID);
+    if (!row || !row.installed) return;
+    const version = this.updater.version;
+    this.db.query('UPDATE plugins SET version = ?, updated_at = ? WHERE id = ?').run(version, now(), MOLI_PLUGIN_ID);
+    try {
+      const pkgFile = path.join(this._installDir(MOLI_PLUGIN_ID), 'package.json');
+      const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
+      pkg.version = version;
+      fs.writeFileSync(pkgFile, JSON.stringify(pkg, null, 2), 'utf8');
+    } catch {}
+  }
+  moliRuntimeMeta(version, target) { return this.updater.runtimeInfo(version, target); }
+  runtimePackage(version, target) { return this.updater.runtimePackage(version, target); }
 
   marketplace(userId) {
     const rows = this.db.query('SELECT p.*, CASE WHEN pi.user_id IS NULL THEN 0 ELSE 1 END AS installed_for_me FROM plugins p LEFT JOIN plugin_user_installs pi ON pi.plugin_id = p.id AND pi.user_id = ? WHERE p.installed = 1 ORDER BY p.name, p.id').all(userId);
@@ -232,8 +284,9 @@ export class PluginService {
 
   _installBuiltin(def, adminId) {
     const id = def.id; const staging = path.join(this.stagingDir, id + '-' + Date.now());
+    const version = id === MOLI_PLUGIN_ID ? this.moliRuntimeVersion() : def.version;
     const files = [
-      { name: 'package.json', data: Buffer.from(JSON.stringify({ name: 'lanlink-plugin-' + id, version: def.version, type: 'module', main: 'index.mjs', exports: './index.mjs' }, null, 2)) },
+      { name: 'package.json', data: Buffer.from(JSON.stringify({ name: 'lanlink-plugin-' + id, version, type: 'module', main: 'index.mjs', exports: './index.mjs' }, null, 2)) },
     ];
     if (def.kind === 'dsh') files.push({ name: 'index.mjs', data: Buffer.from(def.id === MOLI_PLUGIN_ID ? MOLI_PLUGIN_SOURCE : CLOCK_SOURCE, 'utf8') });
     try {
@@ -247,8 +300,8 @@ export class PluginService {
     const prompt = id === 'll-meeting-minutes' ? MEETING_PROMPT : id === 'll-doc-polish' ? POLISH_PROMPT : id === MOLI_PLUGIN_ID ? MOLI_SKILL_PROMPT : '';
     const manifest = JSON.stringify({ id, kind: def.kind, entry: 'index.mjs' });
     const existing = this._row(id);
-    if (existing) this.db.query('UPDATE plugins SET name=?, version=?, description=?, category=?, kind=?, source=?, source_key=?, installed=1, installed_at=?, updated_at=?, prompt=?, manifest_json=?, archive_name=\'\', sha256=\'\', error=\'\' WHERE id=?').run(def.name, def.version, def.description, def.category, def.kind, 'builtin', id, ts, ts, prompt, manifest, id);
-    else this.db.query('INSERT INTO plugins (id, slug, name, version, description, category, kind, source, source_key, installed, installed_at, created_at, updated_at, prompt, manifest_json) VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)').run(id, id, def.name, def.version, def.description, def.category, def.kind, 'builtin', id, ts, ts, ts, prompt, manifest);
+    if (existing) this.db.query('UPDATE plugins SET name=?, version=?, description=?, category=?, kind=?, source=?, source_key=?, installed=1, installed_at=?, updated_at=?, prompt=?, manifest_json=?, archive_name=\'\', sha256=\'\', error=\'\' WHERE id=?').run(def.name, version, def.description, def.category, def.kind, 'builtin', id, ts, ts, prompt, manifest, id);
+    else this.db.query('INSERT INTO plugins (id, slug, name, version, description, category, kind, source, source_key, installed, installed_at, created_at, updated_at, prompt, manifest_json) VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)').run(id, id, def.name, version, def.description, def.category, def.kind, 'builtin', id, ts, ts, ts, prompt, manifest);
     return this._row(id);
   }
 
@@ -388,31 +441,38 @@ export class PluginService {
   }
 
   /**
-   * Materialize LANLink's embedded Moli runtime for the built-in server host.
-   * Remote employee hosts receive the same signed gzip with their client bundle
-   * and materialize it locally through shared/moli-feature.mjs.
+   * Materialize Moli for the built-in server host. The baseline version is
+   * bundled; administrator-upgraded versions come from the verified versioned
+   * package cache. Remote hosts get the pinned runtime through an authenticated
+   * download and never silently fall back to their bundled older binary.
    */
   async ensureMoliRuntime() {
     const target = moliTargetFor();
     if (!target || !MOLI_TARGETS[target]) throw fail(400, '此服务端平台不支持 Moli 浏览器运行时（支持 Windows、Linux、macOS 的 x64/arm64）', 'PLUGIN_MOLI_UNSUPPORTED');
-    if (this._moliRuntime && this._moliRuntime.target === target && fs.existsSync(this._moliRuntime.binaryPath) && fs.existsSync(this._moliRuntime.patchPath)) return this._moliRuntime;
-    let gz = null; let source = '';
-    try {
-      const mod = await import('./embedded-moli.mjs');
-      if (mod && mod.moliGzipBase64) {
-        if (mod.moliTarget && mod.moliTarget !== target) throw fail(500, '内置 Moli 运行时目标平台（' + mod.moliTarget + '）与当前服务器（' + target + '）不匹配，请使用对应平台的 LANLink 服务端。', 'PLUGIN_MOLI_TARGET');
-        gz = Buffer.from(mod.moliGzipBase64, 'base64'); source = 'embedded';
+    const version = this.moliRuntimeVersion();
+    if (this._moliRuntime && this._moliRuntime.target === target && this._moliRuntime.version === version && fs.existsSync(this._moliRuntime.binaryPath) && fs.existsSync(this._moliRuntime.patchPath)) return this._moliRuntime;
+    let gz = null; let source = ''; let pin = null;
+    if (version === MOLI_VERSION) {
+      try {
+        const mod = await import('./embedded-moli.mjs');
+        if (mod && mod.moliGzipBase64) {
+          if (mod.moliTarget && mod.moliTarget !== target) throw fail(500, '内置 Moli 运行时目标平台（' + mod.moliTarget + '）与当前服务器（' + target + '）不匹配，请使用对应平台的 LANLink 服务端。', 'PLUGIN_MOLI_TARGET');
+          gz = Buffer.from(mod.moliGzipBase64, 'base64'); source = 'embedded';
+        }
+      } catch (err) {
+        if (err instanceof HttpError) throw err;
       }
-    } catch (err) {
-      if (err instanceof HttpError) throw err;
+      if (!gz) {
+        const asset = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'assets', 'moli', moliGzipAsset(target));
+        try { gz = fs.readFileSync(asset); source = 'file'; } catch {}
+      }
+      if (!gz) throw fail(500, '此 LANLink 服务端没有内置当前平台的 Moli 浏览器运行时。请安装对应平台的完整服务端，或运行 scripts/fetch-moli.mjs 并在开发环境构建。', 'PLUGIN_MOLI_MISSING');
+    } else {
+      const pkg = this.runtimePackage(version, target);
+      gz = pkg.gzipped; pin = pkg.info; source = 'downloaded';
     }
-    if (!gz) {
-      const asset = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'assets', 'moli', moliGzipAsset(target));
-      try { gz = fs.readFileSync(asset); source = 'file'; } catch {}
-    }
-    if (!gz) throw fail(500, '此 LANLink 服务端没有内置当前平台的 Moli 浏览器运行时。请安装对应平台的完整服务端，或运行 scripts/fetch-moli.mjs 并在开发环境构建。', 'PLUGIN_MOLI_MISSING');
     try {
-      const ready = materializeMoliFeature({ root: this.runtimeDir, gzipped: gz, target });
+      const ready = materializeMoliFeature({ root: this.runtimeDir, gzipped: gz, target, version, info: pin });
       this._moliRuntime = { ...ready, source };
       return this._moliRuntime;
     } catch (err) {

@@ -17,6 +17,16 @@ export const MOLI_TARGETS = {
   'darwin-arm64': { binary: 'moli', binarySha256: 'b3a56df868f4afe20fd6d37a0317c63ee976ad2da6fadeea08a91cf9b016e27a', gzipSha256: '8a6fe7c944b6a3927686f4ab08cf28ef52c01f8d7bc6b7e2f7439b7a20851334' },
 };
 
+// Exact official v1.1.38 release archives used by the reproducible fetch/build script
+// and as the pinned baseline metadata for the signed-release updater.
+export const MOLI_ARCHIVES = {
+  'win32-x64': { rust: 'x86_64-pc-windows-msvc', archive: 'moli-x86_64-pc-windows-msvc.zip', size: 48036806, sha256: 'ada7574279d340dce15618ce3f790e1ec9c08fbff72ed6c90afcf6dcb178722f' },
+  'linux-x64': { rust: 'x86_64-unknown-linux-gnu', archive: 'moli-x86_64-unknown-linux-gnu.tar.gz', size: 48917202, sha256: '07c42bbd7c505fdd044de979e8911d341c1732ecd32468a849d671b205780f02' },
+  'linux-arm64': { rust: 'aarch64-unknown-linux-gnu', archive: 'moli-aarch64-unknown-linux-gnu.tar.gz', size: 47756376, sha256: '8505016e8e73765f03b2e0acedc791b3f1e696958ad187341712e93ed769d24e' },
+  'darwin-x64': { rust: 'x86_64-apple-darwin', archive: 'moli-x86_64-apple-darwin.tar.gz', size: 49372864, sha256: 'ade14b184328c7107b43faad744c36287dc7706654e8a5c8da847a59264be93c' },
+  'darwin-arm64': { rust: 'aarch64-apple-darwin', archive: 'moli-aarch64-apple-darwin.tar.gz', size: 44788939, sha256: '6d7d1a95efbfb63220c10bbb376fe41dea48ff77d75d416b5efe8d79dc7e0289' },
+};
+
 export function moliTargetFor(platform = process.platform, arch = process.arch) {
   const id = platform + '-' + arch;
   return MOLI_TARGETS[id] ? id : '';
@@ -234,20 +244,25 @@ function patchRows(pluginDir) {
  * embedded server runtime and by Electron's employee host. Returns absolute
  * DSH plugin patch/module paths plus the verified Moli executable path.
  */
-export function materializeMoliFeature({ root, gzipped, target = moliTargetFor() }) {
-  const info = MOLI_TARGETS[target];
-  if (!info) throw new Error('Moli 浏览器暂不支持此平台：' + String(target || (process.platform + '-' + process.arch)) + '（支持 Windows/Linux/macOS x64 或 arm64 完整客户端与服务端）');
+export function materializeMoliFeature({ root, gzipped, target = moliTargetFor(), version = MOLI_VERSION, info = null }) {
+  const base = MOLI_TARGETS[target];
+  if (!base) throw new Error('Moli 浏览器暂不支持此平台：' + String(target || (process.platform + '-' + process.arch)) + '（支持 Windows/Linux/macOS x64 或 arm64 完整客户端与服务端）');
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(String(version))) throw new Error('Moli 浏览器版本号无效');
+  // The bundled runtime omits info so its public hash pins remain authoritative.
+  // A server update passes hashes derived from the verified official release.
+  const pin = info || base;
+  if (pin.binary !== base.binary || !/^[0-9a-f]{64}$/.test(pin.binarySha256 || '') || !/^[0-9a-f]{64}$/.test(pin.gzipSha256 || '')) throw new Error('Moli 浏览器运行时校验信息无效');
   if (!gzipped || !gzipped.length) throw new Error('此安装包没有内置 Moli 浏览器运行时，请升级到带 Moli 插件的版本');
-  if (moliSha256(gzipped) !== info.gzipSha256) throw new Error('Moli 浏览器压缩包校验失败，已拒绝执行');
+  if (moliSha256(gzipped) !== pin.gzipSha256) throw new Error('Moli 浏览器压缩包校验失败，已拒绝执行');
   const binary = zlib.gunzipSync(gzipped);
-  if (moliSha256(binary) !== info.binarySha256) throw new Error('Moli 浏览器程序校验失败，已拒绝执行');
-  const dir = path.join(root, MOLI_VERSION, target);
+  if (moliSha256(binary) !== pin.binarySha256) throw new Error('Moli 浏览器程序校验失败，已拒绝执行');
+  const dir = path.join(root, String(version), target);
   const pluginDir = path.join(dir, 'plugin');
-  const binaryPath = path.join(dir, info.binary);
+  const binaryPath = path.join(dir, pin.binary);
   const patchPath = path.join(dir, 'lanlink-moli.patch.json');
   fs.mkdirSync(pluginDir, { recursive: true });
   let have = false;
-  try { have = fs.statSync(binaryPath).size === binary.length && moliSha256(fs.readFileSync(binaryPath)) === info.binarySha256; } catch { have = false; }
+  try { have = fs.statSync(binaryPath).size === binary.length && moliSha256(fs.readFileSync(binaryPath)) === pin.binarySha256; } catch { have = false; }
   if (!have) {
     const tmp = binaryPath + '.tmp-' + process.pid + '-' + Date.now();
     fs.writeFileSync(tmp, binary);
@@ -256,7 +271,7 @@ export function materializeMoliFeature({ root, gzipped, target = moliTargetFor()
     try { fs.chmodSync(binaryPath, 0o755); } catch {}
   }
   fs.writeFileSync(path.join(pluginDir, 'index.mjs'), MOLI_PLUGIN_SOURCE, 'utf8');
-  fs.writeFileSync(path.join(pluginDir, 'package.json'), JSON.stringify({ name: 'lanlink-plugin-' + MOLI_PLUGIN_ID, version: MOLI_VERSION, type: 'module', main: 'index.mjs', exports: './index.mjs' }, null, 2), 'utf8');
+  fs.writeFileSync(path.join(pluginDir, 'package.json'), JSON.stringify({ name: 'lanlink-plugin-' + MOLI_PLUGIN_ID, version: String(version), type: 'module', main: 'index.mjs', exports: './index.mjs' }, null, 2), 'utf8');
   fs.writeFileSync(patchPath, JSON.stringify(patchRows(pluginDir), null, 2), 'utf8');
-  return { target, version: MOLI_VERSION, patchPath, pluginDir, binaryPath, dir };
+  return { target, version: String(version), patchPath, pluginDir, binaryPath, dir };
 }

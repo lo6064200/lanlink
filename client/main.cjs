@@ -92,6 +92,9 @@ async function ensureAiHostManager() {
     dataDir: path.join(app.getPath('userData'), 'ai-host'),
     onChange: (list) => broadcastAiHosts(list),
     moliGzipPath: fs.existsSync(packagedMoliRuntime) ? packagedMoliRuntime : devMoliRuntime,
+    clientVersion: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
   });
   aiHostManager.startAll();
   return aiHostManager;

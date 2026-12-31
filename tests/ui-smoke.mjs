@@ -12,12 +12,18 @@ import path from "node:path";
 import os from "node:os";
 import { EventEmitter } from "node:events";
 import { createLanLinkServer } from "../server/src/app.mjs";
+import { MOLI_ARCHIVES } from "../shared/moli-feature.mjs";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "lanlink-ui-smoke-"));
+const uiMoliRelease = {
+  tag_name: "v1.1.39", draft: false, prerelease: false, published_at: "2026-12-31T00:00:00Z", body: "UI update-check fixture",
+  assets: Object.entries(MOLI_ARCHIVES).map(([, a]) => ({ name: a.archive, size: a.size, digest: "sha256:" + a.sha256 })),
+};
 const server = await createLanLinkServer({
   dataDir, port: 0, hostname: "127.0.0.1", quiet: true,
   adminPassword: "Admin#123", webDir: path.join(ROOT, "web", "dist"),
+  moliUpdate: { fetchImpl: async () => new Response(JSON.stringify(uiMoliRelease), { status: 200, headers: { "content-type": "application/json" } }) },
 });
 const BASE = "http://127.0.0.1:" + server.port;
 const win = new Window({ url: BASE + "/", width: 1440, height: 900 });
@@ -504,6 +510,11 @@ try {
     assert(doc.querySelector(".plugin-admin").textContent.includes("还没有插件记录"), "admin records start empty");
     const moliCard = [...doc.querySelectorAll(".plugin-catalog-card")].find((c) => c.textContent.includes("Moli 智能浏览器"));
     assert(!!moliCard && moliCard.textContent.includes("员工 Agent") && moliCard.textContent.includes("Moli 无头浏览器"), "admin catalog explains the Moli browser built for employee agents");
+    const moliUpdater = doc.querySelector('[data-testid="moli-updater"]');
+    assert(!!moliUpdater && moliUpdater.textContent.includes("v1.1.38") && moliUpdater.textContent.includes("尚未检查"), "admin sees the installed Moli runtime version and update-check panel");
+    click(buttonByText("检查官方更新", moliUpdater));
+    await waitFor(() => state.admin.plugins.moliUpdate?.latest?.version === "1.1.39" && !state.admin.plugins.loading && moliUpdater.textContent.includes("发现新版本 v1.1.39"), 6000, "Moli official update check result in admin UI");
+    assert(moliUpdater.textContent.includes("lexmount/moli") && state.admin.plugins.moliUpdate.installed === false, "checked official release is shown before Moli is installed, with installation still required");
     const card = [...doc.querySelectorAll(".plugin-catalog-card")].find((c) => c.textContent.includes("团队时钟"));
     assert(!!card, "team clock built-in catalog card is rendered");
     click(buttonByText("安装到服务器", card));

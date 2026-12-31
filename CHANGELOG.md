@@ -1,5 +1,20 @@
 # 更新日志
 
+## v1.11.0 — 2026-12-31
+
+### 新增：Moli 智能浏览器的服务端官方更新与员工主机运行时分发
+
+- **官方检查与受控升级**：新增 `server/src/moli-updater.mjs`。管理员通过「管理后台 → 服务端插件 → Moli 智能浏览器 · 服务端更新」检查 `lexmount/moli` 官方 GitHub 最新稳定 Release，核对固定的五目标归档名、大小和 SHA-256 后下载；只有全部归档、解压后的二进制和 gzip 都校验通过才原子切换当前版本。失败不改动现有运行时。只允许官方仓库，不能填任意下载地址，也没有后台自动更新。
+- **回退与 API**：`GET /api/admin/plugins/moli/update` 查看已安装/最新版本及更新状态；`POST /api/admin/plugins/moli/check|upgrade|rollback` 由管理员检查、升级（带 `expectedVersion`）或回退。回退只切回上一版本并重新校验，损坏时保持当前版本。仅内置 `ll-moli` 支持这条更新通道，不是通用上传插件更新器。
+- **员工电脑按固定清单取运行时**：升级后服务端任务带 `moliRuntimeVersion` 与固定摘要；已声明 `moli-runtime-download` 能力的主机用主机 token 通过已认证接口下载对应平台/架构的 gzip，核对大小与 SHA-256 后缓存、物化并注入本次 DSH 运行的本地路径。默认仍使用随完整客户端分发的内置版本；旧主机不能下载新版时任务明确失败，不回退到旧版。服务端插件市场的成员启用状态保持不变。
+- **后台界面**：服务端插件页显示当前版本、官方仓库、检查结果、升级与回退按钮及最近状态；尚未安装 Moli 时也可先检查到最新官方版本，然后按提示安装再升级。
+- **文档**：`docs/MOLI.md` 增补 v1.11.0 服务端更新、固定目标清单、API、主机下载协议、校验与排错；`docs/AGENTS.md`、`docs/AI.md`、`docs/API.md`、`docs/ARCHITECTURE.md`、`docs/FEATURES.md`、README、SECURITY 同步更新。
+
+### 验证与边界
+
+- 后端 `LANLINK_MOLI_LIVE=1 bun test tests`：82 个测试、1,344 条断言通过（15 个文件，约 27 秒）；新增 `tests/moli-update.test.mjs` 7 个用例，覆盖 Release 解析与固定摘要、管理员 API/权限、mock GitHub 升级、失败保护、主机运行时下载与回退。`bun run test:ui` 26 步通过、0 个控制台错误；`bun run test:client` 与 `bun run runtime:verify` 通过。
+- 发布流程与各平台产物版本升至 1.11.0（Android 201、HarmonyOS 2000001、macOS/iOS 1.11.0）。尚未对真实 GitHub Release 在线升级、真实旧客户端升级或真实 Linux/macOS/手机主机做端到端验证；Moli 仍只在 Windows 实机运行验证，详见 [docs/VERIFICATION.md](docs/VERIFICATION.md) 与 [docs/MOLI.md](docs/MOLI.md)。
+
 ## v1.10.0 — 2026-12-31
 
 ### 新增：Moli 智能浏览器，让员工 Agent 自己查资料与学习
