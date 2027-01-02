@@ -1,6 +1,18 @@
 /* ==========================================================================
    LANLink Plugins — server-managed plugin marketplace and admin console
    ========================================================================== */
+/* Server-managed integrations: independent from the installable marketplace. */
+.hosted-admin-plugins p { line-height: 1.6; }
+.hosted-setting .plugin-admin-record-main { min-width: 0; width: 100%; }
+.hosted-setting .plugin-admin-record-main > p { max-width: 900px; margin: .5rem 0; overflow-wrap: anywhere; }
+.hosted-switch, .hosted-check { display: inline-flex; align-items: center; gap: .5rem; }
+.hosted-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(190px,1fr)); gap: .65rem; width: 100%; margin: .7rem 0; }
+.hosted-fields label { display: grid; gap: .35rem; font-size: .82rem; }
+.hosted-fields label.hosted-check { display: flex; grid-column: 1 / -1; }
+.hosted-fields input { min-width: 0; width: 100%; box-sizing: border-box; }
+.hosted-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .75rem; }
+.hosted-config-error { color: #ba3b37; }
+
 
 .plugin-market { background: radial-gradient(900px 460px at 82% -10%, rgba(42, 179, 151, .10), transparent 65%), var(--bg); }
 .plugin-market .page-head { flex-wrap: wrap; }

@@ -41,7 +41,7 @@ export const state = reactive({
   ai: { loaded: false, loading: false, status: null, error: "", desktopHosts: [], runs: {}, workTick: 0 },
   plugins: { loaded: false, loading: false, items: [], enabledCount: 0 },
   org: { loaded: false, loading: false, agents: [], positions: [] },
-  admin: { loaded: false, sub: "overview", settings: null, groups: [], loading: false, positions: [], ai: { loaded: false, loading: false, settings: null, agents: [], hosts: [], companyKey: null }, plugins: { loaded: false, loading: false, items: [], catalog: [], stats: { total: 0, installed: 0, userInstalls: 0 }, moliUpdate: null }, dshUpgrade: { loaded: false, loading: false, status: null } },
+  admin: { loaded: false, sub: "overview", settings: null, groups: [], loading: false, positions: [], ai: { loaded: false, loading: false, settings: null, agents: [], hosts: [], companyKey: null, providers: [], upstreamLogs: [], companyModel: null }, plugins: { loaded: false, loading: false, items: [], catalog: [], stats: { total: 0, installed: 0, userInstalls: 0 }, moliUpdate: null }, dshUpgrade: { loaded: false, loading: false, status: null } },
   ui: { profileOpen: false, profileTab: "profile", newChatOpen: false, newChatMode: "direct", userCard: null, groupInfoOpen: false, mobileChat: false, lightbox: null, filePreview: null, highlightId: null, replyTo: null },
   toasts: [],
   isNearBottom: true,
@@ -508,7 +508,7 @@ export function clearSessionState() {
   state.me = null; state.conversations = []; state.activeId = null; state.activeDetail = null; state.messages = []; state.members = [];
   state.hasMoreBefore = false; state.hasMoreAfter = false; state.loadingConversation = false; state.loadingOlder = false;
   state.users = []; state.departments = []; state.friends = { friends: [], incoming: [], outgoing: [] };
-  state.tab = "chats"; state.online = {}; state.plugins = { loaded: false, loading: false, items: [], enabledCount: 0 }; state.admin = { loaded: false, sub: "overview", settings: null, groups: [], loading: false, positions: [], ai: { loaded: false, loading: false, settings: null, agents: [], hosts: [], companyKey: null }, plugins: { loaded: false, loading: false, items: [], catalog: [], stats: { total: 0, installed: 0, userInstalls: 0 } }, dshUpgrade: { loaded: false, loading: false, status: null } };
+  state.tab = "chats"; state.online = {}; state.plugins = { loaded: false, loading: false, items: [], enabledCount: 0 }; state.admin = { loaded: false, sub: "overview", settings: null, groups: [], loading: false, positions: [], ai: { loaded: false, loading: false, settings: null, agents: [], hosts: [], companyKey: null, providers: [], upstreamLogs: [], companyModel: null }, plugins: { loaded: false, loading: false, items: [], catalog: [], stats: { total: 0, installed: 0, userInstalls: 0 } }, dshUpgrade: { loaded: false, loading: false, status: null } };
   state.org = { loaded: false, loading: false, agents: [], positions: [] };
   state.ai = { loaded: false, loading: false, status: null, error: "", desktopHosts: [], runs: {}, workTick: 0 };
   state.ui.profileOpen = false; state.ui.newChatOpen = false; state.ui.userCard = null; state.ui.groupInfoOpen = false; state.ui.mobileChat = false;
@@ -1283,6 +1283,7 @@ export async function loadAdminAi() {
   try {
     const [res, hostsRes] = await Promise.all([api("/api/admin/ai"), api("/api/admin/ai/hosts")]);
     state.admin.ai.settings = res.settings; state.admin.ai.agents = res.agents || []; state.admin.ai.hosts = hostsRes.hosts || []; state.admin.ai.companyKey = res.companyKey || { set: false, hint: "", updatedAt: null };
+    state.admin.ai.providers = res.providers || []; state.admin.ai.upstreamLogs = res.upstreamLogs || []; state.admin.ai.companyModel = res.companyModel || null;
     state.admin.ai.loaded = true; return res;
   } catch (err) { toast(err.message || "加载 AI 管理设置失败", "error"); return null; }
   finally { state.admin.ai.loading = false; }
@@ -1331,6 +1332,57 @@ export async function removeEmployeeBinding(hostId) {
     await Promise.all([loadAdminAi(), loadDirectory(), loadAiStatus()]);
     return true;
   } catch (err) { toast(err.message || "解除员工 Agent 绑定失败", "error"); throw err; }
+}
+
+// ---------- AI company providers, unified model routes and failover ----------
+const adminAiProviderBase = "/api/admin/ai/providers";
+async function refreshAfterAiProviderChange() { await loadAdminAi(); loadAiStatus().catch(() => {}); }
+export async function discoverAdminAiProviderModels(payload) {
+  try { return await api(adminAiProviderBase + "/discover", { method: "POST", json: payload }); }
+  catch (err) { toast(err.message || "获取可用模型失败", "error"); throw err; }
+}
+export async function createAdminAiProvider(payload) {
+  try {
+    const res = await api(adminAiProviderBase, { method: "POST", json: payload });
+    toast("供应商已验证并保存", "success"); await refreshAfterAiProviderChange(); return res.provider;
+  } catch (err) { toast(err.message || "创建供应商失败", "error"); throw err; }
+}
+export async function updateAdminAiProvider(id, payload) {
+  try {
+    const res = await api(adminAiProviderBase + "/" + id, { method: "PUT", json: payload });
+    toast("供应商设置已保存", "success"); await refreshAfterAiProviderChange(); return res.provider;
+  } catch (err) { toast(err.message || "保存供应商失败", "error"); throw err; }
+}
+export async function deleteAdminAiProvider(id) {
+  try {
+    await api(adminAiProviderBase + "/" + id, { method: "DELETE" });
+    toast("供应商及其模型已删除", "success"); await refreshAfterAiProviderChange();
+  } catch (err) { toast(err.message || "删除供应商失败", "error"); throw err; }
+}
+export async function addAdminAiProviderModels(id, payload) {
+  try {
+    const res = await api(adminAiProviderBase + "/" + id + "/models", { method: "POST", json: payload });
+    toast("模型已添加", "success"); await refreshAfterAiProviderChange(); return res.provider;
+  } catch (err) { toast(err.message || "添加模型失败", "error"); throw err; }
+}
+export async function updateAdminAiModel(id, payload) {
+  try {
+    const res = await api("/api/admin/ai/models/" + id, { method: "PUT", json: payload });
+    await refreshAfterAiProviderChange(); return res.model;
+  } catch (err) { toast(err.message || "更新模型失败", "error"); throw err; }
+}
+export async function deleteAdminAiModel(id) {
+  try {
+    await api("/api/admin/ai/models/" + id, { method: "DELETE" });
+    toast("模型已删除", "success"); await refreshAfterAiProviderChange();
+  } catch (err) { toast(err.message || "删除模型失败", "error"); throw err; }
+}
+export async function reorderAdminAiModels(ids) {
+  try {
+    const res = await api("/api/admin/ai/models/reorder", { method: "POST", json: { ids } });
+    state.admin.ai.providers = res.providers || state.admin.ai.providers;
+    toast("模型调用顺序已更新", "success"); await refreshAfterAiProviderChange(); return res.providers;
+  } catch (err) { toast(err.message || "调整模型顺序失败", "error"); throw err; }
 }
 
 // ---------- v1.8 org positions, agent supervision and DSH upgrades ----------

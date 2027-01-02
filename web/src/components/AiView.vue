@@ -10,6 +10,7 @@ import UserAvatar from "./UserAvatar.vue";
 import { fmtListTime } from "../utils/format.js";
 
 const status = computed(() => state.ai.status);
+const unifiedModel = computed(() => (status.value?.companyModel?.active ? status.value.companyModel : null));
 const agents = computed(() => status.value?.agents || []);
 const desktopHosts = computed(() => state.ai.desktopHosts || []);
 const bridge = typeof window !== "undefined" ? window.lanlinkDesktop : null;
@@ -192,9 +193,14 @@ function goAdmin() {
     <template v-else>
       <div v-if="!status.enabled" class="ai-banner ai-banner-warn">
         <CircleAlert :size="18" />
-        <div><strong>AI 助手目前未启用</strong><p>管理员还没有开启 AI 功能。你仍可提前保存自己的 API Key，开启后即可直接使用。</p></div>
+        <div><strong>AI 助手目前未启用</strong><p>{{ unifiedModel ? "管理员还没有开启 AI 功能，暂时无法使用公司统一模型。" : "管理员还没有开启 AI 功能。你仍可提前保存自己的 API Key，开启后即可直接使用。" }}</p></div>
       </div>
-      <div v-else-if="!status.hasCompanyKey && !status.personalKey?.set" class="ai-banner ai-banner-warn">
+      <div v-else-if="unifiedModel && !unifiedModel.ready" class="ai-banner ai-banner-warn">
+        <CircleAlert :size="18" />
+        <div v-if="unifiedModel.blocked"><strong>当前账号无法使用公司统一模型</strong><p>管理员已限制你的账号访问公司 API 模型。如需使用，请联系管理员解除限制。</p></div>
+        <div v-else><strong>公司统一模型暂不可用</strong><p>管理员正在配置或调整公司统一模型，请稍后刷新页面重试。</p></div>
+      </div>
+      <div v-else-if="!unifiedModel && !status.hasCompanyKey && !status.personalKey?.set" class="ai-banner ai-banner-warn">
         <CircleAlert :size="18" />
         <div><strong>还缺少可用的 API Key</strong><p>公司暂未配置共享密钥，你也尚未保存个人密钥。请在下方「我的 API Key」中配置，或联系管理员。</p></div>
       </div>
@@ -231,7 +237,35 @@ function goAdmin() {
       </section>
 
       <div class="ai-layout">
-        <section class="panel ai-keys-panel">
+        <section v-if="unifiedModel" class="panel ai-keys-panel ai-unified-client">
+          <div class="ai-section-head">
+            <div>
+              <h2><ShieldCheck :size="19" /> 公司统一模型</h2>
+              <p>由管理员统一配置、验证和调度，所有成员使用同一个公司模型服务，无需填写 API Key，也无法选择具体的上游模型。</p>
+            </div>
+          </div>
+          <div class="ai-key-status-list">
+            <div class="ai-key-status-row">
+              <span class="ai-key-status-icon" :class="{ ready: unifiedModel.ready }"><ShieldCheck :size="18" /></span>
+              <div class="ai-key-status-text">
+                <strong>服务状态</strong>
+                <p v-if="unifiedModel.ready">公司统一模型可用，可直接选择下方助手开始对话。</p>
+                <p v-else-if="unifiedModel.blocked">你的账号已被管理员限制访问公司 API 模型。</p>
+                <p v-else>管理员正在配置公司模型，请稍后刷新。</p>
+              </div>
+              <span class="ai-state-chip" :class="unifiedModel.ready ? 'online' : 'muted'">{{ unifiedModel.ready ? "可用" : (unifiedModel.blocked ? "已屏蔽" : "准备中") }}</span>
+            </div>
+            <div class="ai-key-status-row">
+              <span class="ai-key-status-icon ready"><RefreshCw :size="18" /></span>
+              <div class="ai-key-status-text">
+                <strong>自动容错</strong>
+                <p>某个模型暂时不可用时会自动切换到下一个并继续回答，无需手动切换。</p>
+              </div>
+            </div>
+          </div>
+          <p class="field-hint ai-unified-note"><Info :size="13" /> 对话记录仍会保存在服务器上，换一台设备登录后可以继续之前的会话。</p>
+        </section>
+        <section v-else class="panel ai-keys-panel">
           <div class="ai-section-head">
             <div>
               <h2><KeyRound :size="19" /> 我的 API Key</h2>

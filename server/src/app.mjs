@@ -16,7 +16,7 @@ import { OrgService } from "./org-service.mjs";
 import { DshUpgradeService } from "./dsh-upgrade.mjs";
 import { UpdateService } from "./updater.mjs";
 
-export const VERSION = "1.11.0";
+export const VERSION = "1.12.0";
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -273,6 +273,7 @@ export async function createLanLinkServer(options = {}) {
     plugins: pluginService, org: orgService,
     sendToUser, broadcast, sendToConversation,
     insertMessage: insertAssistantMessage, insertSystemMessage,
+    fetchImpl: options.aiFetchImpl || globalThis.fetch, upstreamTimeoutMs: options.aiUpstreamTimeoutMs,
   });
   const remoteService = new RemoteService({ db });
   const frpService = new FrpService({ db, dataDir });
@@ -684,8 +685,18 @@ export async function createLanLinkServer(options = {}) {
   add("GET", "/api/admin/ai", () => json({
     settings: aiService.getSettings(), agents: aiService.listAgents(true),
     companyKey: aiService.companyKeyStatus(),
+    providers: aiService.listProviders(), upstreamLogs: aiService.listUpstreamLogs(100),
+    companyModel: aiService.companyModelSummary(),
   }), { admin: true });
   add("PUT", "/api/admin/ai/settings", ({ body }) => json({ settings: aiService.setSettings(body) }), { admin: true });
+  add("POST", "/api/admin/ai/providers/discover", async ({ body }) => json(await aiService.discoverProviderModels(body || {})), { admin: true });
+  add("POST", "/api/admin/ai/providers", async ({ body }) => json({ provider: await aiService.createProvider(body || {}) }), { admin: true });
+  add("PUT", "/api/admin/ai/providers/:id", async ({ params, body }) => json({ provider: await aiService.updateProvider(params.id, body || {}) }), { admin: true });
+  add("DELETE", "/api/admin/ai/providers/:id", ({ params }) => json(aiService.deleteProvider(params.id)), { admin: true });
+  add("POST", "/api/admin/ai/providers/:id/models", async ({ params, body }) => json({ provider: await aiService.addProviderModels(params.id, body || {}) }), { admin: true });
+  add("POST", "/api/admin/ai/models/reorder", ({ body }) => json({ providers: aiService.reorderModels(body?.ids) }), { admin: true });
+  add("PUT", "/api/admin/ai/models/:id", ({ params, body }) => json({ model: aiService.updateModel(parseId(params.id, "模型"), body || {}) }), { admin: true });
+  add("DELETE", "/api/admin/ai/models/:id", ({ params }) => json(aiService.deleteModel(parseId(params.id, "模型"))), { admin: true });
   add("PUT", "/api/admin/ai/company-key", ({ user, body }) => json({ companyKey: aiService.setCompanyKey(user.id, body.apiKey ?? "") }), { admin: true });
   add("DELETE", "/api/admin/ai/company-key", ({ user }) => json({ companyKey: aiService.setCompanyKey(user.id, "") }), { admin: true });
   add("POST", "/api/admin/ai/agents", ({ user, body }) => json({ agent: aiService.createAgent({ ...body, createdBy: user.id }) }), { admin: true });

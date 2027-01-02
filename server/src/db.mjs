@@ -21,6 +21,10 @@ export const DEFAULT_SETTINGS = {
   ai_reasoning_effort: "high",
   ai_api_base_url: "",
   ai_allow_personal_keys: "1",
+  ai_global_persona: "",
+  ai_identity_reply: "",
+  ai_keyword_rules: "[]",
+  ai_company_blocked_users: "[]",
   frp_enabled: "0",
   frp_server_addr: "",
   frp_server_port: "7000",
@@ -240,6 +244,40 @@ CREATE TABLE IF NOT EXISTS ai_work_events (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_work_events_run ON ai_work_events(run_id, seq);
 CREATE INDEX IF NOT EXISTS idx_ai_work_events_conv ON ai_work_events(conversation_id, id);
+CREATE TABLE IF NOT EXISTS ai_providers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider_id TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL,
+  protocol TEXT NOT NULL DEFAULT 'openai',
+  base_url TEXT NOT NULL,
+  api_key_enc TEXT NOT NULL DEFAULT '',
+  api_key_hint TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ai_models (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider_id INTEGER NOT NULL REFERENCES ai_providers(id) ON DELETE CASCADE,
+  model_id TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (provider_id, model_id)
+);
+CREATE TABLE IF NOT EXISTS ai_upstream_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL,
+  provider_key TEXT NOT NULL DEFAULT '',
+  model_id TEXT NOT NULL DEFAULT '',
+  protocol TEXT NOT NULL DEFAULT '',
+  status INTEGER NOT NULL DEFAULT 0,
+  message TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_upstream_logs_run ON ai_upstream_logs(run_id, id);
 `;
 
 export function openDatabase(dataDir, options = {}) {
@@ -247,6 +285,10 @@ export function openDatabase(dataDir, options = {}) {
   const db = new Database(path.join(dataDir, "lanlink.db"), { create: true });
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
+  {
+    const cols = db.query("PRAGMA table_info(ai_providers)").all().map((c) => c.name);
+    if (!cols.includes("enabled")) db.exec("ALTER TABLE ai_providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1");
+  }
   const userColumns = db.query("PRAGMA table_info(users)").all().map((c) => c.name);
   if (!userColumns.includes("is_agent")) db.exec("ALTER TABLE users ADD COLUMN is_agent INTEGER NOT NULL DEFAULT 0");
   const agentColumns = db.query("PRAGMA table_info(ai_agents)").all().map((c) => c.name);

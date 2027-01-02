@@ -1,26 +1,37 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
-import { state, loadAdminAi, saveAdminAiSettings, saveAdminAiCompanyKey, createAiAgent, updateAiAgent, disableAiAgent, saveEmployeeHost, removeEmployeeBinding, toast } from "../store/index.js";
-import { Bot, KeyRound, ShieldCheck, Cpu, Loader2, Save, CircleAlert, Info, Check, Sparkles, Plus, Pencil, Power, Trash2, RefreshCw, X, Server, Laptop, UserCheck } from "lucide-vue-next";
+import { state, loadAdminAi, saveAdminAiSettings, saveAdminAiCompanyKey, createAiAgent, updateAiAgent, disableAiAgent, saveEmployeeHost, removeEmployeeBinding, toast, discoverAdminAiProviderModels, createAdminAiProvider, updateAdminAiProvider, deleteAdminAiProvider, addAdminAiProviderModels, updateAdminAiModel, deleteAdminAiModel, reorderAdminAiModels } from "../store/index.js";
+import { Bot, KeyRound, ShieldCheck, Cpu, Loader2, Save, CircleAlert, Info, Check, Sparkles, Plus, Pencil, Power, Trash2, RefreshCw, X, Laptop, UserCheck, Globe, Layers, ListOrdered, ArrowUp, ArrowDown, ShieldAlert, MessageSquare } from "lucide-vue-next";
 import UserAvatar from "./UserAvatar.vue";
 import { fmtListTime } from "../utils/format.js";
 
 const ai = computed(() => state.admin.ai);
 const loaded = computed(() => !!state.admin.ai.loaded);
 
-const emptySettings = { enabled: false, allowPersonalKeys: true, model: "deepseek-flash", provider: "deepseek-official", baseUrl: "", reasoningEffort: "high", dshCommand: "", dshEntry: "", dshProfile: "sdk-minimal" };
+const emptySettings = { enabled: false, allowPersonalKeys: true, model: "deepseek-flash", provider: "deepseek-official", baseUrl: "", reasoningEffort: "high", dshCommand: "", dshEntry: "", dshProfile: "sdk-minimal", globalPersona: "", identityReply: "", keywordRules: [], companyBlockedUsers: [] };
 const settingsForm = ref({ ...emptySettings });
 const savingSettings = ref(false);
 const reloading = ref(false);
+const behaviorForm = ref({ globalPersona: "", identityReply: "", keywordRules: [], companyBlockedUsers: [] });
+const savingBehavior = ref(false);
+const behaviorDirty = ref(false);
+const behaviorLoaded = ref(false);
 
 watch(() => state.admin.ai.settings, (s) => {
-  if (s) settingsForm.value = { ...emptySettings, ...s };
+  if (s) {
+    settingsForm.value = { ...emptySettings, ...s };
+    if (!behaviorLoaded.value || !behaviorDirty.value) {
+      behaviorForm.value = { globalPersona: s.globalPersona || "", identityReply: s.identityReply || "", keywordRules: (s.keywordRules || []).map((r) => ({ ...r })), companyBlockedUsers: [...(s.companyBlockedUsers || [])] };
+      behaviorLoaded.value = true;
+    }
+  }
 }, { immediate: true });
 
 onMounted(async () => { await loadAdminAi(); });
 async function reload(showToast = true) {
   reloading.value = true;
   try {
+    behaviorDirty.value = false;
     await loadAdminAi();
     if (showToast) toast("AI 管理数据已刷新", "success");
   } finally { reloading.value = false; }
@@ -127,6 +138,169 @@ async function unbindEmployee(h) {
   unbindingHostId.value = h.id;
   try { await removeEmployeeBinding(h.id); } catch {} finally { unbindingHostId.value = null; }
 }
+/* ---------- Global persona, fixed replies and company-model access ---------- */
+const blockableUsers = computed(() => (state.users || []).filter((u) => !u.isAgent));
+function addKeywordRule() {
+  if (behaviorForm.value.keywordRules.length >= 200) { toast("关键词规则最多 200 条", "error"); return; }
+  behaviorForm.value.keywordRules.push({ keyword: "", reply: "", enabled: true });
+  behaviorDirty.value = true;
+}
+function removeKeywordRule(index) { behaviorForm.value.keywordRules.splice(index, 1); behaviorDirty.value = true; }
+function isBlocked(userId) { return behaviorForm.value.companyBlockedUsers.includes(userId); }
+function toggleBlockedUser(userId) {
+  const arr = behaviorForm.value.companyBlockedUsers;
+  const i = arr.indexOf(userId);
+  if (i >= 0) arr.splice(i, 1); else arr.push(userId);
+  behaviorDirty.value = true;
+}
+async function submitBehavior() {
+  const f = behaviorForm.value;
+  const cleaned = [];
+  for (const r of f.keywordRules || []) {
+    const keyword = String(r.keyword || "").trim();
+    const reply = String(r.reply || "").trim();
+    if (!keyword && !reply) continue;
+    if (!keyword) { toast("关键词规则缺少关键词", "error"); return; }
+    if (!reply) { toast("关键词「" + keyword.slice(0, 20) + "」缺少固定回复内容", "error"); return; }
+    if (keyword.startsWith("*") && !keyword.slice(1).trim()) { toast("以 * 开头的关键词必须在 * 后填写要包含的文字", "error"); return; }
+    cleaned.push({ keyword, reply, enabled: r.enabled !== false });
+  }
+  savingBehavior.value = true;
+  try {
+    await saveAdminAiSettings({ globalPersona: String(f.globalPersona || "").trim(), identityReply: String(f.identityReply || "").trim(), keywordRules: cleaned, companyBlockedUsers: [...f.companyBlockedUsers] });
+    behaviorDirty.value = false; behaviorLoaded.value = false;
+  } catch {} finally { savingBehavior.value = false; }
+}
+/* ---------- Third-party providers, model discovery and failover routes ---------- */
+const providerProtocols = [
+  { id: "openai", label: "OpenAI Chat Completions" },
+  { id: "anthropic", label: "Anthropic Messages" },
+  { id: "gemini", label: "Google Gemini" },
+];
+function protocolLabel(id) { return providerProtocols.find((p) => p.id === id)?.label || id; }
+function emptyProviderForm() { return { providerId: "", displayName: "", protocol: "openai", baseUrl: "", apiKey: "" }; }
+const providerModalOpen = ref(false);
+const editingProvider = ref(null);
+const providerForm = ref(emptyProviderForm());
+const discoveredModels = ref([]);
+const selectedModelIds = ref([]);
+const providerVerified = ref(false);
+const discovering = ref(false);
+const savingProvider = ref(false);
+const providerBusyId = ref(null);
+const modelBusyId = ref(null);
+const reordering = ref(false);
+const providerTitle = computed(() => editingProvider.value ? "编辑供应商" : "添加第三方供应商");
+const canDiscoverProvider = computed(() => !!String(providerForm.value.baseUrl || "").trim() && (!!editingProvider.value || !!String(providerForm.value.apiKey || "").trim()));
+watch(() => [providerForm.value.protocol, providerForm.value.baseUrl, providerForm.value.apiKey], () => {
+  if (!providerModalOpen.value) return;
+  providerVerified.value = false; discoveredModels.value = []; selectedModelIds.value = [];
+});
+function openCreateProvider() {
+  editingProvider.value = null; providerForm.value = emptyProviderForm();
+  discoveredModels.value = []; selectedModelIds.value = []; providerVerified.value = false;
+  providerModalOpen.value = true;
+}
+function openEditProvider(p) {
+  editingProvider.value = p;
+  providerForm.value = { providerId: p.providerId, displayName: p.displayName || p.providerId, protocol: p.protocol, baseUrl: p.baseUrl, apiKey: "" };
+  discoveredModels.value = []; selectedModelIds.value = []; providerVerified.value = false;
+  providerModalOpen.value = true;
+}
+async function discoverModelsForForm() {
+  if (discovering.value || !canDiscoverProvider.value) return;
+  discovering.value = true;
+  try {
+    const payload = { protocol: providerForm.value.protocol, baseUrl: providerForm.value.baseUrl.trim(), apiKey: providerForm.value.apiKey.trim() || undefined };
+    if (editingProvider.value) payload.id = editingProvider.value.id; else payload.providerId = providerForm.value.providerId.trim();
+    const res = await discoverAdminAiProviderModels(payload);
+    discoveredModels.value = Array.isArray(res.models) ? res.models : [];
+    selectedModelIds.value = editingProvider.value ? [] : discoveredModels.value.map((m) => m.id);
+    providerVerified.value = true;
+    toast("验证成功，获取到 " + discoveredModels.value.length + " 个可用模型", "success");
+  } catch {} finally { discovering.value = false; }
+}
+function selectAllDiscoveredModels() { selectedModelIds.value = discoveredModels.value.map((m) => m.id); }
+async function saveProvider() {
+  const f = providerForm.value;
+  if (!editingProvider.value && !/^[a-z][a-z0-9._-]{1,63}$/.test(String(f.providerId || "").trim().toLowerCase())) { toast("Provider ID 需以小写字母开头，仅含小写字母、数字、点、下划线或连字符（2–64 位）", "error"); return; }
+  if (!String(f.displayName || "").trim()) { toast("请填写显示名称", "error"); return; }
+  if (!String(f.baseUrl || "").trim()) { toast("请填写 API 地址", "error"); return; }
+  if (!editingProvider.value && !providerVerified.value) { toast("请先验证并获取可用模型", "error"); return; }
+  if (!editingProvider.value && !String(f.apiKey || "").trim()) { toast("请填写 API 密钥", "error"); return; }
+  savingProvider.value = true;
+  try {
+    if (editingProvider.value) {
+      const payload = { displayName: f.displayName.trim(), protocol: f.protocol, baseUrl: f.baseUrl.trim() };
+      if (String(f.apiKey || "").trim()) payload.apiKey = f.apiKey.trim();
+      await updateAdminAiProvider(editingProvider.value.id, payload);
+    } else {
+      await createAdminAiProvider({ providerId: f.providerId.trim().toLowerCase(), displayName: f.displayName.trim() || f.providerId.trim(), protocol: f.protocol, baseUrl: f.baseUrl.trim(), apiKey: f.apiKey.trim(), models: selectedModelIds.value.map((id) => ({ modelId: id })) });
+    }
+    providerModalOpen.value = false; editingProvider.value = null;
+  } catch {} finally { savingProvider.value = false; }
+}
+async function toggleProvider(p) {
+  if (providerBusyId.value) return;
+  providerBusyId.value = p.id;
+  try { await updateAdminAiProvider(p.id, { enabled: !p.enabled }); } catch {} finally { providerBusyId.value = null; }
+}
+async function removeProvider(p) {
+  if (providerBusyId.value) return;
+  if (!window.confirm("确定删除供应商「" + p.displayName + "」吗？其下 " + p.models.length + " 个模型及调用顺序都会一并移除。")) return;
+  providerBusyId.value = p.id;
+  try { await deleteAdminAiProvider(p.id); } catch {} finally { providerBusyId.value = null; }
+}
+const flatModels = computed(() => (ai.value.providers || []).flatMap((p) => (p.models || []).map((m) => ({ ...m, providerName: p.displayName || p.providerId, providerEnabled: !!p.enabled }))).sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || a.id - b.id));
+async function toggleModel(m) {
+  if (modelBusyId.value) return;
+  modelBusyId.value = m.id;
+  try { await updateAdminAiModel(m.id, { enabled: !m.enabled }); } catch {} finally { modelBusyId.value = null; }
+}
+async function removeModel(m) {
+  if (modelBusyId.value) return;
+  if (!window.confirm("确定从公司模型中删除「" + m.displayName + "」吗？")) return;
+  modelBusyId.value = m.id;
+  try { await deleteAdminAiModel(m.id); } catch {} finally { modelBusyId.value = null; }
+}
+async function moveModel(index, direction) {
+  if (reordering.value) return;
+  const target = index + direction;
+  const list = [...flatModels.value];
+  if (target < 0 || target >= list.length) return;
+  [list[index], list[target]] = [list[target], list[index]];
+  reordering.value = true;
+  try { await reorderAdminAiModels(list.map((m) => m.id)); } catch {} finally { reordering.value = false; }
+}
+/* ---------- Add models to an existing provider ---------- */
+const modelModalOpen = ref(false);
+const modelProvider = ref(null);
+const fetchedModels = ref([]);
+const selectedNewModelIds = ref([]);
+const fetchingModels = ref(false);
+const addingModels = ref(false);
+const existingModelIds = computed(() => new Set((modelProvider.value?.models || []).map((m) => m.modelId)));
+const newModelOptions = computed(() => fetchedModels.value.filter((m) => !existingModelIds.value.has(m.id)));
+function openModelPicker(p) { modelProvider.value = p; fetchedModels.value = []; selectedNewModelIds.value = []; modelModalOpen.value = true; }
+async function fetchProviderModels() {
+  if (!modelProvider.value || fetchingModels.value) return;
+  fetchingModels.value = true;
+  try {
+    const res = await discoverAdminAiProviderModels({ id: modelProvider.value.id });
+    fetchedModels.value = Array.isArray(res.models) ? res.models : [];
+    selectedNewModelIds.value = newModelOptions.value.map((m) => m.id);
+    toast("获取到 " + fetchedModels.value.length + " 个模型，可新增 " + newModelOptions.value.length + " 个", "success");
+  } catch {} finally { fetchingModels.value = false; }
+}
+async function submitNewModels() {
+  if (!modelProvider.value || addingModels.value) return;
+  if (!selectedNewModelIds.value.length) { toast("请至少选择一个要添加的模型", "error"); return; }
+  addingModels.value = true;
+  try {
+    await addAdminAiProviderModels(modelProvider.value.id, { models: selectedNewModelIds.value.map((id) => ({ modelId: id })) });
+    modelModalOpen.value = false; modelProvider.value = null;
+  } catch {} finally { addingModels.value = false; }
+}
 </script>
 
 <template>
@@ -141,6 +315,72 @@ async function unbindEmployee(h) {
 
     <div v-if="ai.loading && !loaded" class="panel-empty"><Loader2 :size="24" class="spin" /><p>正在加载 AI 管理设置…</p></div>
     <template v-else>
+      <section class="panel ai-admin-card ai-unified-models">
+        <div class="ai-admin-list-head ai-unified-head">
+          <div>
+            <h3><Globe :size="18" /> 公司统一模型与供应商 <span>{{ ai.providers?.length || 0 }}</span></h3>
+            <p>添加第三方中转站或自建模型 API（OpenAI Chat Completions、Anthropic Messages、Google Gemini）。服务端会先验证地址与密钥并获取可用模型；启用后，所有客户端只看到统一的「公司统一模型」，不能选择具体上游。</p>
+          </div>
+          <div class="ai-admin-head-actions"><button class="btn btn-primary btn-sm" type="button" @click="openCreateProvider"><Plus :size="15" /> 添加供应商</button></div>
+        </div>
+        <div class="ai-company-model-state" :class="{ active: ai.companyModel?.active }">
+          <Layers :size="21" />
+          <div>
+            <strong>{{ ai.companyModel?.active ? "公司统一模型已启用" : "尚未启用公司统一模型" }}</strong>
+            <span v-if="ai.companyModel?.active">已配置 {{ ai.companyModel.modelCount }} 个模型路由（{{ ai.companyModel.providerCount }} 个供应商）。客户端仅显示「公司统一模型」；某个上游出错时立即按下方顺序切换下一个并继续携带上下文，错误只记录在服务端，成员不会看到上游报错。</span>
+            <span v-else>添加供应商并启用至少一个模型后，所有普通 AI 助手会统一由服务端调用公司模型，并隐藏上游供应商、模型名称与报错；在此之前仍使用下方的传统 DSH / 公司 Key 配置。</span>
+          </div>
+        </div>
+        <div v-if="!ai.providers || ai.providers.length === 0" class="ai-provider-empty">
+          <Globe :size="26" /><p>还没有第三方供应商。点击右上角「添加供应商」，填写协议、API 地址与密钥，验证成功后即可选择模型。</p>
+        </div>
+        <div v-else class="ai-provider-list">
+          <article v-for="p in ai.providers" :key="p.id" class="ai-provider-row" :class="{ disabled: !p.enabled }">
+            <div class="ai-provider-main">
+              <div class="ai-provider-title">
+                <strong>{{ p.displayName }}</strong>
+                <span class="ai-state-chip" :class="p.enabled ? 'online' : 'muted'">{{ p.enabled ? "已启用" : "已停用" }}</span>
+                <code>{{ p.providerId }}</code>
+              </div>
+              <p>{{ p.protocolLabel || protocolLabel(p.protocol) }} · {{ p.baseUrl }}</p>
+              <p>密钥：{{ p.hasKey ? "已加密保存 " + (p.keyHint || "") : "未保存" }} · 已添加 {{ p.models?.length || 0 }} 个模型（{{ (p.models || []).filter((m) => m.enabled).length }} 个启用）</p>
+            </div>
+            <div class="ai-provider-actions">
+              <button class="btn btn-ghost btn-sm" type="button" @click="openEditProvider(p)"><Pencil :size="14" /> 编辑</button>
+              <button class="btn btn-ghost btn-sm" type="button" :disabled="providerBusyId === p.id" @click="toggleProvider(p)"><Loader2 v-if="providerBusyId === p.id" :size="14" class="spin" /><Power v-else :size="14" /> {{ p.enabled ? "停用" : "启用" }}</button>
+              <button class="btn btn-ghost btn-sm" type="button" @click="openModelPicker(p)"><Plus :size="14" /> 管理模型</button>
+              <button class="btn btn-ghost btn-sm danger" type="button" :disabled="providerBusyId === p.id" @click="removeProvider(p)"><Trash2 :size="14" /> 删除</button>
+            </div>
+          </article>
+        </div>
+
+        <div v-if="flatModels.length" class="ai-model-order">
+          <h4><ListOrdered :size="16" /> 模型调用顺序 <span>同一次回答按此顺序尝试，失败后自动切换到下一个并携带完整上下文</span></h4>
+          <div class="ai-model-order-list">
+            <div v-for="(m, index) in flatModels" :key="m.id" class="ai-model-order-row" :class="{ disabled: !m.enabled || !m.providerEnabled }">
+              <span class="ai-route-index">{{ index + 1 }}</span>
+              <div class="ai-route-main"><strong>{{ m.displayName }}</strong><span>{{ m.modelId }} · {{ m.providerName }}{{ !m.providerEnabled ? "（供应商已停用）" : "" }}</span></div>
+              <span class="ai-state-chip" :class="m.enabled ? 'online' : 'muted'">{{ m.enabled ? "参与切换" : "已跳过" }}</span>
+              <button class="icon-btn" type="button" title="上移" aria-label="上移" :disabled="index === 0 || reordering" @click="moveModel(index, -1)"><ArrowUp :size="15" /></button>
+              <button class="icon-btn" type="button" title="下移" aria-label="下移" :disabled="index === flatModels.length - 1 || reordering" @click="moveModel(index, 1)"><ArrowDown :size="15" /></button>
+              <button class="btn btn-ghost btn-sm" type="button" :disabled="modelBusyId === m.id" @click="toggleModel(m)"><Loader2 v-if="modelBusyId === m.id" :size="14" class="spin" /><Power v-else :size="14" /> {{ m.enabled ? "跳过" : "启用" }}</button>
+              <button class="btn btn-ghost btn-sm danger" type="button" :disabled="modelBusyId === m.id" @click="removeModel(m)"><Trash2 :size="14" /> 删除</button>
+            </div>
+          </div>
+        </div>
+
+        <details class="ai-upstream-logs">
+          <summary><ShieldAlert :size="15" /> 上游错误日志 <span>{{ ai.upstreamLogs?.length || 0 }}</span></summary>
+          <p v-if="!ai.upstreamLogs || ai.upstreamLogs.length === 0" class="field-hint">暂无上游模型错误记录。发生超时、鉴权失败、HTTP 4xx/5xx 等错误时会记录在这里和服务端日志中；客户端只会看到统一的友好提示。</p>
+          <div v-else class="ai-upstream-log-list">
+            <div v-for="log in ai.upstreamLogs" :key="log.id" class="ai-upstream-log-row">
+              <div class="ai-upstream-log-head"><strong>{{ log.providerKey }} / {{ log.modelId }}</strong><span>{{ log.protocol }}{{ log.status ? " · HTTP " + log.status : "" }} · {{ fmtListTime(log.createdAt) }}</span></div>
+              <p>{{ log.message }}</p>
+            </div>
+          </div>
+        </details>
+      </section>
+
       <div class="ai-admin-top">
         <form class="panel ai-admin-card" @submit.prevent="submitSettings">
           <h3 class="ai-admin-card-title"><Cpu :size="17" /> AI 引擎与运行</h3>
@@ -204,6 +444,58 @@ async function unbindEmployee(h) {
           </details>
         </div>
       </div>
+
+      <form class="panel ai-admin-card ai-behavior-card" @submit.prevent="submitBehavior" @input="behaviorDirty = true">
+        <div class="ai-admin-list-head">
+          <div>
+            <h3><MessageSquare :size="18" /> 总人格与固定回复</h3>
+            <p>总人格会注入所有 AI 助手的系统提示词；身份回复与关键词规则会在调用任何上游模型之前匹配，命中后直接返回固定内容，不影响上下文无关的正常回答。</p>
+          </div>
+        </div>
+        <div class="ai-behavior-grid">
+          <div>
+            <label class="field-label" for="ai-global-persona">总人格（注入所有助手）</label>
+            <textarea id="ai-global-persona" v-model="behaviorForm.globalPersona" class="input textarea" rows="5" maxlength="8000" placeholder="例如：你代表云途视界飞讯，回答简洁、专业、友善；涉及公司内部信息时以公司设定为准。"></textarea>
+          </div>
+          <div>
+            <label class="field-label" for="ai-identity-reply">身份问题统一回复</label>
+            <textarea id="ai-identity-reply" v-model="behaviorForm.identityReply" class="input textarea" rows="5" maxlength="4000" placeholder="例如：我是云途视界飞讯的公司 AI 助手，很高兴为你服务。"></textarea>
+            <p class="field-hint">当成员询问“你是谁 / 你叫什么 / 介绍一下你自己”等类似问题时，直接回复这里设定的内容。留空则交由模型正常回答。</p>
+          </div>
+        </div>
+        <div class="ai-keyword-head">
+          <div><h4>关键词固定回复</h4><p class="field-hint">普通关键词仅在整条消息与关键词一致时触发；以 <code>*</code> 开头表示“包含”：例如 <code>*发票</code> 会在消息包含“发票”时触发并回复固定内容。多条规则按列表顺序匹配，仅检查当前这条提问本身。</p></div>
+          <button class="btn btn-ghost btn-sm" type="button" @click="addKeywordRule"><Plus :size="14" /> 添加规则</button>
+        </div>
+        <div v-if="behaviorForm.keywordRules.length" class="ai-keyword-list">
+          <div v-for="(rule, index) in behaviorForm.keywordRules" :key="index" class="ai-keyword-row">
+            <div class="ai-keyword-fields">
+              <input v-model="rule.keyword" class="input" maxlength="200" placeholder="关键词，如：*发票 或 公司地址" :aria-label="'关键词 ' + (index + 1)" />
+              <textarea v-model="rule.reply" class="input textarea" rows="2" maxlength="4000" placeholder="匹配到关键词后固定回复的内容" :aria-label="'固定回复 ' + (index + 1)"></textarea>
+            </div>
+            <label class="ai-keyword-enabled"><input v-model="rule.enabled" type="checkbox" @change="behaviorDirty = true" /> 启用</label>
+            <button class="icon-btn danger" type="button" title="删除规则" aria-label="删除规则" @click="removeKeywordRule(index)"><Trash2 :size="15" /></button>
+          </div>
+        </div>
+        <div v-else class="ai-keyword-empty"><MessageSquare :size="16" /> 暂无关键词规则。点击「添加规则」设置固定回复。</div>
+
+        <div class="ai-blocked-block">
+          <h4><ShieldAlert :size="15" /> 禁止访问公司 API 模型的成员</h4>
+          <p class="field-hint">勾选的成员无法使用公司统一模型（公司模型启用时也无法回退到个人 Key 调用普通助手）；管理员可在下方随时解除。修改保存后立即生效。</p>
+          <div v-if="blockableUsers.length" class="ai-blocked-grid">
+            <label v-for="u in blockableUsers" :key="u.id" class="ai-blocked-user" :class="{ checked: isBlocked(u.id) }">
+              <input type="checkbox" :checked="isBlocked(u.id)" @change="toggleBlockedUser(u.id)" />
+              <UserAvatar :user="u" :size="28" />
+              <span><strong>{{ u.nickname || u.username }}</strong><small>@{{ u.username }}{{ u.role === "admin" ? " · 管理员" : "" }}</small></span>
+            </label>
+          </div>
+          <p v-else class="field-hint">暂未加载到成员列表，请刷新后重试。</p>
+        </div>
+        <div class="settings-save-bar">
+          <span><Info :size="15" /> 总人格、身份回复、关键词规则和访问限制保存后立即生效。</span>
+          <button class="btn btn-primary" type="submit" :disabled="savingBehavior"><Loader2 v-if="savingBehavior" :size="15" class="spin" /><Save v-else :size="15" /> 保存总人格与规则</button>
+        </div>
+      </form>
 
       <section class="panel ai-admin-agents">
         <div class="ai-admin-list-head">
@@ -292,6 +584,71 @@ async function unbindEmployee(h) {
           <label class="setting-toggle"><div><strong>启用这位员工 Agent</strong><p>停用后不会响应群聊中的 @指令，历史记录保留。</p></div><span class="switch-wrap"><input v-model="employeeForm.enabled" type="checkbox" /><span class="switch-track"></span></span></label>
           <div class="modal-actions"><button class="btn btn-ghost" type="button" @click="employeeOpen = false">取消</button><button class="btn btn-primary" type="submit" :disabled="savingEmployee"><Loader2 v-if="savingEmployee" :size="15" class="spin" /><Save v-else :size="15" /> {{ employeeHost?.employeeAgentId ? "保存员工设置" : "创建并绑定员工 Agent" }}</button></div>
         </form>
+      </div>
+    </div>
+
+    <div v-if="providerModalOpen" class="modal-layer" @click.self="providerModalOpen = false">
+      <div class="modal-card ai-provider-modal">
+        <header class="modal-head">
+          <div><h2>{{ providerTitle }}</h2><p>支持中转站、自部署服务或其他兼容接口。填写后先验证并获取可用模型，验证通过才会加密保存密钥。</p></div>
+          <button class="icon-btn" type="button" title="关闭" aria-label="关闭" @click="providerModalOpen = false"><X :size="18" /></button>
+        </header>
+        <form class="modal-body" @submit.prevent="saveProvider">
+          <div class="form-row">
+            <div><label class="field-label" for="ai-provider-id">Provider ID</label><input id="ai-provider-id" v-model="providerForm.providerId" class="input" maxlength="64" :disabled="!!editingProvider" placeholder="例如：acme-gateway" /><p class="field-hint">小写字母开头的标识，仅含小写字母、数字、点、下划线或连字符。</p></div>
+            <div><label class="field-label" for="ai-provider-name">显示名称</label><input id="ai-provider-name" v-model="providerForm.displayName" class="input" maxlength="80" placeholder="例如：公司中转站" /></div>
+          </div>
+          <div class="form-row">
+            <div><label class="field-label" for="ai-provider-protocol">API 协议</label><select id="ai-provider-protocol" v-model="providerForm.protocol" class="select"><option v-for="p in providerProtocols" :key="p.id" :value="p.id">{{ p.label }}</option></select></div>
+            <div><label class="field-label" for="ai-provider-base">API 地址</label><input id="ai-provider-base" v-model="providerForm.baseUrl" class="input" maxlength="500" placeholder="https://gateway.example/v1" /></div>
+          </div>
+          <label class="field-label" for="ai-provider-key">API 密钥<template v-if="editingProvider">（留空保留已保存的密钥）</template></label>
+          <input id="ai-provider-key" v-model="providerForm.apiKey" class="input" type="password" autocomplete="new-password" maxlength="512" :placeholder="editingProvider ? '当前密钥 ' + (editingProvider.keyHint || '已保存') + '，留空保持不变' : '输入 API 密钥'" />
+          <p class="field-hint">密钥使用 AES-256-GCM 加密保存在服务端，任何客户端接口都不会回显完整密钥。修改协议、地址或密钥时会重新验证。</p>
+          <div class="ai-provider-verify-row">
+            <button class="btn btn-ghost btn-sm" type="button" :disabled="discovering || !canDiscoverProvider" @click="discoverModelsForForm"><Loader2 v-if="discovering" :size="14" class="spin" /><RefreshCw v-else :size="14" /> {{ discovering ? "正在验证并获取模型…" : "验证并获取可用模型" }}</button>
+            <span v-if="providerVerified" class="ai-verify-ok"><Check :size="14" /> 验证成功，获取到 {{ discoveredModels.length }} 个可用模型</span>
+          </div>
+          <template v-if="!editingProvider && providerVerified">
+            <div class="ai-model-pick-head"><strong>选择要添加的模型（{{ selectedModelIds.length }} / {{ discoveredModels.length }}）</strong><div><button class="btn btn-ghost btn-sm" type="button" @click="selectAllDiscoveredModels">全选</button><button class="btn btn-ghost btn-sm" type="button" :disabled="!selectedModelIds.length" @click="selectedModelIds = []">清空</button></div></div>
+            <div v-if="discoveredModels.length" class="ai-model-pick-list">
+              <label v-for="m in discoveredModels" :key="m.id" class="ai-model-pick-row"><input v-model="selectedModelIds" type="checkbox" :value="m.id" /><span><strong>{{ m.displayName || m.id }}</strong><small>{{ m.id }}</small></span></label>
+            </div>
+            <p v-else class="field-hint">该供应商没有返回可用模型，仍可先保存供应商，稍后再通过「管理模型」添加。</p>
+            <p class="field-hint">已选中的模型会加入「模型调用顺序」，可在供应商列表下方调整先后顺序或暂时跳过。</p>
+          </template>
+          <p v-if="!editingProvider && !providerVerified" class="field-hint">请先点击「验证并获取可用模型」，确认地址与密钥有效后再选择模型并创建供应商。</p>
+          <div class="modal-actions"><button class="btn btn-ghost" type="button" @click="providerModalOpen = false">取消</button><button class="btn btn-primary" type="submit" :disabled="savingProvider || (!editingProvider && !providerVerified)"><Loader2 v-if="savingProvider" :size="15" class="spin" /><Save v-else :size="15" /> {{ editingProvider ? "保存供应商" : "创建供应商" }}</button></div>
+        </form>
+      </div>
+    </div>
+
+    <div v-if="modelModalOpen" class="modal-layer" @click.self="modelModalOpen = false">
+      <div class="modal-card ai-provider-modal">
+        <header class="modal-head">
+          <div><h2>管理模型 · {{ modelProvider?.displayName }}</h2><p>从该供应商获取最新可用模型，并选择要添加到公司统一模型的条目。使用已加密保存的密钥向 {{ modelProvider?.baseUrl }} 发起请求。</p></div>
+          <button class="icon-btn" type="button" title="关闭" aria-label="关闭" @click="modelModalOpen = false"><X :size="18" /></button>
+        </header>
+        <div class="modal-body">
+          <div class="ai-provider-verify-row">
+            <button class="btn btn-ghost btn-sm" type="button" :disabled="fetchingModels" @click="fetchProviderModels"><Loader2 v-if="fetchingModels" :size="14" class="spin" /><RefreshCw v-else :size="14" /> {{ fetchingModels ? "正在获取可用模型…" : "获取可用模型" }}</button>
+            <span v-if="fetchedModels.length" class="ai-verify-ok"><Check :size="14" /> 共获取 {{ fetchedModels.length }} 个，可新增 {{ newModelOptions.length }} 个</span>
+          </div>
+          <template v-if="fetchedModels.length">
+            <div v-if="newModelOptions.length" class="ai-model-pick-list">
+              <label v-for="m in newModelOptions" :key="m.id" class="ai-model-pick-row"><input v-model="selectedNewModelIds" type="checkbox" :value="m.id" /><span><strong>{{ m.displayName || m.id }}</strong><small>{{ m.id }}</small></span></label>
+            </div>
+            <p v-else class="field-hint">该供应商返回的可用模型均已添加，无需重复添加。</p>
+          </template>
+          <div class="ai-existing-models">
+            <h4>已添加的模型（{{ modelProvider?.models?.length || 0 }}）</h4>
+            <div v-if="modelProvider?.models?.length" class="ai-existing-model-list">
+              <span v-for="m in modelProvider.models" :key="m.id"><strong>{{ m.displayName }}</strong><small>{{ m.modelId }}</small></span>
+            </div>
+            <p v-else class="field-hint">尚未添加任何模型，先点击上方「获取可用模型」。</p>
+          </div>
+          <div class="modal-actions"><button class="btn btn-ghost" type="button" @click="modelModalOpen = false">关闭</button><button class="btn btn-primary" type="button" :disabled="addingModels || !selectedNewModelIds.length" @click="submitNewModels"><Loader2 v-if="addingModels" :size="15" class="spin" /><Plus v-else :size="15" /> 添加所选模型（{{ selectedNewModelIds.length }}）</button></div>
+        </div>
       </div>
     </div>
   </section>

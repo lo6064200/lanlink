@@ -1,6 +1,6 @@
 # HTTP 与 WebSocket API
 
-本文件描述邻语 LANLink v1.11.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)，Linux 客户端与跨平台服务端见 [LINUX.md](LINUX.md)，macOS/Android/HarmonyOS/iOS 原生客户端见 [MOBILE.md](MOBILE.md)。v1.8.0 新增服务端 DSH 升级、职位等级、员工工作记录与派发、全端远程桌面；v1.9.0 新增签名清单在线更新与管理员安装接口。沿用同一套 REST/WS，没有新增 API 版本前缀或平台专用协议；在线更新流程见 [UPDATE.md](UPDATE.md)。
+本文件描述邻语 LANLink v1.12.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)，Linux 客户端与跨平台服务端见 [LINUX.md](LINUX.md)，macOS/Android/HarmonyOS/iOS 原生客户端见 [MOBILE.md](MOBILE.md)。v1.8.0 新增服务端 DSH 升级、职位等级、员工工作记录与派发、全端远程桌面；v1.9.0 新增签名清单在线更新与管理员安装接口；**v1.12.0 新增公司统一模型、第三方供应商/自定义模型、总人格/身份回复/关键词规则与成员屏蔽接口**。沿用同一套 REST/WS，没有新增 API 版本前缀或平台专用协议；在线更新流程见 [UPDATE.md](UPDATE.md)。
 
 ## 约定
 
@@ -105,7 +105,7 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 | GET /api/org | — | `{ departments: Department[], users: User[] }` |
 | GET /api/users | — | `{ users: User[] }` |
 | GET /api/admin/groups（管理员） | — | `{ groups: (Conversation + { members: Member[], ownerName })[] }`；管理员查看全部群聊 |
-| GET /api/admin/ai | — | `{ settings: AISettings, agents: AIAgent[], companyKey: KeyStatus }`；管理员 AI 完整配置（含 agent 的 `persona`） |
+| GET /api/admin/ai | — | `{ settings: AISettings, agents: AIAgent[], companyKey: KeyStatus, providers: AIProvider[], upstreamLogs: AIUpstreamLog[], companyModel: CompanyModelSummary }`；管理员 AI 完整配置（含 agent 的 `persona`）；v1.12.0 起包含供应商/模型、脱敏后的最近 100 条上游错误日志与统一模型状态 |
 
 通讯录默认不返回被封禁账号；管理员请求 `/api/org` / `/api/users` 时能看到封禁账号的 `banReason`。用户列表会带 `departmentName`、`online`。AI 虚拟用户由 AI 工作台/状态接口提供，不进入通讯录或好友候选。
 
@@ -127,11 +127,11 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 
 成功修改用户/部门后会广播 `directory:update` 和/或 `user:update`。
 
-### 管理后台 AI 配置（v1.1.0）
+### 管理后台 AI 配置（v1.1.0；v1.12.0 扩展）
 
 | 方法与路径 | 请求 body | 响应 |
 | --- | --- | --- |
-| PUT /api/admin/ai/settings | `{ enabled?, allowPersonalKeys?, model?, provider?, baseUrl?, reasoningEffort?, dshCommand?, dshEntry?, dshProfile? }` 任意子集 | `{ settings: AISettings }`；广播 `ai:update`；`model`/`provider` 格式受限，`baseUrl` 为 http/https 或空，`reasoningEffort` 为 off/low/high/max，`dshCommand` 可为空（空表示使用安装包内置 DSH） |
+| PUT /api/admin/ai/settings | `{ enabled?, allowPersonalKeys?, model?, provider?, baseUrl?, reasoningEffort?, dshCommand?, dshEntry?, dshProfile?, globalPersona?, identityReply?, keywordRules?, companyBlockedUsers? }` 任意子集 | `{ settings: AISettings }`；广播 `ai:update`；`model`/`provider` 格式受限，`baseUrl` 为 http/https 或空，`reasoningEffort` 为 off/low/high/max，`dshCommand` 可为空（空表示使用安装包内置 DSH）；v1.12.0 的 `globalPersona` ≤8000、`identityReply` ≤4000、`keywordRules` 最多 200 条（每项 `{ keyword, reply, enabled }`，`keyword` ≤200、`reply` ≤4000，空项被忽略）、`companyBlockedUsers` 为真人用户 id 数组（最多 5000，去重） |
 | PUT /api/admin/ai/company-key | `{ apiKey }` | `{ companyKey: { set, hint, updatedAt } }`；公司 Key 加密保存、只返回尾号 hint；广播 `ai:update` |
 | DELETE /api/admin/ai/company-key | — | `{ companyKey }` 清空公司 Key |
 | POST /api/admin/ai/agents | `{ name, persona, description?, greeting?, enabled? }` | `{ agent: AIAgent }`（含 persona）；创建隐藏的 AI 虚拟用户及其私聊账号 |
@@ -139,7 +139,8 @@ Message.mentions = [userId, ...]              // 最多 50，不含发送者
 | DELETE /api/admin/ai/agents/:id | — | `{ ok: true, agent }`；软停用（`enabled=false`），不删除历史会话 |
 
 ~~~text
-AISettings = { enabled, allowPersonalKeys, model, provider, baseUrl, reasoningEffort, dshCommand, dshEntry, dshProfile }
+AISettings = { enabled, allowPersonalKeys, model, provider, baseUrl, reasoningEffort, dshCommand, dshEntry, dshProfile,
+               globalPersona, identityReply, keywordRules: [{ keyword, reply, enabled }], companyBlockedUsers: [userId] }
 AIAgent = { id, userId, name, username, avatar, description, greeting, skills,
             enabled, createdAt, updatedAt, employeeHostId, employeeOnline }
 AIAgent(admin) = AIAgent + { persona }
@@ -151,7 +152,27 @@ RegistrationRequest = { id, username, nickname, note, status, createdAt,
 FrpAdminStatus = { config, publicUrl, status: { state, running, pid, startedAt, error, logs },
                    binary: { available, source, version, error } }
 KeyStatus = { set, hint, updatedAt }        // hint 形如 "••••1234"，绝不返回完整 Key
+AIProvider = { id, providerId, displayName, protocol, protocolLabel, baseUrl, keyHint, hasKey,
+               enabled, models: AIModel[], createdAt, updatedAt }
+AIModel = { id, providerId, modelId, displayName, enabled, sortOrder }
+AIUpstreamLog = { id, runId, providerKey, modelId, protocol, status, message, createdAt }
+CompanyModelSummary = { active, name: "公司统一模型", modelCount, providerCount }
 ~~~
+
+#### 第三方供应商与模型（v1.12.0，管理员）
+
+| 方法与路径 | 请求 body | 响应 / 说明 |
+| --- | --- | --- |
+| POST /api/admin/ai/providers/discover | `{ protocol, baseUrl, apiKey }`；或 `{ id }`（已保存供应商，使用存储密钥重新发现）/ `{ providerId, protocol?, baseUrl?, apiKey? }` | `{ models: [{ id, displayName }], protocol, baseUrl, protocolLabel }`；`protocol` 为 `openai/anthropic/gemini`；验证失败 400 `UPSTREAM_VERIFY_FAILED`（错误已脱敏） |
+| POST /api/admin/ai/providers | `{ providerId, displayName, protocol, baseUrl, apiKey, models?, enabled? }` | `{ provider: AIProvider }`；`providerId` 正则 `/^[a-z][a-z0-9._-]{1,63}$/`，重复 409 `PROVIDER_EXISTS`；密钥 8–512 个非空白字符；服务端先发现模型验证；`models` 为 `[{ modelId, displayName? }]`，未传则采用全部发现模型；密钥加密保存，仅返回 `hasKey/keyHint`；广播 `ai:update` |
+| PUT /api/admin/ai/providers/:id | `{ displayName?, protocol?, baseUrl?, apiKey?, clearKey?, enabled? }` | `{ provider: AIProvider }`；`clearKey:true` 清空密钥；更换密钥/协议/地址时先用新值（或已存密钥）重新验证；`apiKey` 为空字符串视为不修改；广播 `ai:update` |
+| DELETE /api/admin/ai/providers/:id | — | `{ ok: true }`；同时删除该供应商的模型；广播 `ai:update` |
+| POST /api/admin/ai/providers/:id/models | `{ models? }`；未传则采用所有尚未添加的发现模型 | `{ provider: AIProvider }`；用存储密钥重新发现；没有新模型 400 `NO_NEW_MODELS` |
+| POST /api/admin/ai/models/reorder | `{ ids: [modelRowId] }` | `{ providers: AIProvider[] }`；列出的模型按顺序排前，未列出的排后，`sortOrder` 从 1 递增 |
+| PUT /api/admin/ai/models/:id | `{ enabled?, displayName? }` | `{ model: AIModel }`；广播 `ai:update` |
+| DELETE /api/admin/ai/models/:id | — | `{ ok: true }`；广播 `ai:update` |
+
+存在任一启用模型且其供应商启用时 `CompanyModelSummary.active=true`，进入公司统一模式；`modelCount`/`providerCount` 只统计启用项。`AIUpstreamLog.message` 与 `providerKey`/`modelId` 仅供管理员排查，密钥会脱敏；普通用户接口不返回这些字段。
 
 `persona` 是管理员编写的系统人格（≤8000 字符），`skills` 是岗位技能/工作规范文字（≤12000，v1.5.0，仅进 system prompt，不增加工具），`description` 与 `greeting` 各 ≤1000，`name` 1–40。`employeeHostId`/`employeeOnline` 为 v1.5.0 员工绑定信息（未绑定为 null/false）。`AISettings` 的默认值为：开启、允许个人 Key、模型 `deepseek-flash`（DSH 目录中支持文本+图片的模型；`deepseek-v4-pro` 等纯文本模型忽略图片）、provider `deepseek-official`、空 `baseUrl`、`reasoningEffort: "high"`、`dshCommand: ""`（使用随 exe 内置的 DSH 运行时；填写非空命令可覆盖为外部运行时）、空 `dshEntry`、`dshProfile: "sdk-minimal"`。API Key 要求 8–512 个非空白字符。
 
@@ -195,6 +216,7 @@ FRP 只启动 frpc 客户端，不提供 frps；`publicUrl` 是显示/客户端�
 ~~~text
 AIStatus = { enabled, allowPersonalKeys, model, provider, hasCompanyKey,
              reasoningEffort, capabilities: { images:true, webSearch:true, deepThinking:true, bundledRuntime },
+             companyModel: { active, name: "公司统一模型", ready, blocked },
              companyKey: KeyStatus, personalKey: KeyStatus, prefer, selectedHostId,
              hosts: AIHost[], serverHost: { id:"server", name, online, platform, version },
              agents: AIAgent[] }
@@ -204,6 +226,8 @@ AIRun = { id, conversationId, agentId, userId, promptMessageId, status, detail, 
 ~~~
 
 `AIStatus.companyKey` / `personalKey` 为 `{ set, hint, updatedAt }`；`prefer` 是公司 Key / 个人 Key 的首选（实际没有时回退到另一种）。`selectedHostId` 是任务的偏好主机（空串为自动）；`hosts` 不包含内置的 `serverHost`。`agents` 只列出启用中的助手。`capabilities` 告知前端可用的图片理解、联网搜索/网页读取、深度思考与内置运行时能力；`serverHost.online` 始终为 true（内置运行时按需解压）。
+
+**v1.12.0 公司统一模型**：`companyModel.active=true` 时 `model`/`provider` 均为 `"company"`，普通 AI 助手由服务端按模型顺序调用管理员配置的上游；客户端不会收到供应商、模型、地址或上游错误。`ready` 表示公司模型可用且当前用户未被屏蔽；被屏蔽用户 `blocked=true` 且 `ready=false`，发送消息只会收到限制提示。供应商/上游失败时服务端自动切换下一个启用模型并携带完整上下文，全部失败时只返回「公司统一模型暂时不可用，请稍后重试」；每次失败以脱敏摘要记录在 `ai_upstream_logs` 与服务端日志。总人格 `globalPersona` 与身份回复/关键词固定回复同样在服务端生效；固定回复命中时不调用上游或设备主机。
 
 - 获取（或复用已存在的）与 AI 助手的私聊仍用 `POST /api/conversations/direct`，`userId` 为助手的 `AIAgent.userId`；`Conversation.type="direct"`，`peer.isAgent=true`。
 - 向包含 AI 助手的私聊 `POST /api/conversations/:id/messages` 发送**文字或图片**消息后，服务端会创建一条 AI 运行并排队。图片须先用普通文件上传接口上传并以 `type:"image", fileId` 发送（允许 PNG/JPEG/WebP/GIF，≤12 MB；每次取当前提示的图片，单次任务最多带 4 张）。只需按普通消息方式读取后续：助手回复是 `senderId = 助手 userId` 的普通 `text` 消息（`message:new`），运行状态从 `ai:run` 事件与 `GET /api/conversations/:id` 的 `aiRun` 获取。语音/文件/视频消息、未配置 Key 或 AI 被停用时，服务端会插入一条系统提示说明原因；不会创建模型回答。
@@ -536,6 +560,6 @@ WebSocket 事件：`{type:"update:notice", ...status}`。管理员连接含安�
 
 ## 限制与版本
 
-- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version`、Windows 两个 exe 的文件版本和各平台服务端的 `--version` 中。当前为 `1.11.0`；API 尚无独立版本前缀。
+- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version`、Windows 两个 exe 的文件版本和各平台服务端的 `--version` 中。当前为 `1.12.0`；API 尚无独立版本前缀。
 - 服务端为单进程本地服务，无外部数据库、无 Redis。所有状态以本机 SQLite 与 uploads 文件为准；通话表是内存态。
 - 文件下载鉴权、无 HTTPS/TLS、无速率限制等已知边界请见 [ARCHITECTURE.md](ARCHITECTURE.md) 与根目录 [README.md](../README.md) 的“安全边界与已知限制”。

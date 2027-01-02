@@ -1,6 +1,54 @@
 # 邻语 LANLink 验证记录
 
-## v1.11.0 — 当前版本（2026-12-31）
++## v1.12.0 — 当前版本（2027-01-02）
+
+验证目录：`E:\dsh model\lanlink`；构建/测试主机 Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2。与之前版本相同的平台限制：本机没有 Linux、macOS、HarmonyOS PC、手机真机或 Mac/Xcode，也没有可用的真实在线模型 Key 或第三方中转站账号。
+
+### 结论（2027-01-02）
+
+- 左侧导航改为纵向单列行式布局（图标 + 标签 + 徽标），客户端与服务端共用；客户端「AI 助手」页在启用公司统一模型时只展示统一模型状态卡，不再显示上游供应商、模型名、地址或密钥设置。
+- 服务端新增第三方供应商与自定义模型 API（`server/src/ai-upstream.mjs` + `server/src/ai-service.mjs` 管理接口）：支持 OpenAI Chat Completions、Anthropic Messages、Google Gemini 三协议；管理员填写协议、API 地址与密钥后验证并发现可用模型，勾选添加为模型路由，可排序、启用/停用、删除。密钥加密保存，响应仅返回 `hasKey`/`keyHint`；上游错误脱敏。新增接口：`POST /api/admin/ai/providers/discover`、`POST/PUT/DELETE /api/admin/ai/providers[/:id]`、`POST /api/admin/ai/providers/:id/models`、`POST /api/admin/ai/models/reorder`、`PUT/DELETE /api/admin/ai/models/:id`。
+- 公司统一模型：存在启用模型与启用供应商时进入统一模式，普通 AI 助手由服务端按模型顺序调用上游；某个路由失败（400/401/429/5xx/网络错误等）立即切换下一个并携带最近 24 条上下文继续回答；全部失败时客户端只收到「公司统一模型暂时不可用，请稍后重试」。每次失败写入服务端日志与 `ai_upstream_logs`（管理端可见，密钥脱敏）。管理员可屏蔽指定真人成员访问公司模型；被屏蔽成员不触发上游调用。
+- 总人格/身份回复/关键词规则：`PUT /api/admin/ai/settings` 支持 `globalPersona`、`identityReply`、`keywordRules`（`*` 前缀为包含匹配，否则精确匹配、忽略大小写与首尾空白）、`companyBlockedUsers`。命中固定回复时不调用模型；未命中时总人格进入服务端模型系统提示，不影响正常回答。
+- `bun run test:all` 退出码 0：**88 个测试通过、0 失败、1,507 条 `expect()` 断言，16 个文件，23.21 秒**。新增 `tests/ai-company.test.mjs`：7 个用例、171 条断言，覆盖模型发现与密钥保护、路由排序与自动切换携上下文、全部失败时客户端隐藏错误而服务端记录脱敏日志、成员屏蔽、总人格/身份回复/关键词规则及三协议请求结构；原有 AI 回归 `tests/ai.test.mjs`、`tests/ai-host.test.mjs`、`tests/ai-v120.test.mjs` 11 个用例、226 条断言继续通过。
+- `bun run test:ui`：**26 步冒烟全部通过，0 条 console.error**；`bun run test:client` 两个 Electron 主进程 mock 场景 PASS；`bun run runtime:verify` 退出码 0（内置 DSH 0.3.0-rc.4 对本地 mock Messages API 验证通过）；`bun run web:build`（assets/app.js 663,520 B、assets/app.css 166,849 B）与 `bun run web:embed` 成功。
+- 版本与元数据：Windows Server FileVersion `1.12.0.0`、Client FileVersion `1.12.0`；`release/LANLink-Server.exe --version` 输出 `LANLink Server 1.12.0`；aapt 读取 Android APK 为 versionCode 202 / versionName 1.12.0；HarmonyOS HAP `pack.info` 为 versionCode 2000002 / versionName 1.12.0；macOS package 与 iOS `MARKETING_VERSION` 更新为 1.12.0。Android/HarmonyOS/iOS/macOS 壳已重建，未在设备上运行。
+- `release/update-manifest.json` **3,628 B**、SHA-256 `349b1aeb32733d7b2ad44c9fcecb97bab22afe87eb20d080bc57dec951c70bac`，`keyId=lanlink-9f7ed0460774`，含 8 个平台/类型条目，已用对应公钥经 `verifyFeed` 离线验签通过（当前 1.11.0 → 清单 1.12.0，7 行说明）。`release/SHA256SUMS.txt` **1,421 B**、SHA-256 `a7b995a2e324cae6d060e3d08a4a2b6f3635b64bf57a0586cfca6e905376492a`，逐项重算的 15 个附件（14 个平台产物 + manifest）全部匹配；共 16 个发布文件。签名私钥仅在 gitignored 开发缓存，不入库、不进产物。
+- 构建：5 个服务端目标、Windows 便携客户端、Linux 两个完整客户端、macOS 两个连接壳、Android APK、HarmonyOS HAP、iOS 源码 zip 与 HarmonyOS PC 打包全部重建。Windows 首次统一构建在 macOS 图标步骤因默认 Python 缺 Pillow 停止，已改用工作区自带 Python（Pillow）重跑完成 macOS 壳与 HarmonyOS PC 包。跨目标构建覆盖生成的内嵌模块后，已用 `bun scripts/embed-frp.mjs --target=win32-x64` 与 `bun scripts/embed-moli.mjs --target=win32-x64` 恢复 Windows 内嵌资源，再运行全量测试全部通过。
+
+### v1.12.0 构建与产物（14 个平台产物 + 签名更新清单）
+
+| 发布文件 | 字节数 | SHA-256 | 说明 |
+| --- | ---: | --- | --- |
+| `LANLink-Android-1.12.0.apk` | 1,277,187 | `f2f7f004b1d60f4c37ef35d427e7994dfbf5a341b6b48d7b9c2372af6ba65da9` | WebView 壳，调试签名，versionCode 202 / versionName 1.12.0 |
+| `LANLink-Client-Linux-arm64.tar.gz` | 356,799,607 | `aad823af282f8a3cb02b60f0b9c60f53af1fa4c24468ac85d2c9eb9125e12b57` | Electron 45.8.2 完整客户端，含目标 Moli 资源与 DSH，目录归档 |
+| `LANLink-Client-Linux-x64.tar.gz` | 362,132,035 | `fb64d2d7decfe5e51707fa180f89ddf4915568c5991128208399625287e8a618` | Electron 45.8.2 完整客户端，含目标 Moli 资源与 DSH，目录归档 |
+| `LANLink-Client.exe` | 309,603,502 | `f3df8678173675979851497211a763906782aff9ad40fc6eaebf02f3c9584c4a` | Windows x64 便携版；FileVersion 1.12.0；含 Moli 资源 |
+| `LANLink-HarmonyOS-1.12.0.hap` | 167,194 | `b5f0ea0d15c9ce8d5e7bd84656c23b7222ca39e67ebdb2f4a08119e7ea3e90be` | ArkUI/ArkWeb，未签名，versionCode 2000002 / versionName 1.12.0 |
+| `LANLink-Server-HarmonyOS-PC-arm64.tar.gz` | 317,150,659 | `0d25df15a1207ae397d397377baaad17b79c489e0c17627792a97690b27bac7f` | arm64 Linux 服务端 + 启动脚本；仅限 Linux 兼容环境的 HarmonyOS PC |
+| `LANLink-Server-Linux-arm64` | 405,737,975 | `637d2177a606df655cacb394a11adf95865769a1b0398a0581ad514ae954c00f` | ELF AArch64；目标 Linux arm64，内嵌 DSH、frpc、Moli 与更新 helper |
+| `LANLink-Server-Linux-x64` | 430,356,298 | `7c668910225c8c58ead6f4e61565f0ee15f143c7ac360c86968c7e0373d9018c` | ELF x86-64；目标 Linux x64，内嵌 DSH、frpc、Moli 与更新 helper |
+| `LANLink-Server-macOS-arm64` | 359,816,947 | `c5052051f9f8df02a97d95942b06a2b533cdec7b7f527da7f1bede198c024af1` | Mach-O arm64；未签名/未公证；只提示手动更新 |
+| `LANLink-Server-macOS-x64` | 382,435,015 | `7a0827b8d936b157986bad0ccef4c59d489cc62095706c9affb9cd0a95a2ff11` | Mach-O x64；未签名/未公证；只提示手动更新 |
+| `LANLink-Server.exe` | 389,965,820 | `3150ec5476425e02c81c1b68acd83208df52b81fdcdcb73be3998940f90f6857` | Windows x64；FileVersion 1.12.0.0；`--version` 输出 `LANLink Server 1.12.0` |
+| `LANLink-iOS-1.12.0-source.zip` | 9,498 | `3c7df093c5b0ddb40339204b7a63e15b9664846be3ea75cfe28639341b621e7b` | 仅 Xcode 工程 + Swift/Info.plist，**不是 IPA**；MARKETING_VERSION 1.12.0 |
+| `LANLink-macOS-1.12.0-arm64.zip` | 165,016,730 | `fe16da2e3aed3c980f6be3c7125c236ed95407ee89db1028299ed549305c8798` | Electron 轻量连接壳；无 Moli 主机资源；未在 Mac 启动 |
+| `LANLink-macOS-1.12.0-x64.zip` | 174,107,679 | `1fc70a671e21f35d772eee27325cd727428903a4f954276458fc1b4a15f95f74` | Electron 轻量连接壳；无 Moli 主机资源；未在 Mac 启动 |
+| `update-manifest.json` | 3,628 | `349b1aeb32733d7b2ad44c9fcecb97bab22afe87eb20d080bc57dec951c70bac` | Ed25519 签名清单，keyId=`lanlink-9f7ed0460774`，8 个包条目 |
+| `SHA256SUMS.txt` | 1,421 | `a7b995a2e324cae6d060e3d08a4a2b6f3635b64bf57a0586cfca6e905376492a` | 上列 15 个文件；本行哈希为校验文件自身，不包含在文件内 |
+
+### v1.12.0 验证边界
+
+- **真实在线中转未测试**：OpenAI / Anthropic / Gemini 三协议的模型发现、对话请求结构、图片映射与错误脱敏均由本地注入的 mock fetch 验证；未对真实第三方中转站、真实在线模型 Key 或真实 Anthropic/Gemini 服务发起网络调用。管理员密钥填写与验证流程的 UI 在 happy-dom 冒烟中未新增专门步骤，由构建与后端/前端逻辑测试覆盖。
+- **统一模型适用范围**：公司统一模型与服务端自动切换作用于普通 AI 助手；绑定到员工电脑的员工 Agent 仍按原有 DSH 主机路径执行（受绑定主机在线状态约束），不使用服务端统一上游路由。
+- **故障切换语义**：顺序重试当前启用路由，携带最近 24 条上下文；没有流式输出、工具调用、embedding、按用户计费或跨轮熔断。客户端不暴露上游错误详情，但管理员日志会保留脱敏后的协议状态码、模型与错误摘要。
+- **未实机运行**：Linux/macOS 的完整 Electron 客户端、所有 Linux/macOS/HarmonyOS PC 服务端、Android/HarmonyOS/iOS/macOS 轻壳只完成目标构建与包结构/哈希检查，没有真实设备启动、真实 Electron 窗口、真实多机或真实在线模型调用验证。
+- 历史版本：v1.11.0 的 Moli 更新记录保留在下节；v1.12.0 未改动 Moli 更新逻辑。
+
+---
+
+
+## v1.11.0 — 历史版本（2026-12-31）
 
 验证目录：`E:\dsh model\lanlink`；构建/测试主机 Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2。与之前版本相同的平台限制：本机没有 Linux、macOS、HarmonyOS PC、手机真机或 Mac/Xcode，也没有可用的真实在线模型 Key。
 

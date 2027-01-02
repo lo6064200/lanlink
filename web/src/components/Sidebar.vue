@@ -62,9 +62,12 @@ async function doLogout() {
     <nav class="sidebar-nav">
       <button v-for="item in navItems" :key="item.key" class="nav-item" :class="{ active: state.tab === item.key }" @click="selectTab(item.key)">
         <component :is="item.icon" :size="18" />
-        <span>{{ item.label }}</span><span v-if="item.badgeText && !item.badge" class="update-nav-badge">{{ item.badgeText }}</span>
-        <span v-if="item.key === 'chats' && totalUnread > 0" class="nav-dot"></span>
-        <span v-if="item.badge" class="nav-badge">{{ unreadText(item.badge) }}</span>
+        <span class="nav-label">{{ item.label }}</span>
+        <span v-if="item.badgeText || item.badge || (item.key === 'chats' && totalUnread > 0)" class="nav-meta">
+          <span v-if="item.badgeText && !item.badge" class="update-nav-badge">{{ item.badgeText }}</span>
+          <span v-if="item.key === 'chats' && totalUnread > 0" class="nav-dot"></span>
+          <span v-if="item.badge" class="nav-badge">{{ unreadText(item.badge) }}</span>
+        </span>
       </button>
     </nav>
 

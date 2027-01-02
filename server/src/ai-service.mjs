@@ -6,18 +6,36 @@ import { AiVault, apiKeyHint, validateApiKey } from "./ai-vault.mjs";
 import { HttpError, now } from "./util.mjs";
 import { hashPassword, hashToken, newToken } from "./security.mjs";
 import { MOLI_VERSION } from "../../shared/moli-feature.mjs";
+import { AI_PROTOCOLS, UpstreamError, chatUpstream, discoverUpstreamModels, normalizeUpstreamBase, redactUpstreamText } from "./ai-upstream.mjs";
 
 const SERVER_HOST = "server";
 const RUN_TIMEOUT_MS = 660000;
 const MAX_RUN_ERROR = 2000;
 const MAX_PROMPT_HISTORY = 16000;
 const MAX_GROUP_CHAIN = 8;
+const COMPANY_MODEL_NAME = "公司统一模型";
+const COMPANY_MODEL_UNAVAILABLE = "公司统一模型暂时不可用，请稍后重试";
+const COMPANY_MODEL_BLOCKED = "管理员已限制你使用公司 API 模型，请联系管理员";
 
 function text(value, max) { return String(value ?? "").trim().slice(0, max); }
 function asBool(value) { return value === true || value === 1 || value === "1" || value === "true"; }
 function readRow(db, key) { return db.query("SELECT value FROM settings WHERE key = ?").get(key)?.value; }
 function putRow(db, key, value) {
   db.query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
+}
+function parseArray(raw) {
+  try { const v = JSON.parse(raw || "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+function protocolLabel(id) { return AI_PROTOCOLS.find((p) => p.id === id)?.label || id; }
+function modelDto(row) {
+  return { id: row.id, providerId: row.provider_id, modelId: row.model_id, displayName: row.display_name || row.model_id, enabled: !!row.enabled, sortOrder: row.sort_order };
+}
+function providerDto(row, models) {
+  return {
+    id: row.id, providerId: row.provider_id, displayName: row.display_name, protocol: row.protocol, protocolLabel: protocolLabel(row.protocol),
+    baseUrl: row.base_url, keyHint: row.api_key_hint || "", hasKey: !!row.api_key_enc, enabled: !!row.enabled,
+    models: models.map(modelDto), createdAt: row.created_at, updatedAt: row.updated_at,
+  };
 }
 
 function agentDto(row, opts = {}) {
@@ -50,7 +68,7 @@ function hostDto(row, online) {
 
 /** AI agent, credentials, host scheduling and persistent conversation service. */
 export class AiService {
-  constructor({ db, dataDir, vault, plugins, org, sendToUser, broadcast, sendToConversation, insertMessage, insertSystemMessage }) {
+  constructor({ db, dataDir, vault, plugins, org, sendToUser, broadcast, sendToConversation, insertMessage, insertSystemMessage, fetchImpl, upstreamTimeoutMs }) {
     this.db = db;
     this.dataDir = dataDir;
     this.vault = vault || new AiVault(dataDir);
@@ -61,6 +79,8 @@ export class AiService {
     this.sendToConversation = sendToConversation;
     this.insertMessage = insertMessage;
     this.insertSystemMessage = insertSystemMessage;
+    this.fetchImpl = fetchImpl || globalThis.fetch;
+    this.upstreamTimeoutMs = Math.max(1000, Number(upstreamTimeoutMs) || 120000);
     this.stopping = false;
     this.queue = [];
     this.activeRuns = new Set();
@@ -80,6 +100,10 @@ export class AiService {
 
   getSettings() {
     const db = this.db;
+    const keywordRules = parseArray(readRow(db, "ai_keyword_rules")).map((r) => ({
+      keyword: String(r?.keyword || "").slice(0, 200), reply: String(r?.reply || "").slice(0, 4000), enabled: r?.enabled !== false,
+    })).filter((r) => r.keyword && r.reply);
+    const companyBlockedUsers = parseArray(readRow(db, "ai_company_blocked_users")).map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0);
     return {
       enabled: readRow(db, "ai_enabled") !== "0",
       allowPersonalKeys: readRow(db, "ai_allow_personal_keys") !== "0",
@@ -90,6 +114,10 @@ export class AiService {
       dshEntry: readRow(db, "ai_dsh_entry") || "",
       dshProfile: readRow(db, "ai_dsh_profile") || "sdk-minimal",
       reasoningEffort: readRow(db, "ai_reasoning_effort") || "high",
+      globalPersona: readRow(db, "ai_global_persona") || "",
+      identityReply: readRow(db, "ai_identity_reply") || "",
+      keywordRules,
+      companyBlockedUsers: [...new Set(companyBlockedUsers)],
     };
   }
 
@@ -129,9 +157,310 @@ export class AiService {
       if (!["off", "low", "high", "max"].includes(effort)) throw new HttpError(400, "深度思考强度应为 off、low、high 或 max", "BAD_REASONING_EFFORT");
       putRow(db, "ai_reasoning_effort", effort);
     }
+    if (input.globalPersona !== undefined) putRow(db, "ai_global_persona", text(input.globalPersona, 8000));
+    if (input.identityReply !== undefined) putRow(db, "ai_identity_reply", text(input.identityReply, 4000));
+    if (input.keywordRules !== undefined) {
+      if (!Array.isArray(input.keywordRules)) throw new HttpError(400, "关键词规则格式不正确", "BAD_KEYWORD_RULES");
+      if (input.keywordRules.length > 200) throw new HttpError(400, "关键词规则最多 200 条", "BAD_KEYWORD_RULES");
+      const rules = [];
+      for (const item of input.keywordRules) {
+        if (!item || typeof item !== "object") continue;
+        const keyword = text(item.keyword, 200);
+        const reply = text(item.reply, 4000);
+        if (!keyword || !reply) continue;
+        if (keyword.startsWith("*") && !keyword.slice(1).trim()) continue;
+        rules.push({ keyword, reply, enabled: item.enabled !== false });
+      }
+      putRow(db, "ai_keyword_rules", JSON.stringify(rules));
+    }
+    if (input.companyBlockedUsers !== undefined) {
+      if (!Array.isArray(input.companyBlockedUsers)) throw new HttpError(400, "屏蔽成员列表格式不正确", "BAD_BLOCKED_USERS");
+      const ids = [...new Set(input.companyBlockedUsers.map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0))].slice(0, 5000);
+      putRow(db, "ai_company_blocked_users", JSON.stringify(ids));
+    }
     this.broadcast?.({ type: "ai:update" });
     return this.getSettings();
   }
+
+  _validateProtocol(value) {
+    const protocol = text(value, 30);
+    if (!AI_PROTOCOLS.some((p) => p.id === protocol)) throw new HttpError(400, "API 协议不受支持", "BAD_PROTOCOL");
+    return protocol;
+  }
+
+  _normalizeProviderBase(protocol, value) {
+    const raw = text(value, 500);
+    if (!raw) throw new HttpError(400, "请填写 API 地址", "BAD_BASE_URL");
+    try { return normalizeUpstreamBase(protocol, raw); } catch (err) { throw new HttpError(400, err?.message || "API 地址格式不正确", "BAD_BASE_URL"); }
+  }
+
+  _providerRow(id) {
+    const numeric = Number(id);
+    if (Number.isInteger(numeric) && numeric > 0) return this.db.query("SELECT * FROM ai_providers WHERE id = ?").get(numeric) || null;
+    return this.db.query("SELECT * FROM ai_providers WHERE provider_id = ?").get(text(id, 64).toLowerCase()) || null;
+  }
+
+  _providerModels(providerRowId) {
+    return this.db.query("SELECT * FROM ai_models WHERE provider_id = ? ORDER BY sort_order, id").all(providerRowId);
+  }
+
+  _providerDto(row) { return providerDto(row, this._providerModels(row.id)); }
+
+  listProviders() {
+    const rows = this.db.query("SELECT * FROM ai_providers ORDER BY id").all();
+    const models = this.db.query("SELECT * FROM ai_models ORDER BY sort_order, id").all();
+    const byProvider = new Map();
+    for (const m of models) { if (!byProvider.has(m.provider_id)) byProvider.set(m.provider_id, []); byProvider.get(m.provider_id).push(m); }
+    return rows.map((r) => providerDto(r, byProvider.get(r.id) || []));
+  }
+
+  listUpstreamLogs(limit = 100) {
+    const n = Math.max(1, Math.min(200, Number(limit) || 100));
+    return this.db.query("SELECT * FROM ai_upstream_logs ORDER BY id DESC LIMIT ?").all(n).map((r) => ({
+      id: r.id, runId: r.run_id, providerKey: r.provider_key, modelId: r.model_id, protocol: r.protocol, status: r.status, message: r.message, createdAt: r.created_at,
+    }));
+  }
+
+  _hasCompanyModel() {
+    return !!this.db.query("SELECT m.id FROM ai_models m JOIN ai_providers p ON p.id = m.provider_id WHERE m.enabled = 1 AND p.enabled = 1 LIMIT 1").get();
+  }
+
+  _companyRoutes() {
+    return this.db.query("SELECT m.id AS model_row_id, m.model_id, m.display_name AS model_name, m.sort_order, p.id AS provider_row_id, p.provider_id AS provider_key, p.display_name AS provider_name, p.protocol, p.base_url, p.api_key_enc FROM ai_models m JOIN ai_providers p ON p.id = m.provider_id WHERE m.enabled = 1 AND p.enabled = 1 ORDER BY m.sort_order, m.id").all();
+  }
+
+  companyModelSummary() {
+    const row = this.db.query("SELECT COUNT(*) AS models, COUNT(DISTINCT m.provider_id) AS providers FROM ai_models m JOIN ai_providers p ON p.id = m.provider_id WHERE m.enabled = 1 AND p.enabled = 1").get();
+    return { active: Number(row?.models || 0) > 0, name: COMPANY_MODEL_NAME, modelCount: Number(row?.models || 0), providerCount: Number(row?.providers || 0) };
+  }
+
+  _isCompanyBlocked(userId) {
+    return this.getSettings().companyBlockedUsers.includes(Number(userId));
+  }
+
+  _matchFixedReply(prompt) {
+    const settings = this.getSettings();
+    const body = String(prompt ?? "").trim();
+    if (!body) return "";
+    const lower = body.toLowerCase();
+    for (const rule of settings.keywordRules) {
+      if (rule.enabled === false) continue;
+      const keyword = String(rule.keyword || "").trim();
+      if (!keyword) continue;
+      if (keyword.startsWith("*")) {
+        const needle = keyword.slice(1).trim().toLowerCase();
+        if (needle && lower.includes(needle)) return rule.reply;
+      } else if (lower === keyword.toLowerCase()) {
+        return rule.reply;
+      }
+    }
+    if (!settings.identityReply) return "";
+    const normalized = lower.replace(/[\s，。！？?!,.~～"“”'‘’、；;：:]/g, "");
+    const prefixes = "(?:请问|你好|您好|嗨|哈喽|hi|hello)*";
+    const patterns = [
+      new RegExp("^" + prefixes + "(?:你|您)(?:是谁|是谁呀|叫什么(?:名字)?|叫啥|叫什么呢|是哪位|是哪个|是什么(?:ai|助手|模型)?)(?:呀|啊|呢|吗|嘛|哦)*$", "i"),
+      new RegExp("^" + prefixes + "(?:请)?(?:你自己|你|您)?(?:介绍|说说|讲讲)(?:一下)?(?:你自己|你|您)?自己?(?:呀|啊|吧|呗|呢)?$", "i"),
+      new RegExp("^" + prefixes + "(?:请)?(?:介绍一下|介绍下|说说|讲讲)(?:你|您)(?:自己)?(?:呀|啊|吧|呗|呢)?$", "i"),
+    ];
+    if (patterns.some((re) => re.test(normalized))) return settings.identityReply;
+    return "";
+  }
+
+  async _discoverModelsOrThrow({ protocol, baseUrl, apiKey }) {
+    try {
+      return await discoverUpstreamModels({ protocol, baseUrl, apiKey, fetchImpl: this.fetchImpl, timeoutMs: Math.min(this.upstreamTimeoutMs, 30000) });
+    } catch (err) {
+      const status = err?.status ? "（HTTP " + err.status + "）" : "";
+      throw new HttpError(400, "验证失败：" + redactUpstreamText(String(err?.message || err), apiKey).slice(0, 300) + status, "UPSTREAM_VERIFY_FAILED");
+    }
+  }
+
+  _selectDiscoveredModels(models, requested) {
+    const discovered = new Map(models.map((m) => [m.id, m]));
+    if (requested === undefined) {
+      return models.map((m) => ({ id: m.id, displayName: text(m.displayName || m.id, 160) || m.id, enabled: true }));
+    }
+    if (!Array.isArray(requested)) throw new HttpError(400, "模型列表格式不正确", "BAD_MODELS");
+    const out = [];
+    const seen = new Set();
+    for (const item of requested) {
+      const id = text(typeof item === "string" ? item : (item?.modelId ?? item?.model_id ?? item?.id ?? ""), 200);
+      if (!id || seen.has(id)) continue;
+      const found = discovered.get(id);
+      if (!found) throw new HttpError(400, "模型「" + id.slice(0, 80) + "」不在该供应商的可用模型列表中", "BAD_MODEL");
+      seen.add(id);
+      out.push({ id, displayName: text((typeof item === "object" && (item.displayName || item.display_name)) || found.displayName || id, 160) || id, enabled: typeof item === "object" ? item.enabled !== false : true });
+    }
+    return out;
+  }
+
+  async discoverProviderModels(input = {}) {
+    let existing = null;
+    if ((input.id !== undefined && input.id !== null && input.id !== "") || (!input.apiKey && input.providerId)) {
+      existing = this._providerRow(input.id ?? input.providerId);
+      if (input.id && !existing) throw new HttpError(404, "供应商不存在", "PROVIDER_NOT_FOUND");
+    }
+    const protocol = this._validateProtocol(input.protocol ?? existing?.protocol);
+    const baseUrl = this._normalizeProviderBase(protocol, input.baseUrl ?? existing?.base_url);
+    let apiKey = "";
+    if (input.apiKey !== undefined && String(input.apiKey).trim() !== "") {
+      apiKey = validateApiKey(input.apiKey);
+      if (!apiKey) throw new HttpError(400, "API 密钥格式不正确（8–512 位，不能含空白）", "BAD_API_KEY");
+    } else if (existing) {
+      apiKey = this._decryptSafe(existing.api_key_enc);
+    }
+    if (!apiKey) throw new HttpError(400, "请填写 API 密钥", "BAD_API_KEY");
+    const models = await this._discoverModelsOrThrow({ protocol, baseUrl, apiKey });
+    return { models, protocol, baseUrl, protocolLabel: protocolLabel(protocol) };
+  }
+
+  async createProvider(input = {}) {
+    const db = this.db;
+    const providerId = text(input.providerId, 64).toLowerCase();
+    if (!/^[a-z][a-z0-9._-]{1,63}$/.test(providerId)) throw new HttpError(400, "Provider ID 需以小写字母开头，仅含小写字母、数字、点、下划线或连字符（2–64 位）", "BAD_PROVIDER_ID");
+    if (db.query("SELECT id FROM ai_providers WHERE provider_id = ?").get(providerId)) throw new HttpError(409, "Provider ID 已存在", "PROVIDER_EXISTS");
+    const displayName = text(input.displayName, 80) || providerId;
+    const protocol = this._validateProtocol(input.protocol);
+    const baseUrl = this._normalizeProviderBase(protocol, input.baseUrl);
+    if (input.apiKey === undefined || input.apiKey === null || String(input.apiKey).trim() === "") throw new HttpError(400, "请填写 API 密钥", "BAD_API_KEY");
+    const apiKey = validateApiKey(input.apiKey);
+    if (!apiKey) throw new HttpError(400, "API 密钥格式不正确（8–512 位，不能含空白）", "BAD_API_KEY");
+    const discovered = await this._discoverModelsOrThrow({ protocol, baseUrl, apiKey });
+    const selected = this._selectDiscoveredModels(discovered, input.models);
+    const ts = now();
+    let providerRowId = 0;
+    db.transaction(() => {
+      const res = db.query("INSERT INTO ai_providers (provider_id, display_name, protocol, base_url, api_key_enc, api_key_hint, enabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(providerId, displayName, protocol, baseUrl, this.vault.encrypt(apiKey), apiKeyHint(apiKey), input.enabled === false ? 0 : 1, ts, ts);
+      providerRowId = Number(res.lastInsertRowid);
+      let sort = Number(db.query("SELECT COALESCE(MAX(sort_order), 0) AS n FROM ai_models").get()?.n || 0);
+      for (const m of selected) {
+        sort += 1;
+        db.query("INSERT OR IGNORE INTO ai_models (provider_id, model_id, display_name, enabled, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(providerRowId, m.id, m.displayName, m.enabled === false ? 0 : 1, sort, ts, ts);
+      }
+    })();
+    this.broadcast?.({ type: "ai:update" });
+    return this._providerDto(this._providerRow(providerRowId));
+  }
+
+  async updateProvider(id, input = {}) {
+    const db = this.db;
+    const row = this._providerRow(id);
+    if (!row) throw new HttpError(404, "供应商不存在", "PROVIDER_NOT_FOUND");
+    const protocol = input.protocol !== undefined ? this._validateProtocol(input.protocol) : row.protocol;
+    const baseUrl = input.baseUrl !== undefined ? this._normalizeProviderBase(protocol, input.baseUrl) : row.base_url;
+    const displayName = input.displayName !== undefined ? text(input.displayName, 80) : row.display_name;
+    if (!displayName) throw new HttpError(400, "显示名称不能为空", "BAD_DISPLAY_NAME");
+    const enabled = input.enabled !== undefined ? asBool(input.enabled) : !!row.enabled;
+    let apiKeyEnc = row.api_key_enc;
+    let hint = row.api_key_hint;
+    let keyChanged = false;
+    let clearKey = false;
+    let newKey = "";
+    if (input.clearKey === true) {
+      apiKeyEnc = ""; hint = ""; clearKey = true;
+    } else if (input.apiKey !== undefined && String(input.apiKey).trim() !== "") {
+      newKey = validateApiKey(input.apiKey);
+      if (!newKey) throw new HttpError(400, "API 密钥格式不正确（8–512 位，不能含空白）", "BAD_API_KEY");
+      apiKeyEnc = this.vault.encrypt(newKey); hint = apiKeyHint(newKey); keyChanged = true;
+    }
+    const baseChanged = protocol !== row.protocol || baseUrl !== row.base_url;
+    if (!clearKey && (keyChanged || baseChanged)) {
+      const key = keyChanged ? newKey : this._decryptSafe(row.api_key_enc);
+      if (!key) throw new HttpError(400, "请填写 API 密钥", "BAD_API_KEY");
+      await this._discoverModelsOrThrow({ protocol, baseUrl, apiKey: key });
+    }
+    db.query("UPDATE ai_providers SET display_name = ?, protocol = ?, base_url = ?, api_key_enc = ?, api_key_hint = ?, enabled = ?, updated_at = ? WHERE id = ?").run(displayName, protocol, baseUrl, apiKeyEnc, hint, enabled ? 1 : 0, now(), row.id);
+    this.broadcast?.({ type: "ai:update" });
+    return this._providerDto(this._providerRow(row.id));
+  }
+
+  deleteProvider(id) {
+    const row = this._providerRow(id);
+    if (!row) throw new HttpError(404, "供应商不存在", "PROVIDER_NOT_FOUND");
+    this.db.query("DELETE FROM ai_models WHERE provider_id = ?").run(row.id);
+    this.db.query("DELETE FROM ai_providers WHERE id = ?").run(row.id);
+    this.broadcast?.({ type: "ai:update" });
+    return { ok: true };
+  }
+
+  async addProviderModels(id, input = {}) {
+    const db = this.db;
+    const row = this._providerRow(id);
+    if (!row) throw new HttpError(404, "供应商不存在", "PROVIDER_NOT_FOUND");
+    const key = this._decryptSafe(row.api_key_enc);
+    if (!key) throw new HttpError(400, "该供应商尚未配置 API 密钥，请先编辑供应商并填写密钥", "BAD_API_KEY");
+    const discovered = await this._discoverModelsOrThrow({ protocol: row.protocol, baseUrl: row.base_url, apiKey: key });
+    // An empty request means "add every discovered model not present yet".
+    let requested = input.models;
+    if (requested === undefined) {
+      const existing = new Set(this._providerModels(row.id).map((m) => m.model_id));
+      requested = discovered.filter((m) => !existing.has(m.id)).map((m) => m.id);
+      if (!requested.length) throw new HttpError(400, "没有可添加的新模型", "NO_NEW_MODELS");
+    }
+    const selected = this._selectDiscoveredModels(discovered, requested);
+    const existing = new Set(this._providerModels(row.id).map((m) => m.model_id));
+    const fresh = selected.filter((m) => !existing.has(m.id));
+    if (!fresh.length) throw new HttpError(400, selected.length ? "所选模型均已添加" : "请至少选择一个模型", "NO_NEW_MODELS");
+    const ts = now();
+    let sort = Number(db.query("SELECT COALESCE(MAX(sort_order), 0) AS n FROM ai_models").get()?.n || 0);
+    db.transaction(() => {
+      for (const m of fresh) {
+        sort += 1;
+        db.query("INSERT OR IGNORE INTO ai_models (provider_id, model_id, display_name, enabled, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(row.id, m.id, m.displayName, m.enabled === false ? 0 : 1, sort, ts, ts);
+      }
+      db.query("UPDATE ai_providers SET updated_at = ? WHERE id = ?").run(ts, row.id);
+    })();
+    this.broadcast?.({ type: "ai:update" });
+    return this._providerDto(this._providerRow(row.id));
+  }
+
+  updateModel(id, input = {}) {
+    const row = this.db.query("SELECT * FROM ai_models WHERE id = ?").get(Number(id));
+    if (!row) throw new HttpError(404, "模型不存在", "MODEL_NOT_FOUND");
+    const enabled = input.enabled !== undefined ? asBool(input.enabled) : !!row.enabled;
+    const displayName = input.displayName !== undefined ? (text(input.displayName, 160) || row.model_id) : row.display_name;
+    this.db.query("UPDATE ai_models SET display_name = ?, enabled = ?, updated_at = ? WHERE id = ?").run(displayName, enabled ? 1 : 0, now(), row.id);
+    this.broadcast?.({ type: "ai:update" });
+    return modelDto(this.db.query("SELECT * FROM ai_models WHERE id = ?").get(row.id));
+  }
+
+  deleteModel(id) {
+    const row = this.db.query("SELECT * FROM ai_models WHERE id = ?").get(Number(id));
+    if (!row) throw new HttpError(404, "模型不存在", "MODEL_NOT_FOUND");
+    this.db.query("DELETE FROM ai_models WHERE id = ?").run(row.id);
+    this.broadcast?.({ type: "ai:update" });
+    return { ok: true };
+  }
+
+  reorderModels(ids) {
+    if (!Array.isArray(ids)) throw new HttpError(400, "模型排序列表格式不正确", "BAD_MODEL_ORDER");
+    const rows = this.db.query("SELECT id FROM ai_models ORDER BY sort_order, id").all();
+    const existing = new Set(rows.map((r) => r.id));
+    const ordered = [];
+    for (const raw of ids) {
+      const id = Number(raw);
+      if (existing.has(id) && !ordered.includes(id)) ordered.push(id);
+    }
+    for (const r of rows) if (!ordered.includes(r.id)) ordered.push(r.id);
+    const ts = now();
+    this.db.transaction(() => {
+      ordered.forEach((id, index) => this.db.query("UPDATE ai_models SET sort_order = ?, updated_at = ? WHERE id = ?").run(index + 1, ts, id));
+    })();
+    this.broadcast?.({ type: "ai:update" });
+    return this.listProviders();
+  }
+
+  _logUpstreamError(runId, route, err, apiKey) {
+    const message = redactUpstreamText(String(err?.message || err || "上游模型调用失败"), apiKey).slice(0, 1000);
+    const status = Number(err?.status) || 0;
+    console.error("[LANLink ai] 上游模型错误 run=" + runId + " provider=" + route.provider_key + " model=" + route.model_id + " protocol=" + route.protocol + " status=" + status + " message=" + message);
+    try {
+      this.db.query("INSERT INTO ai_upstream_logs (run_id, provider_key, model_id, protocol, status, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(runId, route.provider_key, route.model_id, route.protocol, status, message, now());
+    } catch (logErr) {
+      console.error("[LANLink ai] 写入上游错误日志失败:", logErr?.message || logErr);
+    }
+  }
+
 
   _agentRows() {
     return this.db.query("SELECT a.*, u.nickname, u.username, u.avatar FROM ai_agents a JOIN users u ON u.id = a.user_id ORDER BY a.id").all();
@@ -236,7 +565,7 @@ export class AiService {
 
   resolveCredential(userId) {
     const settings = this.getSettings();
-    const company = this._decryptSafe(this._companyCredential()?.company_key_enc);
+    const company = this._isCompanyBlocked(userId) ? "" : this._decryptSafe(this._companyCredential()?.company_key_enc);
     const own = this._credential(userId);
     const personal = settings.allowPersonalKeys ? this._decryptSafe(own?.personal_key_enc) : "";
     const prefer = own?.prefer === "personal" ? "personal" : "company";
@@ -254,9 +583,14 @@ export class AiService {
     const settings = this.getSettings();
     const own = this._credential(userId);
     const pref = this.db.query("SELECT host_id FROM ai_user_prefs WHERE user_id = ?").get(userId);
+    const companyActive = this._hasCompanyModel();
+    const companyReady = companyActive && this._companyRoutes().some((r) => !!this._decryptSafe(r.api_key_enc));
+    const companyBlocked = settings.companyBlockedUsers.includes(Number(userId));
+    const readyForUser = companyReady && !companyBlocked;
     return {
       enabled: settings.enabled, allowPersonalKeys: settings.allowPersonalKeys,
-      model: settings.model, provider: settings.provider,
+      model: companyActive ? "company" : settings.model, provider: companyActive ? "company" : settings.provider,
+      companyModel: { active: companyActive, name: COMPANY_MODEL_NAME, ready: readyForUser, blocked: companyBlocked },
       hasCompanyKey: this.companyKeyStatus().set,
       companyKey: this.companyKeyStatus(), personalKey: this.personalKeyStatus(userId),
       prefer: own?.prefer === "personal" ? "personal" : "company",
@@ -495,6 +829,10 @@ export class AiService {
       if (!conn || conn.userId !== employeeHost.user_id) return null;
       return this.hostBusy.has(employeeHost.id) ? null : employeeHost.id;
     }
+    // With at least one enabled third-party provider/model, every ordinary
+    // assistant uses the server-side unified model route; the user's host and
+    // key preferences stay in the database but no longer pick an upstream.
+    if (this._hasCompanyModel()) return SERVER_HOST;
     // Server plugins contain local code/prompt files that an independent host
     // cannot read. Run such conversations on the server only; if it is busy,
     // return null so the run waits in the queue instead of losing its plugins.
@@ -547,8 +885,8 @@ export class AiService {
     // bound employee's computer. Only the built-in host receives server-local
     // plugin files; a remote host materializes its own trusted feature files.
     const pluginCtx = this.plugins
-      ? this.plugins.runContextForUser(run.user_id)
-      : { patchPaths: [], moduleDirs: [], skillPrompt: "", hostFeatures: [] };
+      ? this.plugins.runContextForUser(run.user_id, { runId: run.id, conversationId: run.conversation_id, userId: run.user_id, agentId: run.agent_id, hosted: hostId !== SERVER_HOST })
+      : { patchPaths: [], moduleDirs: [], skillPrompt: "", hostFeatures: [], bridge: null };
     const hostFeatures = Array.isArray(pluginCtx.hostFeatures) ? pluginCtx.hostFeatures : [];
     const pluginPatchPaths = hostId === SERVER_HOST ? pluginCtx.patchPaths : [];
     const pluginModuleDirs = hostId === SERVER_HOST ? pluginCtx.moduleDirs : [];
@@ -585,7 +923,7 @@ export class AiService {
       runId: run.id, conversationId: run.conversation_id, agentId: run.agent_id, userId: jobUserId,
       prompt, history: this._buildHistory(run, agentRow),
       resume, dshSessionId: resume ? session.dsh_session_id : "", newSessionId: crypto.randomUUID(),
-      persona: agentRow.persona, description: agentRow.description, agentName: agentRow.nickname,
+      persona: [settings.globalPersona, agentRow.persona].filter(Boolean).join("\n\n"), description: agentRow.description, agentName: agentRow.nickname,
       agentUserId: agentRow.user_id,
       runtime: { command: settings.dshCommand, entry: settings.dshEntry, profile: settings.dshProfile },
       provider: settings.provider, model: settings.model, apiBaseUrl: settings.baseUrl,
@@ -593,6 +931,7 @@ export class AiService {
       reasoningEffort: settings.reasoningEffort,
       timeoutMs: RUN_TIMEOUT_MS - 60000, apiKey: credential.apiKey, apiKeySource: credential.source,
       pluginPatchPaths, pluginModuleDirs, hostFeatures, skillPrompt,
+      ...(pluginCtx.bridge ? { pluginBridge: pluginCtx.bridge } : {}),
     };
   }
 
@@ -806,13 +1145,116 @@ export class AiService {
     }
   }
 
+  _buildUpstreamTurns(run, agentRow, isGroup) {
+    const rows = this.db.query("SELECT m.content, m.sender_id, u.nickname FROM messages m LEFT JOIN users u ON u.id = m.sender_id WHERE m.conversation_id = ? AND m.id < ? AND m.revoked_at IS NULL AND m.type = 'text' AND m.sender_id IS NOT NULL ORDER BY m.id DESC LIMIT 24").all(run.conversation_id, run.prompt_message_id || 0).reverse();
+    const turns = [];
+    for (const row of rows) {
+      let content = String(row.content || "").trim();
+      if (!content || content.startsWith("⚠️ AI 助手运行失败")) continue;
+      const self = Number(row.sender_id) === Number(agentRow.user_id);
+      content = content.slice(0, 4000);
+      if (isGroup && !self) content = "[" + (row.nickname || "成员") + "] " + content;
+      turns.push({ role: self ? "assistant" : "user", content });
+    }
+    let total = turns.reduce((n, t) => n + t.content.length, 0);
+    while (turns.length && total > MAX_PROMPT_HISTORY) { total -= turns[0].content.length; turns.shift(); }
+    // Keep the transcript starting with a user turn where possible.
+    while (turns.length && turns[0].role !== "user") { total -= turns[0].content.length; turns.shift(); }
+    return turns;
+  }
+
+  _systemPromptForUpstream(agentRow, conv) {
+    const settings = this.getSettings();
+    const parts = [];
+    if (settings.globalPersona) parts.push("【公司统一设定】\n" + settings.globalPersona);
+    if (agentRow.persona) parts.push("【岗位人格】\n" + agentRow.persona);
+    if (agentRow.description) parts.push("【职责说明】\n" + agentRow.description);
+    parts.push("你是「" + (agentRow.nickname || "AI 助手") + "」，请始终以这一身份回答。");
+    if (agentRow.skills) parts.push("【岗位技能与工作规范】\n" + agentRow.skills);
+    const position = this.org?.positionOfUser(agentRow.user_id);
+    if (position) {
+      let line = "【组织职位】你是「" + position.name + "」（职级 " + position.rank + "）。";
+      if (position.canManage) {
+        const subs = this.org.subordinatesForAgent(agentRow.user_id);
+        line += "\n你拥有向下管理权限。你的下级 Agent 员工：" + (subs.length ? subs.map((s) => s.nickname + (s.position_name ? "（" + s.position_name + "）" : "")).join("、") : "（暂无）") + "。";
+        line += this._subordinateWorkContext(agentRow);
+      } else line += "\n这是非管理岗位，请专注于本职工作。";
+      parts.push(line);
+    }
+    if (conv?.type === "group") parts.push(this._groupContext(conv, agentRow));
+    return parts.join("\n\n");
+  }
+
+  async _runCompanyUpstream(run, hostId, promptRow) {
+    const settings = this.getSettings();
+    if (settings.companyBlockedUsers.includes(Number(run.user_id))) throw new Error(COMPANY_MODEL_BLOCKED);
+    const routes = this._companyRoutes();
+    if (!routes.length) throw new Error(COMPANY_MODEL_UNAVAILABLE);
+    const agentRow = this._agentRow(run.agent_id);
+    if (!agentRow) throw new Error("AI 助手不存在");
+    const conv = this.db.query("SELECT * FROM conversations WHERE id = ?").get(run.conversation_id);
+    const isGroup = conv?.type === "group";
+    const checkedImages = this._imagesForPrompt(promptRow);
+    if (checkedImages.error) throw new Error(checkedImages.error);
+    const system = this._systemPromptForUpstream(agentRow, conv);
+    const turns = this._buildUpstreamTurns(run, agentRow, isGroup);
+    let prompt = String(promptRow?.content || "").trim();
+    if (isGroup && promptRow?.sender_id) {
+      const sender = this.db.query("SELECT nickname FROM users WHERE id = ?").get(promptRow.sender_id);
+      prompt = "【群聊消息】" + (sender?.nickname || "成员") + "：\n" + prompt;
+    }
+    if (!prompt && checkedImages.images.length) prompt = "请查看并回答这条图片消息。";
+    turns.push({ role: "user", content: prompt.slice(0, 24000) });
+    for (const route of routes) {
+      let apiKey = "";
+      try {
+        apiKey = this._decryptSafe(route.api_key_enc);
+        if (!apiKey) throw new UpstreamError("供应商尚未配置 API 密钥", { status: 0 });
+        const reply = await chatUpstream({
+          protocol: route.protocol, baseUrl: route.base_url, apiKey, model: route.model_id,
+          system, turns, images: checkedImages.images, fetchImpl: this.fetchImpl, timeoutMs: this.upstreamTimeoutMs,
+        });
+        return { finalResponse: reply.text, finishReason: "completed", dshSessionId: "", persistSession: false };
+      } catch (err) {
+        // Upstream errors are for server logs only. Clients receive a single
+        // friendly error after every configured route has failed.
+        this._logUpstreamError(run.id, route, err, apiKey);
+      }
+    }
+    throw new Error(COMPANY_MODEL_UNAVAILABLE);
+  }
+
   async _startRun(run, hostId) {
     const failEarly = (message) => { this._failRun(run.id, hostId, new Error(message)); this._release(run.id, hostId); };
     try {
       const settings = this.getSettings();
       if (!settings.enabled) return failEarly("管理员已停用 AI 助手功能");
+      const promptRow = this.db.query("SELECT * FROM messages WHERE id = ?").get(run.prompt_message_id);
+      const fixedReply = this._matchFixedReply(promptRow?.content);
+      if (fixedReply) {
+        const start = now();
+        this.db.query("UPDATE ai_runs SET status = 'running', host_id = ?, started_at = ?, updated_at = ?, error = '', detail = '' WHERE id = ?").run(hostId, start, start, run.id);
+        this._emitRun(run.id);
+        this._recordWork(run.id, { kind: "status", content: "开始执行任务" });
+        this._finishSuccess(run.id, hostId, { finalResponse: fixedReply, finishReason: "completed", dshSessionId: "", persistSession: false });
+        this._release(run.id, hostId);
+        return;
+      }
+      const employeeHost = this._employeeHostForAgent(run.agent_id);
+      if (this._hasCompanyModel() && !employeeHost) {
+        const start = now();
+        this.db.query("UPDATE ai_runs SET status = 'running', host_id = ?, started_at = ?, updated_at = ?, error = '', detail = '' WHERE id = ?").run(hostId, start, start, run.id);
+        this._emitRun(run.id);
+        this._recordWork(run.id, { kind: "status", content: "开始执行任务" });
+        this._runCompanyUpstream(run, hostId, promptRow).then((result) => {
+          this._finishSuccess(run.id, hostId, result);
+        }).catch((err) => {
+          this._failRun(run.id, hostId, err);
+        }).finally(() => { this._release(run.id, hostId); });
+        return;
+      }
       const credential = this.resolveCredential(run.user_id);
-      if (!credential) return failEarly("尚未配置可用的 AI 密钥。请管理员配置公司密钥，或在个人设置中填写自己的 API key。");
+      if (!credential) return failEarly(this._isCompanyBlocked(run.user_id) ? COMPANY_MODEL_BLOCKED : "尚未配置可用的 AI 密钥。请管理员配置公司密钥，或在个人设置中填写自己的 API key。");
       const start = now();
       this.db.query("UPDATE ai_runs SET status = 'running', host_id = ?, started_at = ?, updated_at = ?, error = '', detail = '' WHERE id = ?").run(hostId, start, start, run.id);
       this._emitRun(run.id);
@@ -869,7 +1311,8 @@ export class AiService {
     if (!run || run.status !== "running" || run.host_id !== hostId) return;
     const reply = String(result.finalResponse || "").trim();
     if (!reply) { this._failRun(runId, hostId, new Error("AI 没有返回文本内容")); return; }
-    if (!result.dshSessionId) { this._failRun(runId, hostId, new Error("AI 主机未返回会话标识")); return; }
+    const persistSession = result.persistSession !== false;
+    if (persistSession && !result.dshSessionId) { this._failRun(runId, hostId, new Error("AI 主机未返回会话标识")); return; }
     const agentRow = this._agentRow(run.agent_id);
     if (!agentRow) { this._failRun(runId, hostId, new Error("AI 助手不存在")); return; }
     try {
@@ -878,9 +1321,9 @@ export class AiService {
       const mentioned = this._mentionedAgents(run.conversation_id, finalText, [], agentRow.user_id).map((a) => a.user_id);
       const inserted = this.insertMessage(run.conversation_id, agentRow.user_id, finalText, mentioned);
       const ts = now();
-      if (conv?.type === "group") {
+      if (persistSession && conv?.type === "group") {
         this.db.query("INSERT INTO ai_agent_sessions (conversation_id, agent_id, dsh_session_id, host_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id, agent_id) DO UPDATE SET dsh_session_id = excluded.dsh_session_id, host_id = excluded.host_id, updated_at = excluded.updated_at").run(run.conversation_id, run.agent_id, String(result.dshSessionId), hostId, ts, ts);
-      } else {
+      } else if (persistSession) {
         this.db.query("INSERT INTO ai_sessions (conversation_id, agent_id, user_id, dsh_session_id, host_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET agent_id = excluded.agent_id, user_id = excluded.user_id, dsh_session_id = excluded.dsh_session_id, host_id = excluded.host_id, updated_at = excluded.updated_at").run(run.conversation_id, run.agent_id, run.user_id, String(result.dshSessionId), hostId, ts, ts);
       }
       this.db.query("UPDATE ai_runs SET status = 'done', detail = ?, error = '', finished_at = ?, updated_at = ? WHERE id = ? AND status = 'running'").run(text(result.finishReason || "completed", 100), ts, ts, runId);

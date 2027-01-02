@@ -1,6 +1,6 @@
 # 邻语 LANLink 功能清单
 
-本文记录截至 **v1.11.0** 在服务端、Web/H5、Windows/Linux 桌面端、轻量 macOS 壳与 Android/HarmonyOS/iOS 原生壳中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
+本文记录截至 **v1.12.0** 在服务端、Web/H5、Windows/Linux 桌面端、轻量 macOS 壳与 Android/HarmonyOS/iOS 原生壳中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
 
 ## 1. 账号、个人资料与安全
 
@@ -114,6 +114,9 @@
 - **视觉、联网与深度思考**：Agent 可以看图理解图片；启用 `web_search` 与 `web_fetch` 联网搜索并读取网页；深度思考强度可设为 off/low/high/max（默认 high），随 DSH initialize 下发。默认模型 `deepseek-flash`（支持图片与工具），provider `deepseek-official`。这些能力依赖兼容的模型/接口与有效 API Key。
 - **安全边界**：API Key 在服务端用 AES-256-GCM 加密；DSH 子进程的终端/Shell/本地文件工具和会话日志上传被显式关闭，仅开启联网所需 `web_search`/`web_fetch`；运行使用独立 DSH_HOME 与工作区。使用设备主机时，解密后的 Key 与本次图片会经局域网明文 WebSocket 传给该受信任设备。请只使用可信模型服务商，不要把公网不可信 URL 随意交给 Agent 读取。
 - **未提供**：普通 AI 助手的群聊内机器人/群 @ 自动回复（v1.5.0 的员工 Agent 例外，见第 14 节）、语音/视频/文档理解、流式输出、运行中取消、逐用户用量/配额/计费、自定义工具/MCP、代码执行或自动执行任务。AI 相关测试用真实内置 DSH + 本地模拟 Messages API 验证图片块、联网工具声明与 reasoningEffort；未使用真实 LLM Key 做在线回答/搜索质量测试。
+- **公司统一模型与第三方供应商（v1.12.0）**：管理后台可添加 OpenAI Chat Completions、Anthropic Messages、Google Gemini 协议的第三方中转/自定义模型 API，填写 API 地址与密钥后验证并获取可用模型，勾选添加为路由；支持调整调用顺序、启用/停用、删除与密钥加密保存（仅回显尾号）。管理员可调整路由顺序，启用任一模型即进入公司统一模式：普通 AI 助手由服务端按顺序调用上游，某个路由报错时自动切换下一个并携带最近对话上下文继续回答；全部失败时客户端只看到统一的不可用提示，不显示上游状态码、模型、地址或密钥，服务端日志与后台记录脱敏后的失败摘要。管理员可屏蔽指定真人成员访问公司模型；客户端只展示统一的「公司统一模型」状态，不能选择上游模型。
+- **总人格与关键词固定回复（v1.12.0）**：管理员可设置总人格（进入服务端模型调用的系统提示）、身份问题统一回复（如「你是谁」「叫什么」等）及多条关键词规则；以 `*` 开头的关键词表示包含其后文本即匹配，否则为精确匹配（忽略大小写与首尾空白）。命中当前消息时直接回复固定内容且不调用模型，未命中时不影响模型正常回答。
+- **侧栏与适用范围（v1.12.0）**：客户端与服务端左侧导航改为纵向单列行式布局（图标 + 标签 + 徽标），更美观大气。公司统一模型与自动切换目前作用于普通 AI 助手；绑定到员工电脑的员工 Agent 仍走原有 DSH 主机执行路径。
 
 ## 12. 服务端插件市场（v1.3.0）
 
@@ -144,8 +147,8 @@
 
 ## 15. 原生移动端与 macOS（v1.6.0）
 
-> v1.11.0 已把这四个客户端的版本号与附件更新到 1.11.0（v1.9.0 起这四端统一重建）；它们仍是同一套轻量连接壳。v1.8.0 起手机可只读查看远程画面（见第 17 节）。
-- **客户端矩阵**：macOS 13+ 的两个 Electron zip（x64 与 arm64；独立连接页 + 主窗口）；Android 8.0+（API 26）APK（WebView 壳，compileSdk 35 / targetSdk 34，versionCode 201 / versionName 1.11.0）；HarmonyOS HAP（ArkUI/ArkWeb，compatible/targetSdk 26.0.0，versionCode 2000001 / versionName 1.11.0，未签名）；iOS 15.0+ SwiftUI/WKWebView Xcode 工程（只有源码，不是 IPA）。详见 [MOBILE.md](MOBILE.md)。
+> v1.12.0 已把这四个客户端的版本号与附件更新到 1.12.0（v1.9.0 起这四端统一重建）；它们仍是同一套轻量连接壳。v1.8.0 起手机可只读查看远程画面（见第 17 节）。
+- **客户端矩阵**：macOS 13+ 的两个 Electron zip（x64 与 arm64；独立连接页 + 主窗口）；Android 8.0+（API 26）APK（WebView 壳，compileSdk 35 / targetSdk 34，versionCode 202 / versionName 1.12.0）；HarmonyOS HAP（ArkUI/ArkWeb，compatible/targetSdk 26.0.0，versionCode 2000002 / versionName 1.12.0，未签名）；iOS 15.0+ SwiftUI/WKWebView Xcode 工程（只有源码，不是 IPA）。详见 [MOBILE.md](MOBILE.md)。
 - **连接任意 LAN/公网服务器**：原生端先显示连接页，可输入 `http://<LAN IPv4>:3210` 或 `https://<公网 IPv4/域名>`（macOS 可省略协议），保存并探测服务器后加载同一套响应式 H5；失败时可重试或更换服务器。支持 LAN、公网 IPv4、FRP 暴露地址与 HTTPS 反向代理入口。
 - **WebView 桥接**：Android/HarmonyOS 端申请摄像头/麦克风权限、处理文件选择与下载、返回键及运行期通知；iOS 通过 WKUserContentController 把 Web Notification 转成运行时本地通知，外部链接交给系统；macOS 精简壳只保留连接/窗口能力。不是独立原生聊天 UI，也不是微信小程序。
 - **边界**：没有 APNs/FCM/UniPush 离线推送；iOS 工程未在 Mac/Xcode 编译，macOS zip 未在 Mac 上启动，Android/HarmonyOS 只验证到构建和静态版本检查；真机摄像头/麦克风/通知/WebRTC/后台行为未验证。Android 为调试签名、HarmonyOS 未签名、macOS 未开发者签名/公证；移动与 macOS 壳不自动登记 AI 工作主机，不能采集/共享屏幕或接受远程控制。详见 [SECURITY.md](../SECURITY.md) 与 [VERIFICATION.md](VERIFICATION.md)。
@@ -153,7 +156,7 @@
 ## 16. Linux 客户端与 Linux / macOS / HarmonyOS PC 服务端（v1.7.0）
 
 - **Linux 客户端**：发布 `LANLink-Client-Linux-x64.tar.gz` 与 `LANLink-Client-Linux-arm64.tar.gz`，包含 Electron 45.8.2 桌面客户端、应用 `app.asar`、带执行位的 Linux 启动器、`.desktop` 入口与对应架构内置 DSH 运行时。解压运行 `./LANLink`，连接 LAN 或公网地址；复用全部 Web IM 界面与 Linux 下的 AI 工作主机入口。仍以 glibc 用户态为目标；v1.8.0 起可共享屏幕供只读查看（远程输入仍仅 Windows），Linux 上的实际启动/AI 主机路径未实机验证。详见 [LINUX.md](LINUX.md)。
-- **跨平台单文件服务端**：新增 `LANLink-Server-Linux-x64`、`LANLink-Server-Linux-arm64`、`LANLink-Server-macOS-x64`、`LANLink-Server-macOS-arm64`，各为对应目标 Bun 编译产物，HTTP/WS、SQLite、Web UI、目标架构的 Node 26.13.1 DSH 运行时与目标平台 `frpc` 均随包；默认监听 `0.0.0.0:3210`，`--version`/健康接口为 1.11.0。未在真实 Linux/macOS 主机启动，也未实机验证 frps 隧道。
+- **跨平台单文件服务端**：新增 `LANLink-Server-Linux-x64`、`LANLink-Server-Linux-arm64`、`LANLink-Server-macOS-x64`、`LANLink-Server-macOS-arm64`，各为对应目标 Bun 编译产物，HTTP/WS、SQLite、Web UI、目标架构的 Node 26.13.1 DSH 运行时与目标平台 `frpc` 均随包；默认监听 `0.0.0.0:3210`，v1.12.0 的 `--version`/健康接口为 1.12.0。未在真实 Linux/macOS 主机启动，也未实机验证 frps 隧道。
 - **HarmonyOS PC arm64 服务端包**：`LANLink-Server-HarmonyOS-PC-arm64.tar.gz` 含 Linux arm64 服务端、`start-lanlink.sh` 与说明，面向可执行 ARM64 Linux ELF 的 HarmonyOS PC **Linux 兼容环境（Linux 子系统 / 融合开发引擎）**；它不是原生 HarmonyOS HAP 服务端，纯原生沙箱仍不能当作 Node 主机。没有 HarmonyOS PC 硬件验证；`mobile/harmony` HAP 仍是手机/平板 WebView 客户端。
 - **构建与验证支持**：`shared/platform.mjs` 统一 Windows/Linux/macOS 目标名、产物名与目标 frpc 名；`scripts/build-dsh-runtime.mjs`、`build-server.mjs`、`embed-frp.mjs` 支持 `--target` 与目标运行时/DSH 归档；`scripts/build-linux-portable.py` 生成 Linux 客户端，`scripts/build-harmony-pc-server.py` 生成 HarmonyOS PC 包；`server/src/frp-service.mjs` 按平台寻找并解压 `frpc`/`frpc.exe`。自动化 `tests/v17.test.mjs` 检查目标映射、归档哈希与 ELF/Mach-O 头/内嵌尾标，见 [VERIFICATION.md](VERIFICATION.md)。
 - **边界**：新产物为未签名构建，macOS 可能被 Gatekeeper 拦截，Linux 需保留 `chrome-sandbox` 的 setuid 位；没有 musl/Alpine、.deb/.rpm/dmg 安装器，也没有原生 HarmonyOS PC HAP 服务端。macOS 的 GUI 连接壳仍是 `mobile/macos` 轻量版而非 Linux/Windows 完整 Electron 主程序；Linux 客户端是完整 Electron 程序，v1.8.0 起可只读共享屏幕，远程输入仅 Windows。

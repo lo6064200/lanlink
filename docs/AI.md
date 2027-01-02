@@ -1,6 +1,49 @@
 # DeepSeek Harness（DSH）AI 助手集成
 
-本文说明 LANLink 的 AI 助手（v1.2.0 起内置 DSH；v1.3.0 加入服务端插件；v1.10.0 加入 Moli 智能浏览器；v1.11.0 支持其服务端官方更新）：如何内置运行 DSH、配置人格与 API Key、让 Agent 看图 / 联网检索 / 深度思考，以及设备工作主机与安全边界。AI 助手基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 SDK Runtime。**从 v1.2.0 起 DSH 与 Node 运行时随服务端 exe 和桌面客户端一起分发，不需要管理员或用户另装 Node 或 `dsh`。** 不配置 API Key 时，原有即时通讯功能完全不受影响。
+本文说明 LANLink 的 AI 助手（v1.2.0 起内置 DSH；v1.3.0 加入服务端插件；v1.10.0 加入 Moli 智能浏览器；v1.11.0 支持其服务端官方更新；**v1.12.0 新增公司统一模型、第三方中转站供应商与总人格/关键词规则**）：如何内置运行 DSH、配置人格与 API Key、让 Agent 看图 / 联网检索 / 深度思考，以及设备工作主机与安全边界。AI 助手基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 SDK Runtime。**从 v1.2.0 起 DSH 与 Node 运行时随服务端 exe 和桌面客户端一起分发，不需要管理员或用户另装 Node 或 `dsh`。** 不配置 API Key 时，原有即时通讯功能完全不受影响。
+
+## v1.12.0：公司统一模型、第三方供应商与行为规则
+
+### 1. 服务端第三方供应商与自定义模型 API
+
+管理员在「管理后台 → AI 助手」顶部「公司统一模型与供应商」中添加第三方中转站或自建网关。表单字段：Provider ID（小写字母开头的 2–64 位标识，如 `acme-gateway`）、显示名称、API 协议、API 地址、API 密钥。支持三种协议：
+
+| 协议 | 模型发现 | 对话调用 |
+| --- | --- | --- |
+| OpenAI Chat Completions（`openai`） | `GET {base}/models`，`Authorization: Bearer <key>` | `POST {base}/chat/completions` |
+| Anthropic Messages（`anthropic`） | `GET {base}/models?limit=1000`，`x-api-key` + `anthropic-version: 2023-06-01` | `POST {base}/messages`（`max_tokens: 4096`） |
+| Google Gemini（`gemini`） | `GET {base}/models?pageSize=1000&key=<key>` | `POST {base}/models/{model}:generateContent?key=<key>` |
+
+- **API 地址**只接受 `http(s)`；裸域名会自动补默认版本路径（OpenAI/Anthropic 补 `/v1`，Gemini 补 `/v1beta`），填写完整路径（如 `.../v1` 或 `.../chat/completions`）时会剥离常见后缀后复用，不重复拼接。
+- 点击「验证并获取可用模型」后，服务端用当前地址和密钥调用模型列表接口；**验证成功才能创建或保存供应商**。新建时可勾选要启用的模型（不勾选则采用全部发现模型），之后也可随时通过「管理模型 → 获取可用模型」追加。每个模型可单独启用/停用、删除；「模型调用顺序」用上移/下移调整，编号越小越先尝试。
+- 供应商密钥使用 `AiVault`（AES-256-GCM，主密钥在数据目录 `ai-master.key` 或 `LANLINK_AI_SECRET`）加密存入 `ai_providers.api_key_enc`，页面和 API 只返回 `hasKey` 与末 4 位提示，不返回明文。验证/调用失败的错误文本会把密钥及 URL 编码形式替换为 `***`。
+- **存在任一启用的供应商模型时进入公司统一模式**：所有普通 AI 助手由服务端统一调用所选供应商，不再向设备工作主机下发模型 Key，也不使用旧 DSH 单 Key 配置。客户端 `GET /api/ai/status` 只返回 `companyModel: { active, name: "公司统一模型", ready, blocked }`，`model`/`provider` 均为 `company`；AI 页面隐藏「我的 API Key」等上游配置，用户看不到供应商名称、协议、地址、模型名或上游错误。
+- **屏蔽指定会员**：管理员在「总人格与关键词规则」卡片勾选不能访问公司 API 模型的真人成员。被屏蔽成员的 `companyModel.blocked=true`、`ready=false`，发送消息只收到「管理员已限制你使用公司 API 模型，请联系管理员」，不会请求上游。解除勾选后立即恢复。屏蔽只针对公司统一模型：统一模式启用期间普通 AI 对话全部走公司模型，被屏蔽成员不会回退到个人 Key；个人 Key 只在未启用统一模型的旧 DSH 路径中按原策略使用。
+- **自动容错切换**：按模型调用顺序逐个尝试，遇到网络错误、超时、非 2xx（包括 400/401/429/5xx 等）或空响应时立即切换下一个模型，并携带同一份完整 system 提示和对话上下文重新提问；成功即返回。客户端只看到正常回答；全部失败时只显示「公司统一模型暂时不可用，请稍后重试」。每次上游失败都写入服务端 `ai_upstream_logs` 表并在服务端控制台输出 `[LANLink ai] 上游模型错误 …`（含 run、provider、model、protocol、HTTP 状态与脱敏后的错误摘要，密钥已脱敏），管理员可在供应商卡片下方「上游错误日志」查看最近 100 条。
+- **上下文携带**：服务端从会话消息中取当前提问之前最近 24 条未撤回文本消息（每条最多 4000 字、总长最多 16000 字）作为 `system + 多轮 user/assistant` 发给上游；会过滤「⚠️ AI 助手运行失败」系统消息，群聊带发送者昵称。图片随当前提问以各协议的图片块格式发送（OpenAI data URL、Anthropic base64、Gemini inlineData）。
+
+### 2. 总人格、身份回复与关键词固定回复
+
+同一张「总人格与关键词规则」卡片（`PUT /api/admin/ai/settings`）包含：
+
+- **总人格** `globalPersona`（≤8000 字）：作为「【公司统一设定】」放在每次上游调用的 system 最前面；在旧 DSH 路径中也拼入 `job.persona`。
+- **身份问题统一回复** `identityReply`（≤4000 字）：当用户询问“你是谁 / 叫什么 / 是哪位 / 介绍一下你自己”等整句身份问题时，直接回复该固定内容，不调用模型。仅匹配整句身份问题，其他包含“你”的普通问题不会触发。
+- **关键词规则** `keywordRules`（最多 200 条，每条 `{ keyword, reply, enabled }`）：按列表顺序匹配启用的规则；`keyword` 以 `*` 开头表示**包含**其后的文本（如 `*发票` 匹配“请问发票怎么开”），否则为整词精确匹配；匹配不区分大小写并去除首尾空白。命中后直接回复 `reply`，不请求上游；未命中（包括上下文无关的提问）不影响正常模型回答。规则可逐条启用/停用或删除；缺少关键词/回复或以 `*` 开头但内容为空白的规则会被忽略。
+- 固定回复优先于模型调用，也适用于员工 Agent 的私聊/群聊（命中时不派发电脑主机），但仍作为助手回复保存在会话历史中。
+
+### 3. 客户端界面
+
+- 左侧主导航改为**纵向单列**图标+文字行，每个入口占一整行，徽标和更新提示靠右排列，不再把九个入口挤成一横排；聊天会话列表仍在导航下方。
+- 公司统一模式启用后，AI 工作台展示「公司统一模型」状态卡（可用/已被管理员限制/正在准备），不再展示或允许配置个人 Key、供应商或具体模型；旧「我的 API Key」面板仅在未启用公司统一模型时保留。
+- 管理后台新增供应商编辑弹窗（验证并获取模型、勾选模型）、模型管理弹窗（追加模型、已添加模型列表）、模型调用顺序列表、上游错误日志折叠面板与总人格/关键词/屏蔽成员卡片。
+
+### 4. v1.12.0 安全与边界
+
+- 上游模型调用由服务端发起，只接受管理员配置的 http/https 地址；不向普通成员暴露地址、模型名与错误详情。管理员仍可查看脱敏后的上游错误日志。
+- 绑定电脑的**员工 Agent**仍走原有 DSH 主机路径（保留设备端 Moli/插件能力），不使用公司统一上游模型；其系统提示同样拼入 `globalPersona`。固定回复对员工会话也先生效。
+- 自动切换只对同一轮请求按顺序重试，不改变历史消息，不做跨轮负载均衡、重试退避或按模型限流；每次失败尝试都可能产生上游费用。没有逐用户 token 配额/计费。
+- 三种协议只覆盖文本/图片对话与模型发现，不实现流式输出、工具调用（function calling）、推理参数透传或 embeddings；需要联网搜索/文件工具时仍应使用旧 DSH 路径或兼容网关的相应能力。
+- 测试见 `tests/ai-company.test.mjs`（7 个用例/171 条断言，使用注入的 mock fetch，不访问真实中转站）。
 
 ## 能做什么（v1.2.0）
 
@@ -161,6 +204,7 @@
 - `scripts/verify-dsh-runtime.mjs`：离线 mock Messages API 验证（`bun run runtime:verify`）
 - `shared/ai-host.mjs`：Electron 设备主机管理器（重连、串行执行、日志脱敏）
 - `client/main.cjs`、`client/preload.cjs`、`web/src/components/AiView.vue`、`web/src/components/AdminAiPanel.vue`
-- 测试：`tests/ai.test.mjs`、`tests/ai-host.test.mjs`、`tests/ai-v120.test.mjs`、`tests/ui-smoke.mjs`（步骤 11–13）
+- 测试：`tests/ai.test.mjs`、`tests/ai-host.test.mjs`、`tests/ai-v120.test.mjs`、`tests/ai-company.test.mjs`（v1.12 公司统一模型/供应商/关键词规则）、`tests/ui-smoke.mjs`（步骤 11–13）
+- `server/src/ai-upstream.mjs`：v1.12 第三方上游协议适配（OpenAI Chat Completions / Anthropic Messages / Gemini）、模型发现与错误脱敏
 
 DeepSeek Harness 项目：<https://github.com/deepseek-ai/deepseek-harness>。LANLink 通过其 npm SDK Runtime 的子进程协议调用，不修改 DSH 源码。

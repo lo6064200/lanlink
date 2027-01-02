@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { state, loadAdminPlugins, installBuiltinPlugin, adminPluginAction, uploadAdminPlugin, adminMoliUpdateAction, loadMarketplace, toast } from "../store/index.js";
 import { Puzzle, Upload, Loader2, RefreshCw, Package, Trash2, RotateCcw, PowerOff, ShieldCheck, FileArchive, CheckCircle2, Users, Info, Server, Wrench, Sparkles } from "lucide-vue-next";
 
+import { api } from "../utils/http.js";
 const busy = ref("");
 const uploading = ref(false);
 const fileInput = ref(null);
@@ -11,10 +12,17 @@ const records = computed(() => state.admin.plugins.items || []);
 const catalog = computed(() => state.admin.plugins.catalog || []);
 const stats = computed(() => state.admin.plugins.stats || { total: 0, installed: 0, userInstalls: 0 });
 const loaded = computed(() => !!state.admin.plugins.loaded);
+const hosted = ref([]);
+const hostedBusy = ref("");
+const hostedDrafts = ref({});
+const hostedError = ref("");
+function hostedDraft(p) { if (!hostedDrafts.value[p.id]) hostedDrafts.value[p.id] = { ...(p.settings || {}), routes: (p.settings?.routes || []).map(r => ({ ...r })) }; return hostedDrafts.value[p.id]; }
+async function refreshHosted() { try { const r = await api("/api/admin/plugins/hosted"); hosted.value = r.plugins || []; hostedError.value = ""; } catch (e) { hostedError.value = e.message || "无法读取托管插件"; } }
+async function saveHosted(p) { hostedBusy.value = p.id; try { const d = hostedDraft(p); if (Array.isArray(d.routes)) d.routes = d.routes.map(r => { const route = { ...r }; if (!route.apiKey) delete route.apiKey; return route; }); const config = p.settings ? d : {}; const r = await api("/api/admin/plugins/hosted/" + p.id, { method: "PUT", body: { enabled: p.enabled, config } }); hosted.value = hosted.value.map(x => x.id === p.id ? r.plugin : x); delete hostedDrafts.value[p.id]; hostedError.value = ""; } catch (e) { hostedError.value = e.message || "保存失败"; } finally { hostedBusy.value = ""; } }
 const moliUpdate = computed(() => state.admin.plugins.moliUpdate || null);
 const moliBusy = computed(() => busy.value.startsWith("moli:"));
 
-onMounted(() => { loadAdminPlugins(); });
+onMounted(() => { loadAdminPlugins(); refreshHosted(); });
 
 function recordFor(item) { return records.value.find((row) => row.source === "builtin" && row.slug === item.id) || null; }
 function refreshMarketplaceIfLoaded() { if (state.plugins.loaded) loadMarketplace(); }
@@ -202,6 +210,40 @@ async function uploadPlugin() {
         <p>{{ moliUpdate.latest.notes }}</p>
       </details>
     </section>
+
+      <section class="panel plugin-admin-block hosted-admin-plugins">
+        <div class="plugin-admin-block-head">
+          <h3><Server :size="17" /> 服务端托管集成</h3>
+          <span>仅管理员配置 · 不安装上游服务</span>
+        </div>
+        <p>内置桥接与原生服务端工具在各 AI 任务中按需授权；配置服务需使用 HTTPS，本机回环地址可用 HTTP。上游凭证保存在服务器，不回显原值。
+        </p>
+        <p v-if="hostedError" role="alert" class="hosted-config-error">{{ hostedError }}</p>
+        <div v-if="!hosted.length && !hostedError" class="plugin-admin-empty">无法读取托管集成，请刷新重试。</div>
+        <article v-for="p in hosted" :key="p.id" class="plugin-admin-record hosted-setting" :class="{ off: !p.enabled }">
+          <div class="plugin-admin-record-main">
+            <label class="hosted-switch"><input type="checkbox" :checked="p.id === 'dsh-memory' ? true : p.enabled" :disabled="p.id === 'dsh-memory' || hostedBusy === p.id" @change="p.enabled = $event.target.checked" /><strong>{{ p.name }}</strong></label>
+            <span>{{ p.mode }} · {{ p.version }} · {{ p.id === "dsh-memory" ? "服务端内置存储，默认启用" : p.enabled ? "已启用" : "未启用" }}</span>
+            <p>{{ p.note }}</p>
+            <div v-if="hostedDraft(p).baseUrl !== undefined" class="hosted-fields">
+              <label>服务地址<input v-model.trim="hostedDraft(p).baseUrl" type="url" placeholder="https://内网或第三方服务地址" autocomplete="off" /></label>
+              <label>API Key<input v-model.trim="hostedDraft(p).apiKey" type="password" :placeholder="p.hasKey ? '已保存（留空保持原值）' : '输入服务凭证'" autocomplete="new-password" /></label>
+              <label v-if="!p.routes">模型<input v-model.trim="hostedDraft(p).model" type="text" placeholder="例如视觉模型名称" autocomplete="off" /></label>
+            </div>
+            <div v-if="p.id === 'weknora' || p.id === 'hindsight-cn'" class="hosted-fields"><label>租户 ID<input v-model.trim="hostedDraft(p).tenantId" type="text" autocomplete="off" /></label></div>
+            <div v-if="p.id === 'openviking'" class="hosted-fields"><label>账户 ID<input v-model.trim="hostedDraft(p).account" type="text" autocomplete="off" /></label><label>用户 ID<input v-model.trim="hostedDraft(p).user" type="text" autocomplete="off" /></label></div>
+            <div v-for="(route, i) in hostedDraft(p).routes || []" :key="i" class="hosted-fields">
+              <label>路由名<input v-model.trim="route.name" type="text" /></label><label>路由地址<input v-model.trim="route.baseUrl" type="url" autocomplete="off" /></label><label>模型<input v-model.trim="route.model" type="text" /></label><label>API Key<input v-model.trim="route.apiKey" type="password" :placeholder="route.hasKey ? '留空保持原值' : '输入凭证'" autocomplete="new-password" /></label>
+            </div>
+            <div v-if="hostedDraft(p).baseUrl !== undefined || p.routes" class="hosted-fields"><label class="hosted-check"><input v-model="hostedDraft(p).allowPublicHttp" type="checkbox" /> 明确允许使用非回环 HTTP（凭证可能明文传输）</label></div>
+            <div class="hosted-controls">
+              <button v-if="p.routes" class="btn btn-ghost btn-sm" type="button" :disabled="hostedDraft(p).routes.length >= 16" @click="hostedDraft(p).routes.push({ name: 'route-' + (hostedDraft(p).routes.length + 1), baseUrl: '', model: '', apiKey: '' })">添加路由</button>
+              <button class="btn btn-primary btn-sm" type="button" :disabled="hostedBusy === p.id" @click="saveHosted(p)">保存配置</button>
+              <button v-if="p.canReinstall || p.installed" class="btn btn-ghost btn-sm" type="button" :disabled="!!busy || hostedBusy === p.id" @click="reinstallRecord(p)">原生目录</button>
+            </div>
+          </div>
+        </article>
+      </section>
 
     <div v-if="state.admin.plugins.loading && !loaded" class="panel-empty"><Loader2 :size="24" class="spin" /><p>正在加载服务端插件…</p></div>
 

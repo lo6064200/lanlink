@@ -1,4 +1,4 @@
-# 一人公司 Agent 控制台（v1.5.0 引入；v1.8.0 职位与工作透明；v1.10.0 Moli 浏览器；v1.11.0 Moli 服务端更新）
+# 一人公司 Agent 控制台（v1.5.0 引入；v1.8.0 职位与工作透明；v1.10.0 Moli 浏览器；v1.11.0 Moli 服务端更新；v1.12.0 公司统一模型与行为规则）
 
 LANLink v1.5.0 把「组织成员 + 电脑员工 Agent + 群聊协作 + 公网接入」连在一起：管理员用**注册审核**控制谁可以加入组织，把已登录的桌面电脑登记为有名字、岗位人格和技能的**员工 Agent**（Windows 为实测路径，Linux 完整客户端共用入口但未实机验证）；员工在群里 @ 某位员工，指令只会在绑定的那台电脑上执行，员工之间还可以用 @ 接力协作。服务端附带 frpc，可把本机 3210 服务经 FRP 暴露到公网 IPv4，客户端填公网地址即可连接。
 
@@ -175,3 +175,13 @@ allowPorts = [{ start = 3210, end = 3210 }]
 - 服务端更新（v1.11.0）：`server/src/moli-updater.mjs` 的 `MoliUpdater` 只查官方 `lexmount/moli` GitHub latest 稳定 Release，校验五目标归档名/大小/摘要后按固定官方 URL 下载；校验所有归档、解压二进制和 gzip，成功才原子切换 `<runtimeDir>/moli-update-state.json` 的 `current/previous`；失败或回退文件损坏不切换。后台管理员 API：`GET /api/admin/plugins/moli/update`、`POST /api/admin/plugins/moli/check|upgrade|rollback`（升级需 `{expectedVersion}`）。`PluginService._syncMoliVersion()` 同步 DB、缓存与已安装 package.json 版本。无独立代码签名、无后台自动更新、回退仅上一版本，且仅限内置 `ll-moli`，不是通用上传插件更新器。
 - 目标覆盖 `win32-x64`、`linux-x64`、`linux-arm64`、`darwin-x64`、`darwin-arm64`。大体积 gzip 在 `assets/moli/` 本地缓存且 gitignore；`bun run fetch:moli` 按 `scripts/fetch-moli.mjs` 的固定官方归档/二进制/gzip 哈希校验重建，不要手改 `MOLI_TARGETS` 哈希。第三方许可证在 `assets/moli/licenses/`。服务端 `bun scripts/embed-moli.mjs <target>` 内嵌，Electron 构建脚本把相应 gzip 带入 `resources/moli/moli-runtime.gz`。
 - 自动化：`tests/moli.test.mjs`（管理员安装/市场门禁、员工主机功能下发、物化缓存、哈希校验、真实 Moli 抓取）、`tests/moli-update.test.mjs`（v1.11.0：release 解析/校验、API 权限、升级、失败保护、主机运行时下载与回退）与 `tests/plugins.test.mjs`。真实抓取需 `LANLINK_MOLI_LIVE=1 bun test tests/moli.test.mjs`（Windows 本机已通过 HTTP `example.com`；HTTPS 受当前 Schannel 环境限制，普通网络应由操作系统信任库正常验证）。完整接口、参数、排错与安全边界见 [MOLI.md](MOLI.md)。
+
+## 9. v1.12.0：公司统一模型、第三方供应商与行为规则
+
+- 左侧导航改为纵向单列行式布局（图标 + 标签 + 徽标），`Sidebar.vue` 与 `styles.css` 同步调整，适用于客户端与服务端 Web 管理界面。
+- 管理后台「AI 助手」可添加第三方中转站/自定义模型供应商（OpenAI Chat Completions、Anthropic Messages、Google Gemini 协议），填写 API 地址与密钥后验证并发现可用模型；密钥由 AiVault 加密存入 `ai_providers`，只回显末 4 位，模型存 `ai_models` 并按顺序调用。客户端只看到统一的「公司统一模型」，不暴露上游供应商、模型名、地址、密钥或错误。
+- 任一供应商模型启用即进入公司统一模式：普通 AI 助手由服务端顺序调用上游，某个模型失败时记录脱敏日志（`ai_upstream_logs` 与服务端控制台）并立即切换下一个，携带相同 system 与最近对话上下文；全部失败只向客户端返回统一不可用提示。绑定电脑的员工 Agent 仍走原有 DSH 主机路径。管理员可屏蔽指定真人成员访问公司模型。
+- 管理员可配置总人格（进入系统提示）、身份问题统一回复与关键词规则：`*` 开头的关键词表示包含其后文本即匹配，否则为精确匹配；命中当前消息时直接返回固定回复且不调用模型，未命中不影响正常回答。
+- 自动化：`tests/ai-company.test.mjs`（供应商发现/加密、统一模型故障切换与上下文、隐藏上游错误、屏蔽成员、关键词/身份回复）；全量 `bun run test:all` 为 88 tests / 1507 expects。
+- **发布要求**：每次更新完成后都要提交并推送到 GitHub 仓库 `https://github.com/lo6064200/lanlink`（`main` 分支与对应版本 tag），并按 [DEVELOPMENT.md](DEVELOPMENT.md) 生成签名清单、校验文件与 GitHub Release；不要重写已公开发布的版本 tag。
+

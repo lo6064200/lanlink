@@ -1,6 +1,6 @@
 # 架构设计
 
-邻语 LANLink 的目标是在可信局域网中**零外部依赖**地运行即时通讯：一台机器上的单个 Bun 进程同时提供 API、WebSocket、SQLite 持久化和内嵌的 Vue 3 Web 界面；Windows 与 Linux 用户可以用完整 Electron 桌面客户端连接，v1.6.0 起还提供 macOS、Android、HarmonyOS 与 iOS 轻量连接壳，复用同一 Web UI；v1.7.0 增加 Linux/macOS/HarmonyOS PC 服务端部署；v1.8.0 增加管理员维护的 DSH 升级与回滚、自定义职位等级与工作事件流，远程桌面扩展到所有客户端查看；v1.9.0 增加签名清单、下载校验与独立 helper 的原生在线更新；v1.10.0 加入服务端管理、随包校验分发的 Moli 只读浏览器主机功能；v1.11.0 增加 Moli 服务端官方更新、校验后升级/回退，以及向员工主机分发升级运行时。
+邻语 LANLink 的目标是在可信局域网中**零外部依赖**地运行即时通讯：一台机器上的单个 Bun 进程同时提供 API、WebSocket、SQLite 持久化和内嵌的 Vue 3 Web 界面；Windows 与 Linux 用户可以用完整 Electron 桌面客户端连接，v1.6.0 起还提供 macOS、Android、HarmonyOS 与 iOS 轻量连接壳，复用同一 Web UI；v1.7.0 增加 Linux/macOS/HarmonyOS PC 服务端部署；v1.8.0 增加管理员维护的 DSH 升级与回滚、自定义职位等级与工作事件流，远程桌面扩展到所有客户端查看；v1.9.0 增加签名清单、下载校验与独立 helper 的原生在线更新；v1.10.0 加入服务端管理、随包校验分发的 Moli 只读浏览器主机功能；v1.11.0 增加 Moli 服务端官方更新、校验后升级/回退，以及向员工主机分发升级运行时；v1.12.0 增加服务端第三方模型供应商/公司统一模型与故障切换、总人格/关键词固定回复，并把左侧导航改为纵向单列。
 
 ## 总览
 
@@ -45,6 +45,7 @@
 | server/src/security.mjs | scrypt 密码哈希与 timingSafeEqual 校验、随机令牌、SHA-256 token 摘要、UUID |
 | server/src/util.mjs | HttpError、JSON 响应、设置读取、敏感词掩码、输入校验等 |
 | server/src/ai-service.mjs | AiService：AI Agent 虚拟用户、公司/个人 API Key 策略（密文操作委托 vault）、运行队列、服务器内置与设备主机派发、DSH 会话引用 |
+| server/src/ai-upstream.mjs | 第三方上游适配：OpenAI Chat Completions / Anthropic Messages / Google Gemini 协议、模型发现、对话调用与上游错误脱敏 |
 | server/src/ai-vault.mjs | AES-256-GCM 加密公司/个人 API Key（主密钥来自 LANLINK_AI_SECRET 或 ai-master.key），尾号提示 |
 | server/src/plugins.mjs | PluginService：服务端插件目录、管理员安装 / 卸载 / 重装 / 删除、成员启用记录、.tgz 上传校验、DSH patch 与提示词技能运行上下文 |
 | server/src/remote-service.mjs | RemoteService：远程设备注册 / 共享偏好、逐次授权状态机、多控制端会话、JSON 输入与二进制 JPEG 帧中转、历史与断线清理 |
@@ -133,6 +134,13 @@ SQLite 文件位于数据目录 lanlink.db，打开时设置 WAL、foreign_keys�
 - **内置 DSH 运行时（v1.2.0）**：`scripts/build-dsh-runtime.mjs` 从开发机依赖闭包打包 299 个包 + node.exe 成 `runtime/dsh-runtime.tar.gz`（约 150 MB）。`scripts/build-server.mjs` 用 `shared/dsh-bundle.mjs` 的 `appendRuntimeArchive` 把归档与 48 字节尾标（magic `LLDSH001` + SHA-256 + uint64 LE 长度）追加到编译后的服务器 exe；`scripts/build-client.mjs` 通过 electron-builder `extraResources` 放到客户端 `resources/dsh-runtime.tar.gz`。`ensureBundledDshRuntime` 依次检查显式 archivePath/env、resourcesPath、exe 同目录归档、可执行文件尾标，校验 SHA-256 后用 Windows `System32\tar.exe` 解压到内容寻址缓存（服务端 `dataDir/ai/homes/runtime/dsh-<sha12>`，客户端 userData `ai-host/homes/runtime/dsh-<sha12>`），解压完成标记 `.lanlink-ready.json`；`LANLINK_DSH_RUNTIME_DIR` 可指向已解压运行时供开发/测试。
 - **模型与能力**：DSH 0.3.0-rc.4 的 DeepSeek 目录里 `deepseek-flash`（DeepSeek-V4.1-Flash）支持 `text,image`，`deepseek-v4-pro` 为纯文本；不在目录里的模型 ID 会被 DSH 当纯文本，图片会被忽略/替换。默认模型已迁移到 `deepseek-flash`。`reasoningEffort`（off/low/high/max，默认 high）随 initialize 下发；对 DeepSeek 适配器表现为 thinking enabled+`output_config.effort`（off 为 disabled）。
 - 详细规则、限制与运行故障排查见 [AI.md](AI.md)，HTTP 与主机 WS 契约见 [API.md](API.md)。
+
+### 公司统一模型与固定回复（v1.12.0）
+
+- **供应商与模型**：管理员在后台添加供应商（`providerId`、显示名、协议、API 地址、API 密钥）；密钥经 AiVault AES-256-GCM 加密保存在 `ai_providers`，API 只返回尾号。`POST /api/admin/ai/providers/discover` 或已有供应商的模型发现接口用该地址和密钥请求上游模型列表，管理员勾选后写入 `ai_models`；模型按 `sort_order` 形成统一调用顺序，可启用/停用、删除与上移下移。`ai_upstream_logs` 保存每次失败的上游状态码、供应商、模型与脱敏后的摘要。
+- **公司统一调用**：普通 AI 助手只要存在已启用的供应商模型即进入公司统一模式（客户端 `statusFor` 仅返回 `companyModel {active,name,ready,blocked}`，不暴露供应商、上游模型、地址或密钥）。`_runCompanyUpstream` 从当前消息之前的最近文本消息构造上下文（最多 24 条、单条 4000 字、总长 16000 字，过滤失败系统提示），按顺序调用 `chatUpstream`；某个路由失败时写服务端日志（`console.error` 与 `ai_upstream_logs`，密钥及 URL 编码形式替换为 `***`），自动切换下一个路由并继续携带同一上下文；全部失败时只向客户端返回统一的「公司统一模型暂时不可用，请稍后重试」。被管理员屏蔽的真人成员在客户端看到 `blocked=true`，发消息不会触发上游，返回统一限制提示。该路径不保存 DSH 会话；绑定电脑的员工 Agent 仍走原有 DSH 主机路径。
+- **总人格与固定回复**：`ai_global_persona` 拼入服务端上游调用及旧 DSH 任务的系统提示；`_matchFixedReply` 在调用模型前按顺序检查当前消息：启用规则中以 `*` 开头的为包含匹配（忽略大小写），其余为忽略首尾空白与大小写的精确匹配；身份类问题（如「你是谁」「叫什么」）命中 `ai_identity_reply`。命中后直接写入助手回复且不调用模型，未命中不影响模型回答；群聊与普通私聊的规则均只作用于当前消息。
+- **侧栏**：`Sidebar.vue` 的导航按钮改为图标 + 标签 + 徽标的单列行式布局，角标改为流式元素，适用于桌面与窄屏抽屉。
 
 ### 服务端插件与 AI 运行（v1.3.0）
 
