@@ -1,6 +1,6 @@
 # HTTP 与 WebSocket API
 
-本文件描述邻语 LANLink v1.12.0 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)，Linux 客户端与跨平台服务端见 [LINUX.md](LINUX.md)，macOS/Android/HarmonyOS/iOS 原生客户端见 [MOBILE.md](MOBILE.md)。v1.8.0 新增服务端 DSH 升级、职位等级、员工工作记录与派发、全端远程桌面；v1.9.0 新增签名清单在线更新与管理员安装接口；**v1.12.0 新增公司统一模型、第三方供应商/自定义模型、总人格/身份回复/关键词规则与成员屏蔽接口**。沿用同一套 REST/WS，没有新增 API 版本前缀或平台专用协议；在线更新流程见 [UPDATE.md](UPDATE.md)。
+本文件描述邻语 LANLink v1.12.1 的 HTTP JSON API、文件传输接口和 WebSocket 事件。功能背景见 [FEATURES.md](FEATURES.md)，内部实现与权限模型见 [ARCHITECTURE.md](ARCHITECTURE.md)；AI 助手的使用和高层流程见 [AI.md](AI.md)，远程桌面的操作与授权流程见 [REMOTE.md](REMOTE.md)，注册审核、电脑员工 Agent、群协作与公网接入见 [AGENTS.md](AGENTS.md)，Linux 客户端与跨平台服务端见 [LINUX.md](LINUX.md)，macOS/Android/HarmonyOS/iOS 原生客户端见 [MOBILE.md](MOBILE.md)。v1.8.0 新增服务端 DSH 升级、职位等级、员工工作记录与派发、全端远程桌面；v1.9.0 新增签名清单在线更新与管理员安装接口；**v1.12.0 新增公司统一模型、第三方供应商/自定义模型、总人格/身份回复/关键词规则与成员屏蔽接口**。沿用同一套 REST/WS，没有新增 API 版本前缀或平台专用协议；在线更新流程见 [UPDATE.md](UPDATE.md)。
 
 ## 约定
 
@@ -556,10 +556,10 @@ WebSocket 断开时，关闭码/原因用于提示会话被撤销；客户端会
 | `POST /api/admin/updates/install` | 管理员 | 下载并校验当前平台包，写 `job-<uuid>.json` / `recovery.json`，启动 helper 并退出旧服务端。正在检查/下载/安装时返回 409 `UPDATE_BUSY`；平台不支持时返回 409 `UPDATE_MANUAL` |
 | `POST /api/admin/updates/cancel` | 管理员 | 仅在下载阶段可取消，返回 `{ ok, ...status }` |
 
-WebSocket 事件：`{type:"update:notice", ...status}`。管理员连接含安装状态；普通成员只收到只读公共字段。`reason` 的取值：`not-packaged`、`not-checked`、`not-available`、`manual-client-archive`、`manual-install` 或空字符串。
+WebSocket 事件：`{type:"update:notice", ...status}`。管理员连接含安装状态；普通成员只收到只读公共字段。`reason` 的取值：`not-packaged`、`not-checked`、`not-available`、`manual-client-archive`、`manual-install` 或空字符串。`POST /api/admin/updates/check` 与 `POST /api/admin/updates/install` 需要发送 `Content-Type: application/json` 的 JSON 对象请求体（可为 `{}`）；空请求或非 JSON 请求体会返回 400 `BAD_JSON`。v1.12.1 修复了内置 Web 界面曾把请求体序列化为 `[object Object]` 的问题。
 
 ## 限制与版本
 
-- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version`、Windows 两个 exe 的文件版本和各平台服务端的 `--version` 中。当前为 `1.12.0`；API 尚无独立版本前缀。
+- 版本号在 `GET /api/health`、`GET /api/public/config` 的 `version`、Windows 两个 exe 的文件版本和各平台服务端的 `--version` 中。当前为 `1.12.1`；API 尚无独立版本前缀。
 - 服务端为单进程本地服务，无外部数据库、无 Redis。所有状态以本机 SQLite 与 uploads 文件为准；通话表是内存态。
 - 文件下载鉴权、无 HTTPS/TLS、无速率限制等已知边界请见 [ARCHITECTURE.md](ARCHITECTURE.md) 与根目录 [README.md](../README.md) 的“安全边界与已知限制”。

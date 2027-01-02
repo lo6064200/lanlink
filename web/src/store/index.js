@@ -1498,7 +1498,7 @@ export async function checkForUpdates(manual=false) {
       const q=new URLSearchParams({version,kind:"current",platform:shell.platform||"unknown",arch:shell.arch||"unknown",server:location.origin});
       const r=await api("/api/updates/client?"+q); state.update.status={...r,canInstall:false};state.update.notice={...r,type:"update:notice"};state.update.loaded=true;
     } else {
-      const r=await api(state.update.client==="server"?"/api/admin/updates/check":"/api/updates/status",state.update.client==="server"?{method:"POST",body:{}}:{});
+      const r=await api(state.update.client==="server"?"/api/admin/updates/check":"/api/updates/status",state.update.client==="server"?{method:"POST",json:{}}:{});
       if(state.update.client==="server")state.update.status=r; else state.update.notice=r;state.update.loaded=true;
     }
     if(manual)toast("版本检查完成","success");
@@ -1512,8 +1512,8 @@ export async function installUpdateLatest() {
     const desktopBridge=updateBridgeAvailable()&&typeof desktopUpdate().status==="function";
     if(state.update.client==="native" || state.update.client==="web" || /iPhone|iPad|Android|HarmonyOS/i.test(navigator.userAgent)){throw Error("此原生客户端或网页端请前往官方发布页下载当前设备的完整安装包手动更新");}
     if(b && updateBridgeAvailable()){if(typeof b.check!=="function")throw Error(state.update.client==="server"?"请在运行 LANLink 服务端的电脑本机管理后台执行更新":"此客户端版本不支持一键更新，请下载官方安装包覆盖使用");
-    if(state.update.client==="server"){syncUpdateBridge(await api("/api/admin/updates/install",{method:"POST",body:{}}));toast("服务端更新已开始，下载和校验期间仍可继续使用","success");return;}if(!st.available && !st.canInstall)throw Error(st.reason==="not-packaged"?"此平台/客户端类型暂无签名安装包，请使用对应发布包":"暂无已校验的签名更新包，请先检查更新");syncUpdateBridge(await b.install());toast("正在验证安装包并准备重启，请保存正在编辑的内容","success");}
-    else {if(!st.canInstall||!state.me||state.me.role!=="admin")throw Error("请在运行服务端的本机管理后台点击更新");syncUpdateBridge(await api("/api/admin/updates/install",{method:"POST",body:{}}));toast("服务端更新已开始，下载和校验期间仍可继续使用","success");}
+    if(state.update.client==="server"){syncUpdateBridge(await api("/api/admin/updates/install",{method:"POST",json:{}}));toast("服务端更新已开始，下载和校验期间仍可继续使用","success");return;}if(!st.available && !st.canInstall)throw Error(st.reason==="not-packaged"?"此平台/客户端类型暂无签名安装包，请使用对应发布包":"暂无已校验的签名更新包，请先检查更新");syncUpdateBridge(await b.install());toast("正在验证安装包并准备重启，请保存正在编辑的内容","success");}
+    else {if(!st.canInstall||!state.me||state.me.role!=="admin")throw Error("请在运行服务端的本机管理后台点击更新");syncUpdateBridge(await api("/api/admin/updates/install",{method:"POST",json:{}}));toast("服务端更新已开始，下载和校验期间仍可继续使用","success");}
   }catch(err){state.update.error=err.message||"无法启动更新";toast(state.update.error,"error");}
   finally{state.update.busy=false;}
 }

@@ -10,8 +10,8 @@ android {
         applicationId "com.lanlink.mobile"
         minSdk 26
         targetSdk 34
-        versionCode 202
-        versionName "1.12.0"
+        versionCode 203
+        versionName "1.12.1"
     }
 
     compileOptions {

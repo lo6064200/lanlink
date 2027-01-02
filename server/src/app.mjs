@@ -16,7 +16,7 @@ import { OrgService } from "./org-service.mjs";
 import { DshUpgradeService } from "./dsh-upgrade.mjs";
 import { UpdateService } from "./updater.mjs";
 
-export const VERSION = "1.12.0";
+export const VERSION = "1.12.1";
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",

@@ -1,6 +1,6 @@
 # 邻语 LANLink 功能清单
 
-本文记录截至 **v1.12.0** 在服务端、Web/H5、Windows/Linux 桌面端、轻量 macOS 壳与 Android/HarmonyOS/iOS 原生壳中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
+本文记录截至 **v1.12.1** 在服务端、Web/H5、Windows/Linux 桌面端、轻量 macOS 壳与 Android/HarmonyOS/iOS 原生壳中实际实现的功能。界面上可见的入口和服务端权限校验是一起实现的；具体验证范围与尚未覆盖的自动化测试见 [VERIFICATION.md](VERIFICATION.md)。
 
 ## 1. 账号、个人资料与安全
 
@@ -174,6 +174,7 @@
 - **签名与包校验**：清单使用固定 Ed25519 公钥验签；下载后校验大小与 SHA-256，失败不会进入安装阶段。下载显示进度、可取消，限制 512 MiB 与单个任务。详见 [UPDATE.md](UPDATE.md)。
 - **一键替换与回滚**：Windows x64 服务端与便携客户端、Linux x64/arm64 单文件服务端通过随包嵌入的 Go helper 完成替换、等待新进程就绪、失败回滚并重启旧版。Windows 路径有本地真实 helper e2e 验证，Linux helper 只交叉编译未实机运行。
 - **明确的平台边界**：Linux 完整 Electron 客户端是目录归档，不能只替换主程序；macOS、Android、HarmonyOS、iOS 与网页端只显示版本提示和官方发布页链接，不调用安装接口。网页/原生壳永远不能触发安装。安装只替换当前平台对应的单文件程序，不迁移数据、插件或 DSH 升级目录；需要原程序与数据目录可写。
+- **v1.12.1 请求体修复**：更新检查与安装请求改为发送合法 JSON 对象（`Content-Type: application/json`），修复此前发出 `[object Object]` 导致界面提示「请求数据不是有效的 JSON」的问题；服务端托管插件保存的同类请求体问题一并修复。
 - **验证范围**：单元/API/WS/客户端 mock 与真实 Windows helper 文件替换自动化覆盖；未对真实 GitHub Release 做线上跨版本更新 E2E，也未在 Linux/macOS 实机验证。详见 [VERIFICATION.md](VERIFICATION.md)。
 
 ## 19. Moli 智能浏览器（v1.10.0；v1.11.0 服务端更新）

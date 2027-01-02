@@ -185,3 +185,8 @@ allowPorts = [{ start = 3210, end = 3210 }]
 - 自动化：`tests/ai-company.test.mjs`（供应商发现/加密、统一模型故障切换与上下文、隐藏上游错误、屏蔽成员、关键词/身份回复）；全量 `bun run test:all` 为 88 tests / 1507 expects。
 - **发布要求**：每次更新完成后都要提交并推送到 GitHub 仓库 `https://github.com/lo6064200/lanlink`（`main` 分支与对应版本 tag），并按 [DEVELOPMENT.md](DEVELOPMENT.md) 生成签名清单、校验文件与 GitHub Release；不要重写已公开发布的版本 tag。
 
+## 10. v1.12.1：更新中心 JSON 请求修复
+
+- 根因：`web/src/store/index.js` 的更新检查/安装请求和 `web/src/components/AdminPluginsPanel.vue` 的托管插件保存误用 `body: {}`，而 `web/src/utils/http.js` 只对 `json` 选项序列化，导致请求体成为 `[object Object]`、服务端返回 400 `BAD_JSON`。现已统一改为 `json: {}` / `json: { ... }`。
+- 回归：`tests/update-ui.test.mjs` 用真实 store、真实服务和签名清单验证请求 JSON 与状态加载；全量 `bun run test:all` 为 91 tests / 1521 expects（17 文件）。完整记录见 [VERIFICATION.md](VERIFICATION.md) 顶部 v1.12.1 与 [UPDATE.md](UPDATE.md)。
+

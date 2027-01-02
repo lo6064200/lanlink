@@ -77,7 +77,7 @@ WebSocket 登录后及状态变化时向在线连接广播 `update:notice`；管
 
 发布步骤：
 
-1. 将 `package.json` 与 `server/src/app.mjs` 的 `VERSION` 同步为发布版本（当前 v1.11.0），构建各平台产物。
+1. 将 `package.json` 与 `server/src/app.mjs` 的 `VERSION` 同步为发布版本（当前 v1.12.1），构建各平台产物。
 2. 设置 `LANLINK_UPDATE_SIGNING_KEY` 指向本地私钥 JSON，运行构建脚本生成嵌入 helper 与内嵌公钥。不要提交生成的 `server/src/embedded-update-keys.mjs`、`embedded-update-helpers.mjs` 或私钥。
 3. 将构建好的产物放入 `release/`，写 `release-notes` 文本，运行 `node scripts/build-update-feed.mjs --notes <文件>`；脚本计算产物大小/SHA-256、签名清单并自检，写出 `release/update-manifest.json`。
 4. 上传全部产物、`update-manifest.json` 与 `SHA256SUMS.txt` 到同一个 GitHub Release，并把它设为 latest；默认更新源读取 `releases/latest/download/update-manifest.json`。清单内的包 URL 必须指向该 tag 的实际下载地址。
@@ -89,11 +89,13 @@ WebSocket 登录后及状态变化时向在线连接广播 `update:notice`；管
 - `tests/update-core.test.mjs`：签名信封与包封装校验、错误密钥、篡改、重放/降级拒绝。
 - `tests/update.test.mjs`：`UpdateService` 验签清单、下载与 SHA-256、取消、任务文件字段、启动 helper、平台边界与客户端查询。
 - `tests/update-api.test.mjs`：管理员权限、公开状态、WebSocket 广播、验签更新后 `canInstall` 的真实 API 流程。
+- `tests/update-ui.test.mjs`（v1.12.1）：真实 store 请求路径 + 真实服务端 + 签名清单，验证检查/安装请求发送合法 JSON（`json: {}`，不是 `body: {}`），并验证托管插件保存使用 JSON 选项。
 - `tests/helper` 对应的 Go 测试与本地 e2e：真实 Windows helper 对临时目录执行替换、就绪确认、失败回滚、父进程等待等场景。Linux helper 仅编译验证。
-- 详见 [VERIFICATION.md](VERIFICATION.md) 的 v1.9.0 记录；真实 GitHub 发布下载、跨版本线上升级、Linux 实机更新未实测，不要将其视为已验证。
+- 详见 [VERIFICATION.md](VERIFICATION.md) 的 v1.12.1 与 v1.9.0 记录；真实 GitHub 发布下载、跨版本线上升级、Linux 实机更新未实测，不要将其视为已验证。
 
 ## 7. 故障排查
 
+- 更新中心提示「请求数据不是有效的 JSON」：这是 v1.12.0 及更早版本的已知问题（请求误用 `body: {}` 被 fetch 转为 `[object Object]`），v1.12.1 已修复为 `json: {}`；请升级到 v1.12.1 或更新服务端到该版本。若仍出现，检查是否有反向代理改写了 `POST /api/admin/updates/check`、`/install` 的请求体或 `Content-Type`。
 - 更新中心提示「签名无效或版本不高于当前版本」：确认服务器能访问 GitHub release、清单来自带相同 keyId 的当前签名密钥，且当前版本号低于清单版本。
 - 有 `available` 但 `canInstall=false`：看 `reason`。`manual-client-archive` 与 `manual-install` 是平台/安装形态边界；`not-packaged` 是当前进程无嵌入公钥或不是桌面已编译形态。
 - 下载失败：检查 HTTPS 访问、防火墙、代理、剩余磁盘；失败后 `.part` 会清理，可重试。不要手工把未验证文件改成 staged。

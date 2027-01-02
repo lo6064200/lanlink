@@ -1,6 +1,47 @@
 # 邻语 LANLink 验证记录
 
-+## v1.12.0 — 当前版本（2027-01-02）
+## v1.12.1 — 当前版本（2027-01-02）
+
+验证目录：`E:\dsh model\lanlink`；构建/测试主机 Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2。本机没有 Linux、macOS、HarmonyOS PC、手机真机或 Mac/Xcode，也没有可用的真实在线模型 Key 或第三方中转站账号。
+
+### 结论（2027-01-02）
+
+- **修复更新中心「请求数据不是有效的 JSON」**：根因是 `web/src/store/index.js` 的更新检查与安装请求使用 `body: {}`，而 `web/src/utils/http.js` 只对 `json` 选项执行 `JSON.stringify` 并设置 `Content-Type`；`body` 被 fetch 转成字符串 `[object Object]`，服务端 JSON 解析失败返回 400 `BAD_JSON`。三处更新请求已改为 `json: {}`。同时修复 `web/src/components/AdminPluginsPanel.vue` 的 `saveHosted` 同类 `body` → `json` 问题。
+- **回归测试**：新增 `tests/update-ui.test.mjs`（3 个用例、14 条断言），导入真实 `web/src/store/index.js`，启动真实 `createLanLinkServer` 并用签名清单模拟更新源，验证检查请求为 `Content-Type: application/json` 且请求体为 `"{}"`、`state.update.status.loaded` 为真、安装请求是合法 JSON（服务端拒绝原因不是 `BAD_JSON`），以及托管插件保存使用 `json` 选项。`bun test tests/update-api.test.mjs tests/update-ui.test.mjs` 5 个用例、36 条断言通过。
+- `bun run test:all` 退出码 0：**91 个测试通过、0 失败、1,521 条 `expect()` 断言，17 个文件，22.18 秒**；`bun run test:ui` **26 步冒烟全部通过，0 条 console.error**。`bun run test:client` 两个 Electron 主进程 mock 场景 PASS；`bun run runtime:verify` 退出码 0（内置 DSH 0.3.0-rc.4 对本地 mock Messages API 验证通过）；`bun run web:build`（assets/app.js 663,520 B、assets/app.css 166,849 B）与 `bun run web:embed` 成功。
+- **版本与元数据**：Windows Server FileVersion `1.12.1.0`、Client FileVersion `1.12.1`；`release/LANLink-Server.exe --version` 输出 `LANLink Server 1.12.1`；aapt 读取 Android APK 为 versionCode 203 / versionName 1.12.1；HarmonyOS HAP `pack.info` 为 versionCode 2000003 / versionName 1.12.1；macOS package 与 iOS `MARKETING_VERSION` 更新为 1.12.1。Android/HarmonyOS/iOS/macOS 壳已重建，未在设备上运行。
+- `release/update-manifest.json` **2,939 B**、SHA-256 `d487c9c773db167737fa8a1951d2c3b29909f4ba3c34c4b20632223e7675163d`，`keyId=lanlink-9f7ed0460774`，含 8 个平台/类型条目，生成时已用对应公钥经 `verifyFeed` 离线验签通过（当前 1.12.0 → 清单 1.12.1，1 行说明）。`release/SHA256SUMS.txt` **1,421 B**、SHA-256 `85d82f84a88a5c371c65648a74d7fac19641bb891af171ba6fc0c5021c0fc6a2`，逐项重算的 15 个附件（14 个平台产物 + manifest）全部匹配；共 16 个发布文件。签名私钥仅在 gitignored 开发缓存，不入库、不进产物。
+- **构建**：5 个服务端目标、Windows 便携客户端、Linux 两个完整客户端、macOS 两个连接壳、Android APK、HarmonyOS HAP、iOS 源码 zip 与 HarmonyOS PC 打包全部重建成功。跨目标构建后已用 `bun scripts/embed-update-config.mjs`、`bun scripts/build-update-helpers.mjs --target=win32-x64 --kind=all --embed=server/src/embedded-update-helpers.mjs`、`bun scripts/embed-frp.mjs --target=win32-x64` 与 `bun scripts/embed-moli.mjs --target=win32-x64` 恢复 Windows 内嵌资源，再运行全量测试全部通过。
+
+### v1.12.1 构建与产物（14 个平台产物 + 签名更新清单）
+
+| 发布文件 | 字节数 | SHA-256 | 说明 |
+| --- | ---: | --- | --- |
+| `LANLink-Android-1.12.1.apk` | 1,277,183 | `dd99b3876022efffc69b2183125c6e12768ba4b4bf71f86085340879b53ee3eb` | WebView 壳，调试签名，versionCode 203 / versionName 1.12.1 |
+| `LANLink-Client-Linux-arm64.tar.gz` | 356,799,690 | `e8ba19f4e0df0a473d9e3ea6189cf2d1890bd0f7f403c27e3a6419fc9a997c7d` | Electron 45.8.2 完整客户端，含目标 Moli 资源与 DSH，目录归档 |
+| `LANLink-Client-Linux-x64.tar.gz` | 362,131,900 | `2781f279e304411a566d886e36bfd68ede8242fc89a05af3b268ee49ad405159` | Electron 45.8.2 完整客户端，含目标 Moli 资源与 DSH，目录归档 |
+| `LANLink-Client.exe` | 309,601,047 | `68d9f3a9f383d0cb9da830e86be36b4e145f747f78c772b77abac37dddd24349` | Windows x64 便携版；FileVersion 1.12.1；含 Moli 资源 |
+| `LANLink-HarmonyOS-1.12.1.hap` | 167,194 | `8f906ae20e80b2a72e3e4f7df055b515e4c7c8ba672cbab26c03bd9d3c00a9f9` | ArkUI/ArkWeb，未签名，versionCode 2000003 / versionName 1.12.1 |
+| `LANLink-Server-HarmonyOS-PC-arm64.tar.gz` | 317,150,791 | `75faab8dc883842d658510b484be9f6db7f2d88c6a5e6ef51d721824eedf3e6a` | arm64 Linux 服务端 + 启动脚本；仅限 Linux 兼容环境的 HarmonyOS PC |
+| `LANLink-Server-Linux-arm64` | 405,737,975 | `bff9a5bd70bf799d86cd22a9153bb609b1b93223a696e2e69bbcb808ed6165fc` | ELF AArch64；目标 Linux arm64，内嵌 DSH、frpc、Moli 与更新 helper |
+| `LANLink-Server-Linux-x64` | 430,356,298 | `90579dc327d031ac4d448bbc7fd1cad81ef5d0578865212e6fd23fd2f82094b2` | ELF x86-64；目标 Linux x64，内嵌 DSH、frpc、Moli 与更新 helper |
+| `LANLink-Server-macOS-arm64` | 359,816,947 | `0af0d21039a08bf755707d88588eba19b8c413896edc220c463d3abe37f1890b` | Mach-O arm64；未签名/未公证；只提示手动更新 |
+| `LANLink-Server-macOS-x64` | 382,435,015 | `d862361770f020dd6e98d4741eaf85e05b8f1e0045e20f9b43ec0713a17d4424` | Mach-O x64；未签名/未公证；只提示手动更新 |
+| `LANLink-Server.exe` | 389,965,820 | `991644552c10ff6850027674203b7e476f972c897535a593e5835112aaa70a55` | Windows x64；FileVersion 1.12.1.0；`--version` 输出 `LANLink Server 1.12.1` |
+| `LANLink-iOS-1.12.1-source.zip` | 9,499 | `5b5e5b0f885dab894ff0406db8f9c47e43d0110251f0904b270a9f9e0c51b63b` | 仅 Xcode 工程 + Swift/Info.plist，**不是 IPA**；MARKETING_VERSION 1.12.1 |
+| `LANLink-macOS-1.12.1-arm64.zip` | 165,016,733 | `7da4b64b7771582bb37e1d866052bf9da5f8beb9e7fa22164b5594e4ba2a5466` | Electron 轻量连接壳；无 Moli 主机资源；未在 Mac 启动 |
+| `LANLink-macOS-1.12.1-x64.zip` | 174,107,682 | `fa9d9e814bb6627fe21acb22452dcfb9fdb06167d558f5702396fbb8a1cf02bf` | Electron 轻量连接壳；无 Moli 主机资源；未在 Mac 启动 |
+| `update-manifest.json` | 2,939 | `d487c9c773db167737fa8a1951d2c3b29909f4ba3c34c4b20632223e7675163d` | Ed25519 签名清单，keyId=`lanlink-9f7ed0460774`，8 个包条目 |
+| `SHA256SUMS.txt` | 1,421 | `85d82f84a88a5c371c65648a74d7fac19641bb891af171ba6fc0c5021c0fc6a2` | 上列 15 个文件；本行哈希为校验文件自身，不包含在文件内 |
+
+### v1.12.1 验证边界
+
+- **更新中心修复验证范围**：通过真实服务端 + 签名更新清单 + 真实 store 请求路径验证请求体与状态加载，并通过静态断言验证托管插件保存请求体；未在真实 Electron 窗口手动点击更新中心或对真实 GitHub Release 做在线安装端到端验证。安装流程的实际文件替换/回滚仍沿用 v1.9.0 的本地 helper 自动化范围。
+- **本次未改动范围**：AI 公司统一模型、供应商、总人格/关键词与侧栏功能与 v1.12.0 相同；相关测试在本次全量回归中继续通过。真实在线中转站/模型 Key、Linux/macOS/HarmonyOS/移动端实机运行仍未验证。
+
+---
+
+## v1.12.0 — 历史版本（2027-01-02）
 
 验证目录：`E:\dsh model\lanlink`；构建/测试主机 Windows x64、Bun 1.5.0、Node.js 26.13.1、Electron 45.8.2。与之前版本相同的平台限制：本机没有 Linux、macOS、HarmonyOS PC、手机真机或 Mac/Xcode，也没有可用的真实在线模型 Key 或第三方中转站账号。
 
